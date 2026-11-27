@@ -256,6 +256,20 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         /// <summary>Machina Jinzo only: MST may target our own Future Fusion in the Draw Phase (user, 2026-11-24). No other deck.</summary>
         internal override bool SearchMstOwnFutureFusion => Variant == MachinaVariant.Jinzo;
 
+        /// <summary>A deck send of a Jinzo card (Armageddon Knight, Dark Grepher): Jinzo - Returner when a Jinzo is in our graveyard (it revives
+        /// that Jinzo), else Jinzo (Returner's revive target later). User, 2026-11-27.</summary>
+        private static int[] JinzoSendOrder(bool jinzoInGrave) =>
+            jinzoInGrave ? new[] { CardId.JinzoReturner, CardId.Jinzo } : new[] { CardId.Jinzo, CardId.JinzoReturner };
+
+        /// <summary>The same order for the search's rules: only the first of the order that's on offer.</summary>
+        internal override Func<int[], IReadOnlyCollection<int>, int[]>? SearchDeckSendPick => Variant != MachinaVariant.Jinzo ? null : (offered, grave) =>
+        {
+            foreach (int wanted in JinzoSendOrder(grave.Any(id => Search.SearchHost.Is(id, CardId.Jinzo))))
+                if (offered.Where(id => Search.SearchHost.Is(id, wanted)).ToArray() is { Length: > 0 } picked)
+                    return picked;
+            return offered;
+        };
+
         // The turn our face-up Future Fusion was activated (real duel); -1 with none on our field.
         private int _futureFusionTurn = -1;
         private int _futureFusionNoted = -1;
@@ -1811,9 +1825,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 Rule(MachinaRules.ArmageddonSend))
             {
                 bool jinzoInGrave = (await GetBotGraveyardCardsAsync()).Any(card => card.IsCode(CardId.Jinzo));
-                int[] order = jinzoInGrave
-                    ? new[] { CardId.JinzoReturner, CardId.Jinzo }
-                    : new[] { CardId.Jinzo, CardId.JinzoReturner };
+                int[] order = JinzoSendOrder(jinzoInGrave);
                 var pick = indexed.OrderBy(x => StaplePriorityIndex(order, x.Card)).First();
                 Note(context, $"Armageddon Knight sends {CardNames.Get(pick.Card.ID)}" +
                               (pick.Card.IsCode(CardId.JinzoReturner) ? ": it revives the Jinzo in the graveyard" : ": Jinzo - Returner's revive target"));

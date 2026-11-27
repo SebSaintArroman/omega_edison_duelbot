@@ -1,0 +1,19 @@
+// Live 2026-11-27 16:24, Blackwing Hybrid turn 4 Main Phase 2 (log 2026-11-27_161912_Blackwing_Hybrid #025-#030): the search played
+// Vayu's graveyard synchro (Armed Wing) in Main Phase 2, then Return from the Different Dimension for Vayu and Sirocco (banished again
+// in the End Phase, 2600 LP). The direct rebuild read Main Phase 2 as Main Phase 1, so the Armed Wing kept its full board value.
+{
+  "deck": "BlackwingHybrid", "opponent": "GladiatorControl", "lp": [5200, 7600], "turn": 4, "phase": "main2", "decision": "idle",
+  "normalSummonUsed": true,
+  "ours": {
+    "monsters": [ { "id": 28985331, "zone": 2, "thisTurn": true, "attacked": true } ],
+    "spells": [ { "id": 27174286, "zone": 0, "set": true } ],
+    "hand": [ 14536035, 85215458, 22835145, 85215458 ],
+    "grave": [ 55144522, 75498415, 49003716, 72714392 ]
+  },
+  "theirs": {
+    "monsters": [ { "id": 26202185, "zone": 0 }, { "id": 58616392, "zone": 4 } ],
+    "spells": [ { "zone": 1, "set": true }, { "zone": 2, "set": true } ],
+    "handCount": 2,
+    "grave": [ 44095762, 10802915 ]
+  }
+}

@@ -43,6 +43,8 @@ namespace BotTest.Game.AI.Search
         public bool Battled;
         /// <summary>Ours: destroyed in our next End Phase (Jinzo revived by Jinzo - Returner), as the real card's effect does.</summary>
         public bool DestroyAtOwnersEnd;
+        /// <summary>Its effects negated while face-up (ViewCard.Negated: Vayu's synchro).</summary>
+        public bool Negated;
         /// <summary>End Phases (counting this turn's) until its battle position may change again (0: free): Lyla's lock (ViewCard.PositionLockEnds).</summary>
         public int PositionLockEndPhases;
         /// <summary>Ours: the effects (bit = description index, id*16+index) already used this turn (ViewCard.UsedEffectMask): their count limits start spent.</summary>
@@ -274,6 +276,11 @@ namespace BotTest.Game.AI.Search
                         .Append("for _,e in ipairs({tc:GetOwnEffects()}) do local d=e:GetDescription() ")
                         .Append($"if d>=16 and (({Cards[i].UsedEffectMask}>>(d&15))&1)==1 and e:GetCountLimit()>0 then e:UseCountLimit({Cards[i].Controller}) end end end) ")
                         .Append("Duel.RegisterEffect(g,0) end\n");
+                // Vayu's synchro keeps its effects negated in the rebuild (live 2026-11-27, Blackwing Hybrid #045: Armed Wing's boost and piercing
+                // came back and the replay missed).
+                if (Cards[i].Negated && Cards[i].Location == LocMZone)
+                    lua.Append($"if {c} then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_SINGLE) e:SetCode(EFFECT_DISABLE) ")
+                        .Append($"e:SetReset(RESET_EVENT+RESETS_STANDARD) {c}:RegisterEffect(e) local e2=e:Clone() e2:SetCode(EFFECT_DISABLE_EFFECT) {c}:RegisterEffect(e2) end\n");
                 if (Cards[i].DestroyAtOwnersEnd && Cards[i].Location == LocMZone)
                     lua.Append($"if {c} then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS) e:SetRange(LOCATION_MZONE) ")
                         .Append($"e:SetCode(EVENT_PHASE+PHASE_END) e:SetCountLimit(1) e:SetCondition(function(e) return Duel.IsTurnPlayer(e:GetHandler():GetControler()) end) ")

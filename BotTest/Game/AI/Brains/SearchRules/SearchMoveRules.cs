@@ -89,6 +89,17 @@ namespace BotTest.Game.AI.Brains
             _mstOwnFutureFusion && host?.Phase == (int)DuelPhase.Draw && ours != null &&
             ours.SpellCodes.Any(s => s.FaceUp && SearchHost.Is(s.Code, FutureFusion));
 
+        /// <summary>
+        /// The phase as the real game has it. A direct rebuild (the search didn't replay the real turn from its start) of a decision
+        /// after our Battle Phase plays in Main Phase 1 with the Battle Phase blocked (SearchPosition: EFFECT_CANNOT_BP): that's our
+        /// Main Phase 2 (live 2026-11-27, Blackwing Hybrid #025: read as Main Phase 1, the line's Vayu synchro and Return from the
+        /// Different Dimension weren't seen as Main Phase 2 plays).
+        /// </summary>
+        internal int RealPhase(DuelHost? host) =>
+            host == null ? 0 :
+            host.Phase == (int)DuelPhase.Main1 && host.TurnPlayer == 0 && host.Turn == _rootTurn && _view.BattlePhaseDone && _viewTurnActivationsCount
+                ? (int)DuelPhase.Main2 : host.Phase;
+
         // A face-up spell/trap that stays on the field (Continuous, Field, Equip): worth removing, unlike one that is only resolving.
         private static bool StaysOnField(int code) =>
             SearchHost.Cards.Get(code) is { } card && (card.Type & (0x20000 | 0x80000 | 0x40000)) != 0;
@@ -191,7 +202,10 @@ namespace BotTest.Game.AI.Brains
                 _prompt = prompt;
                 _idle = idle;
                 _host = host;
-                _setWindowChosen = setWindowChosen;
+                // Our own turn's set window only: the line's flag stays up into their turn, where it took their Battle Phase away
+                // (2026-11-27, Miracle Vayu #010: after our set window their lines never attacked, and their tree spread differently
+                // from the end-the-turn branch, so the lines that set Bottomless had them set ~0.5 more cards).
+                _setWindowChosen = setWindowChosen && ourTurn && prompt.Player == 0;
                 _positionWindowChosen = positionWindowChosen;
                 _allowSetsBeforePlays = allowSetsBeforePlays;
                 bool checkRules = ourTurn && prompt.Player == 0;
@@ -199,7 +213,7 @@ namespace BotTest.Game.AI.Brains
                 _theirs = checkRules ? host?.Summary(1) : null;
                 _threatAssessment = host != null && _own != null && _theirs != null ? rules.AssessThreats(host, _own, _theirs) : null;
                 _strategicState = rules._state == TagRules.BotStrategicState.Desperate ? rules._state : _threatAssessment?.State ?? rules._state;
-                _phase = host?.Phase ?? 0;
+                _phase = rules.RealPhase(host);
                 _repositionable = idle.ReposableCards ?? Array.Empty<DynamicCard>();
                 _faceUpPositionChangeAvailable = checkRules && _repositionable.Any(c => (c.Position & 0x5) != 0);
                 _summons = checkRules ? (idle.SummonableCards ?? Array.Empty<DynamicCard>())
@@ -311,6 +325,7 @@ namespace BotTest.Game.AI.Brains
                     NoOtherAnswer = noOtherAnswer,
                     OwnMonsterIds = _ownMonsterIds,
                     BattleAhead = _phase == (int)DuelPhase.Main1 && idle.CanBattlePhase,
+                    Phase = _phase,
                     DrawTrapException = noHandAnswer || (idle.SummonableCards?.Length ?? 0) == 0 &&
                         (idle.MonsterSetableCards?.Length ?? 0) == 0,
                     PlaguespreaderMayRevive = _plagueMayRevive == true
@@ -629,6 +644,9 @@ namespace BotTest.Game.AI.Brains
                 select.SelectableCards!.All(card => card.CurrentCoordinates.Location == (byte)CardLocation.Deck))
             {
                 var goodDiscards = allowedTargets.Where(CardRules.IsGoodDarkDiscard).ToArray();
+                // The deck brain's pick among them (Machina Jinzo: Jinzo - Returner with a Jinzo in our graveyard, else Jinzo).
+                if (Evaluator?.DeckSendPick is { } deckSendPick)
+                    goodDiscards = deckSendPick(goodDiscards, ruleContext.OwnGrave ?? Array.Empty<int>());
                 // Once the effect is resolving, the engine requires a legal selection.
                 if (goodDiscards.Length > 0)
                     allowedTargets = goodDiscards;
@@ -718,8 +736,8 @@ namespace BotTest.Game.AI.Brains
                 InDamageStep = inDamageStep, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
                 DrawTrapException = drawTrapException,
                 OwnFutureFusionInDrawPhase = OwnFutureFusionInDrawPhase(host, ourSide),
-                BattleAhead = ourTurn && host?.Phase == (int)DuelPhase.Main1,
-                Phase = host?.Phase ?? -1,
+                BattleAhead = ourTurn && host != null && RealPhase(host) == (int)DuelPhase.Main1,
+                Phase = host != null ? RealPhase(host) : -1,
                 OpponentSetThisTurn = host?.SetThisTurnSpellTraps(1) ?? -1,
             };
             bool IsDoomed(DynamicCard card)

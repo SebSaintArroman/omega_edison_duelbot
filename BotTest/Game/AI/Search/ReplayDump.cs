@@ -130,6 +130,7 @@ namespace BotTest.Game.AI.Search
             public int Defense { get; set; } = -1;
             public bool Borrowed { get; set; }
             public bool DestroyAtOwnersEnd { get; set; }
+            public bool Negated { get; set; }
             public int PositionLockEnds { get; set; }
             public int UsedEffectMask { get; set; }
             public int FutureFusionCounter { get; set; } = -1;
@@ -144,7 +145,7 @@ namespace BotTest.Game.AI.Search
                 Improper = c.Improper, ThisTurn = c.ThisTurn, NoAttack = c.NoAttack, BaseAttack = c.BaseAttack, BaseDefense = c.BaseDefense,
                 Battled = c.Battled, Attack = c.Attack, Defense = c.Defense, Borrowed = c.Borrowed, DestroyAtOwnersEnd = c.DestroyAtOwnersEnd,
                 PositionLockEnds = c.PositionLockEnds, UsedEffectMask = c.UsedEffectMask,
-                FutureFusionCounter = c.FutureFusionCounter, FutureFusionCode = c.FutureFusionCode,
+                FutureFusionCounter = c.FutureFusionCounter, FutureFusionCode = c.FutureFusionCode, Negated = c.Negated,
             };
 
             public ViewCard ToCard() => new(Code, Sequence, Position, Owner, Attacked,
@@ -152,7 +153,7 @@ namespace BotTest.Game.AI.Search
                 Targets.Where(t => t.Length == 3).Select(t => (t[0], t[1], t[2])).ToList(),
                 Counters.Where(t => t.Length == 2).Select(t => (t[0], t[1])).ToList(),
                 Improper, ThisTurn, NoAttack, BaseAttack, BaseDefense, Battled, Attack, Defense, Borrowed, DestroyAtOwnersEnd,
-                PositionLockEnds, UsedEffectMask, FutureFusionCounter, FutureFusionCode);
+                PositionLockEnds, UsedEffectMask, FutureFusionCounter, FutureFusionCode, Negated);
         }
 
         internal sealed class ViewDto

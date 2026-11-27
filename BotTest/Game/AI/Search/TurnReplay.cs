@@ -65,6 +65,11 @@ namespace BotTest.Game.AI.Search
             SearchHost.Available && SearchHost.Cards.Get(code)?.Text is { } text &&
             System.Text.RegularExpressions.Regex.IsMatch(text, @"Special Summon this card", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+        /// <summary>The card's text sends a card from its owner's deck to the graveyard (Armageddon Knight).</summary>
+        private static bool DeckToGrave(int code) =>
+            SearchHost.Available && SearchHost.Cards.Get(code)?.Text is { } text &&
+            System.Text.RegularExpressions.Regex.IsMatch(text, @"send [^.]*from your Deck to the (Graveyard|GY)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
         /// <summary>The card's effect changes itself to Defense Position (Lyla, Lightsworn Sorceress).</summary>
         private static bool TurnsItselfToDefence(int code) =>
             SearchHost.Available && SearchHost.Cards.Get(code)?.Text is { } text &&
@@ -295,11 +300,19 @@ namespace BotTest.Game.AI.Search
                     for (int extra = n - known.GetValueOrDefault(code); extra > 0; extra--)
                     {
                         known[code] = known.GetValueOrDefault(code) + 1;
+                        // Dealt as the id the real game showed, not the official one: a pre-errata card plays its own script (DuelSim
+                        // 2026-11-26: their Goyo Guardian, dealt as the official card, wanted an EARTH Tuner, and Plaguespreader Zombie's
+                        // synchro of it was never on offer in the line).
+                        int dealt = view.EnemyMonsters.Select(m => m.Code).Concat(view.EnemySpells.Select(s => s.Code)).Concat(view.EnemyGrave)
+                            .Concat(view.EnemyBanished).Concat(view.EnemyKnownHand).FirstOrDefault(id => id > 0 && Canon(id) == code) is > 0 and var shown &&
+                            // ...only an id the card data has: Omega's +20 ids aren't in it (live 2026-11-27, Miracle Vayu #029: Kinka-byo dealt as
+                            // 45452244 was a blank card, no Tuner, and their Mist Wurm synchro never came).
+                            (shown == code || SearchHost.Cards.Get(shown) != null) ? shown : code;
                         if (Token(code))
                             continue;
                         if (ExtraDeckMonster(code))
                         {
-                            v.EnemyKnownExtra.Add(code);
+                            v.EnemyKnownExtra.Add(dealt);
                             continue;
                         }
                         var monster = view.EnemyMonsters.FirstOrDefault(m => m.Code > 0 && Canon(m.Code) == code && setMonsterZones.Contains(m.Sequence));
@@ -332,7 +345,7 @@ namespace BotTest.Game.AI.Search
                             int at = v.EnemyMonsters.FindIndex(m => m.Sequence == lostZone);
                             if (at >= 0)
                             {
-                                v.EnemyMonsters[at] = v.EnemyMonsters[at] with { Code = code };
+                                v.EnemyMonsters[at] = v.EnemyMonsters[at] with { Code = dealt };
                                 continue;
                             }
                         }
@@ -346,7 +359,7 @@ namespace BotTest.Game.AI.Search
                             int at = v.EnemySpells.FindIndex(s => s.Sequence == vanished);
                             if (at >= 0)
                             {
-                                v.EnemySpells[at] = v.EnemySpells[at] with { Code = code };
+                                v.EnemySpells[at] = v.EnemySpells[at] with { Code = dealt };
                                 continue;
                             }
                         }
@@ -357,7 +370,7 @@ namespace BotTest.Game.AI.Search
                                     !view.EnemyKnownHand.Any(id => Canon(id) == code);
                         if (gone && handLeft == 0)
                         {
-                            milled.Add(code);
+                            milled.Add(dealt);
                             continue;
                         }
                         // A monster face-up now with no card left their hand for it: their effect summoned it from the deck (a Gladiator Beast
@@ -369,12 +382,12 @@ namespace BotTest.Game.AI.Search
                             int rest = v.EnemyDeckRest.FindIndex(id => Canon(id) == code);
                             if (rest >= 0)
                                 v.EnemyDeckRest.RemoveAt(rest);
-                            v.EnemyDeckKnown.Add(code);
+                            v.EnemyDeckKnown.Add(dealt);
                             continue;
                         }
                         if (handLeft > 0)
                             handLeft--;
-                        fromHand.Add(code);
+                        fromHand.Add(dealt);
                     }
             }
             v.EnemyKnownHand.AddRange(fromHand);
@@ -547,6 +560,14 @@ namespace BotTest.Game.AI.Search
                                 return (wait, false, null);
                             return (null, false, $"our answer ({cp.Answer.Label}) not on offer at {prompt.State}");
                         }
+                        // Our attack as Omega ran it: its server attacks with the first attacker on offer (the lowest zone) whatever index we
+                        // sent (memory: server attack order; live 2026-11-27, Blackwing Hybrid #089: "attack with Brionac", Goyo in M1 attacked for
+                        // 2800, and the replay's Brionac hit for 2300).
+                        if (prompt.Data is BattleCmdData ourBattle && cp.Answer.Key.StartsWith("attack:", StringComparison.Ordinal) &&
+                            (ourBattle.AttackableCards ?? Array.Empty<DynamicCard>())
+                                .Where(a => a.ActionIndex is { Length: > (int)BattleAction.Attack })
+                                .OrderBy(a => a.CurrentCoordinates.Sequence).FirstOrDefault() is { ID: > 0 } serverAttacker)
+                            packet = SearchActions.Packet((int)BattleAction.Attack, serverAttacker.ActionIndex![(int)BattleAction.Attack]);
                         _next = k + 1;
                         _extra = 0;
                         return (packet, false, null);
@@ -917,7 +938,10 @@ namespace BotTest.Game.AI.Search
                     // Nothing visible left to do, but a known card of theirs left the hand by the checkpoint: it was played on the way (a material
                     // gone again by then). Set first: a summoned one would have shown face-up at a window.
                     bool Played(int c) => needs.Placed.GetValueOrDefault(c) > 0 && c != SearchView.InertCard && c != SearchView.UnknownSetMonster;
-                    found ??= Pick(MainAction.SetMonster, Played) ?? Pick(MainAction.Summon, Played) ?? Pick(MainAction.SpSummon, Played)
+                    // ...unless an Extra Deck monster still has to appear: the played card was its material, summoned face-up first (live
+                    // 2026-11-27, Miracle Vayu #029: Kinka-byo Normal Summoned into their Mist Wurm synchro; the replay set it).
+                    found ??= (needs.UpMonsters.Keys.Any(ExtraDeckMonster) ? Pick(MainAction.Summon, Played) : null)
+                              ?? Pick(MainAction.SetMonster, Played) ?? Pick(MainAction.Summon, Played) ?? Pick(MainAction.SpSummon, Played)
                               ?? Pick(MainAction.Activate, Played) ?? Pick(MainAction.SetSpell, Played);
                     if (found != null)
                         return (found, null);
@@ -1083,11 +1107,24 @@ namespace BotTest.Game.AI.Search
                                 return (BitConverter.GetBytes(i), null);
                     return (chain.Forced ? BitConverter.GetBytes(0) : BitConverter.GetBytes(-1), null);
                 }
-                case SelectEffectYnData:
+                case SelectEffectYnData yn:
+                {
+                    // A trigger that sends a card from their deck to the graveyard: only when the checkpoint's graveyard has a card their field
+                    // in the line can't account for (DuelSim 2026-11-26: the real Armageddon Knight sent nothing; the replay's "yes" sent a
+                    // dealt Gorz and the line left the real game).
+                    if (DeckToGrave(Canon(yn.EffectCard.ID)) &&
+                        !needs.Grave.Keys.Any(code => !enemy.Monsters.Any(m => Canon(m.Code) == code) && !enemy.SpellCodes.Any(s => Canon(s.Code) == code)))
+                        return (new byte[] { 0 }, null);
                     // ...also in our turn, when a monster still has to appear on their side: their trigger brings it (DuelSim 2026-11-26: their
                     // Gladiator Beast tagged out into Laquari in our Battle Phase; the replay declined the tag-out).
-                    return (new[] { (byte)(TheirEffectOnUs(host, cp, needs) || OwnTrigger(host, cp) ||
+                    // ...and in their turn, a reviving trigger in an earlier phase than the checkpoint's while a monster still has to appear (live
+                    // 2026-11-27, Miracle Vayu #025: Kinka-byo's Normal Summon revived Moja in Main Phase 1 for their Stardust synchro, the
+                    // checkpoint in the Battle Phase; the replay declined it).
+                    bool earlierRevive = host.TurnPlayer == 1 && host.Phase < cp.Phase && needs.UpMonsters.Count > 0 &&
+                                         RevivesFromGrave(Canon(yn.EffectCard.ID));
+                    return (new[] { (byte)(TheirEffectOnUs(host, cp, needs) || OwnTrigger(host, cp) || earlierRevive ||
                                            host.TurnPlayer == 0 && (needs.UpMonsters.Count > 0 || needs.SetMonsters > 0) ? 1 : 0) }, null);
+                }
                 // Their number for a mill cost (Card Trooper's 1-3): as many as the graveyard cards the checkpoint still needs.
                 case AnnounceNumberData announce when needs.Grave.Values.Sum() is int milling and > 0 &&
                                                       Array.IndexOf(announce.SelectableOptions ?? Array.Empty<int>(), milling) is int at and >= 0:

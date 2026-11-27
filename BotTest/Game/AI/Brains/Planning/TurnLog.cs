@@ -169,6 +169,8 @@ namespace BotTest.Game.AI.Brains
                 catch { /* tracking is best effort */ }
                 try { await TrackMain2SummonsAsync(header); }
                 catch { /* tracking is best effort */ }
+                try { await TrackFutureFusionsAsync(header); }
+                catch { /* tracking is best effort */ }
             }
             if (IsSearchTwin || _turnStart is not { } start || start.Turn != header.CurrentTurn)
                 return;
@@ -318,6 +320,16 @@ namespace BotTest.Game.AI.Brains
         // Returner was just used: our Jinzo zones before it resolved (the new one is Returner's).
         private HashSet<int>? _jinzoZonesBeforeReturner;
 
+        // Our monster zones holding a monster Vayu's graveyard effect summoned (its effects negated while it stays face-up), by card.
+        private readonly Dictionary<int, int> _vayuSynchroZones = new();
+        // Vayu's graveyard effect was just used: our face-up monsters (zone -> card) before it resolved (the new one is its synchro).
+        private Dictionary<int, int>? _monstersBeforeVayu;
+
+        /// <summary>A synchro of ours summoned by Vayu's graveyard effect: its effects are negated (the rebuilt position re-applies it).</summary>
+        protected bool IsVayuNegated(DynamicCard card) =>
+            card.CurrentCoordinates.Controller == 0 && card.IsFaceup() &&
+            _vayuSynchroZones.TryGetValue(card.CurrentCoordinates.Sequence, out int code) && card.ID == code;
+
         /// <summary>A Jinzo our Jinzo - Returner revived: it dies in our next End Phase whatever happens (a temporary monster).</summary>
         protected bool IsReturnerJinzo(DynamicCard card) =>
             card.CurrentCoordinates.Controller == 0 && card.IsCode(Jinzo) && _returnerJinzoZones.Contains(card.CurrentCoordinates.Sequence);
@@ -400,6 +412,23 @@ namespace BotTest.Game.AI.Brains
         /// <summary>At each prompt: Returner's Jinzo found after Returner was used, and zones no longer holding a Jinzo forgotten.</summary>
         private async Task TrackTemporaryMonstersAsync()
         {
+            // Vayu's synchro (live 2026-11-27, Blackwing Hybrid #045: the rebuilt Armed Wing lost Vayu's negation, pierced Versago for 1900;
+            // the real one dealt nothing): found after Vayu's effect resolved, forgotten once a different card is in its zone.
+            if (_vayuSynchroZones.Count > 0 || _monstersBeforeVayu != null)
+            {
+                var faceUp = (await GetBotMonsterCardsAsync(onlyFaceUp: true)).Where(m => m.ID > 0)
+                    .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
+                foreach (var zone in _vayuSynchroZones.Keys.ToList())
+                    if (!faceUp.TryGetValue(zone, out int code) || code != _vayuSynchroZones[zone])
+                        _vayuSynchroZones.Remove(zone);
+                if (_monstersBeforeVayu is { } beforeVayu &&
+                    faceUp.Where(kv => !beforeVayu.TryGetValue(kv.Key, out int was) || was != kv.Value).ToList() is { Count: > 0 } summoned)
+                {
+                    foreach (var kv in summoned)
+                        _vayuSynchroZones[kv.Key] = kv.Value;
+                    _monstersBeforeVayu = null;
+                }
+            }
             if (_returnerJinzoZones.Count == 0 && _jinzoZonesBeforeReturner == null)
                 return;
             var jinzos = (await GetBotMonsterCardsAsync(onlyFaceUp: true)).Where(m => m.IsCode(Jinzo)).Select(m => (int)m.CurrentCoordinates.Sequence).ToHashSet();
@@ -418,6 +447,11 @@ namespace BotTest.Game.AI.Brains
             if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } step && step.Key.Contains(JinzoReturner.ToString()) &&
                 !step.Key.StartsWith("pick:"))
                 _jinzoZonesBeforeReturner = _ownMonsters.Where(m => m.IsCode(Jinzo) && m.IsFaceup()).Select(m => (int)m.CurrentCoordinates.Sequence).ToHashSet();
+            // Vayu's graveyard effect used: the monster that turns up next is its negated synchro.
+            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } vayuStep && vayuStep.Key.Contains(BlackwingVayuTheEmblemOfHonor.ToString()) &&
+                !vayuStep.Key.StartsWith("pick:"))
+                _monstersBeforeVayu = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
+                    .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
             // Sirocco the Dawn used: its target (our next pick of our own monster) alone may attack this turn (SearchView.OnlyAttackerZone).
             if (!IsSearchTwin && _siroccoPending == _currentHeader.CurrentTurn && data is SelectCardData siroccoPick && response.Length >= 2 &&
                 siroccoPick.SelectableCards is { } offered && response[1] < offered.Length &&
@@ -426,6 +460,8 @@ namespace BotTest.Game.AI.Brains
                 _siroccoTarget = (_currentHeader.CurrentTurn, at.Sequence);
                 _siroccoPending = -1;
             }
+            if (!IsSearchTwin)
+                RecordFutureFusionPick(state, data, response);
             if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } siroccoUse && SearchActions.KeyCardId(siroccoUse.Key) == BlackwingSiroccoTheDawn &&
                 (siroccoUse.Key.StartsWith($"{(int)MainAction.Activate}:") || siroccoUse.Key.StartsWith("chain:")))
                 _siroccoPending = _currentHeader.CurrentTurn;

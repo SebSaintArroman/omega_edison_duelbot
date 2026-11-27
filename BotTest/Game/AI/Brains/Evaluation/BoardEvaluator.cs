@@ -21,6 +21,8 @@ namespace BotTest.Game.AI.Brains
         internal Func<bool, OmegaBotWrapper.Enum.DuelPhase, SideSummary, bool>? BackrowDoomRule { get; init; }
         /// <summary>Our deck is Machina Jinzo: MST may target our own Future Fusion in the Draw Phase (DeckBotBrain.SearchMstOwnFutureFusion).</summary>
         internal bool MstOwnFutureFusion { get; init; }
+        /// <summary>The deck brain's pick among the good DARK discards a deck send may take (DeckBotBrain.SearchDeckSendPick); null: any.</summary>
+        internal Func<int[], IReadOnlyCollection<int>, int[]>? DeckSendPick { get; init; }
         /// <summary>Weight of a card's effect points (EffectEvaluator: a searcher or negate ~4) next to its body.</summary>
         [Tunable("Weight of a card's effect points (EffectEvaluator: a searcher or negate ~4) next to its body.")]
         private static readonly Tuned<double> FieldEffectWeight = new(0.25), HeldEffectWeight = new(0.1);

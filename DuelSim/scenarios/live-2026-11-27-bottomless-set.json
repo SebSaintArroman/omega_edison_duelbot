@@ -1,0 +1,16 @@
+// Live 2026-11-27 15:16, Miracle Vayu turn 2 Main Phase 2 (log 2026-11-27_151450_Miracle_Vayu #010): the search ended the turn over
+// setting Bottomless Trap Hole; their lines set more cards when ours had Bottomless set.
+{
+  "deck": "Vayu", "opponent": "HeroFrog", "lp": [10000, 8000], "turn": 2, "phase": "main2", "decision": "idle",
+  "normalSummonUsed": true,
+  "ours": {
+    "monsters": [ { "id": 75498415, "zone": 2, "thisTurn": true, "attacked": true } ],
+    "hand": [ 9596126, 72714392, 33420078, 6343408, 29401950, 22624373 ],
+    "grave": [ 55144522 ]
+  },
+  "theirs": {
+    "spells": [ { "zone": 0, "set": true } ],
+    "handCount": 5,
+    "grave": [ 70368879, 70368879, 135598 ]
+  }
+}

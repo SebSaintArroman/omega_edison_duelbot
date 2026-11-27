@@ -133,6 +133,8 @@ namespace BotTest.Game.AI.Brains
             _activatedThisTurn.Clear();
             _usedEffects.Clear();
             _chainDescriptions.Clear();
+            _futureFusions.Clear();
+            _futureFusionPickPending = -1;
             PendingAction = default;
             OpponentMemory.Clear();
             Summons.Clear();

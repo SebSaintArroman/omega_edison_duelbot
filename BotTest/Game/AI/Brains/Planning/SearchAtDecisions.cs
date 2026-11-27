@@ -70,6 +70,12 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         internal virtual bool SearchMstOwnFutureFusion => false;
 
+        /// <summary>
+        /// The deck's pick among the good DARK discards a deck send (Armageddon Knight, Dark Grepher) may take, for the search's rules: the
+        /// offered ids and our graveyard in, the allowed ids out. Null: any of them.
+        /// </summary>
+        internal virtual Func<int[], IReadOnlyCollection<int>, int[]>? SearchDeckSendPick => null;
+
         /// <summary>The deck's value for next turn at the end of a line, given the cards we activated this turn (Black Whirlwind's kept
         /// Normal Summon). Card units; 0 by default.</summary>
         internal virtual double SearchNextTurnValue(DuelSim.Engine.SideSummary own, IReadOnlyCollection<int> activatedThisTurn) => 0;
@@ -2094,11 +2100,11 @@ namespace BotTest.Game.AI.Brains
                     // Theirs, taken until the End Phase (Brain Control / Mind Control / Change of Heart activated this turn): it goes back
                     // in the rebuilt turn too and doesn't count toward our exposure (C1, user 2026-11-16). Taken for good (Goyo): ours.
                     Borrowed = card.Owner == 1 && _activatedThisTurn.Overlaps(TemporaryControlIds),
-                    DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card),
+                    DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = IsVayuNegated(card),
                     UsedEffectMask = UsedEffectMask(card) });
             foreach (var card in await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, true))
-                view.OwnSpells.Add(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card),
-                    UsedEffectMask = (card.Position & 0x5) != 0 ? UsedEffectMask(card) : 0 });
+                view.OwnSpells.Add(WithFutureFusion(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card),
+                    UsedEffectMask = (card.Position & 0x5) != 0 ? UsedEffectMask(card) : 0 }, 0));
 
             // Their side: face-up cards in full; face-down ones by zone, named only when we remember them.
             var faceUpMonsters = (await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, false)).ToDictionary(c => (int)c.CurrentCoordinates.Sequence);
@@ -2136,7 +2142,7 @@ namespace BotTest.Game.AI.Brains
                 if (!faceUpSpells.ContainsKey(z) && !await ZoneOccupiedAsync(ids, CardLocation.SpellZone, z))
                     continue;
                 if (faceUpSpells.TryGetValue(z, out var up) && up.ID > 0)
-                    view.EnemySpells.Add(ToView(up, up.ID));
+                    view.EnemySpells.Add(WithFutureFusion(ToView(up, up.ID), 1));
                 else
                     view.EnemySpells.Add(new ViewCard(OpponentDeck.KnownSet(false, z) ?? 0, z, SearchPosition.PosFaceDown, 1, false, null, new(), new()));
             }
@@ -2174,6 +2180,7 @@ namespace BotTest.Game.AI.Brains
             // threat term (their number and how explosive their deck is).
             view.EnemyKnownHand.AddRange(KnownEnemyHand().Take(view.EnemyHandCount));
             FillArrivedThisTurn(view);
+            FlagMissingCards(bot, view);
             return view;
         }
     }

@@ -53,7 +53,8 @@ namespace BotTest.Game.AI.Brains
             new("special summons from the deck", R(@"special summon .{0,80}? from your deck"), V("special summons from the deck", 4)),
             new("takes control", R(@"take control|gain control"), V("takes control", 5)),
             // Negating effects/activations is strong; negating an attack only stalls one attack (like Necro Gardna).
-            new("negates", R(@"\bnegate(?![^.]{0,20}\battack\b)"), V("negates", 4)),
+            // User, 2026-11-27: "negating an effect is a very strong keyword" (Stardust Dragon): 8 (was 4).
+            new("negates", R(@"\bnegate(?![^.]{0,20}\battack\b)"), V("negates", 8)),
             new("negates an attack", R(@"\bnegate[^.]{0,20}\battack\b"), V("negates an attack", 0.5)),
             new("draws", R(@"\bdraw\b"), V("draws", 3)),
             new("special summons", R(@"special summon"), V("special summons", 2)),
@@ -109,6 +110,8 @@ namespace BotTest.Game.AI.Brains
         // A Special Summon of a monster from the graveyard (not of itself, e.g. King of the Beasts).
         private static readonly Regex RevivesFromGraveyard = R(@"(in|from) your (graveyard|gy)\b");
         private static readonly Regex RevivesItself = R(@"special summon this card");
+        // A graveyard effect that needs this card's own effect to have resolved this turn (Stardust Dragon's End Phase comeback).
+        private static readonly Regex OwnEffectThisTurnCondition = R(@"if the previous effect was applied this turn|tributed by (its own|this card's) effect");
         // A Special Summon of some other card ("Special Summon 1 ...", "Special Summon that monster"), not just this card / "it".
         private static readonly Regex SummonsAnother = R(@"special summon (?!this card\b|it\b)");
         // A union monster's equip / unequip sentence.
@@ -293,6 +296,9 @@ namespace BotTest.Game.AI.Brains
                 {
                     sentences = sentences.Where(s => GraveyardEffect.IsMatch(s) || IsGraveyardPlaySentence(s) ||
                                                      ReferenceEquals(rule.Pattern, FusionSubstitute) && MentionsGrave.IsMatch(s)).ToList();
+                    // A comeback only after its own effect this turn (Stardust Dragon: "if the previous effect was applied this turn"):
+                    // a card that went to the GY any other way (destroyed by battle) can't use it: 0 (user, 2026-11-27).
+                    sentences = sentences.Where(s => !OwnEffectThisTurnCondition.IsMatch(s)).ToList();
                     if (sentences.Count == 0)
                         continue;
                 }

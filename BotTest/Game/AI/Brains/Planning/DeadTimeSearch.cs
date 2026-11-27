@@ -194,6 +194,7 @@ namespace BotTest.Game.AI.Brains
                 RewardGladiatorBattles = RewardGladiatorBattles,
                 BackrowDoomRule = SearchBackrowDoomRule,
                 MstOwnFutureFusion = SearchMstOwnFutureFusion,
+                DeckSendPick = SearchDeckSendPick,
                 TheirNormalAttack = biggest?.Normal ?? BoardEvaluator.NoListNormalAttack,
                 TheirTributeAttack = biggest?.Tribute ?? BoardEvaluator.NoListTributeAttack,
                 TheirKnownBoost = knownBoost,

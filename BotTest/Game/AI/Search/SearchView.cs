@@ -36,7 +36,9 @@ namespace BotTest.Game.AI.Search
         /// <summary>A face-up Future Fusion waiting to summon: its turn counter at the snapshot (the owner's Standby Phases passed since it was
         /// activated, -1 unknown) and the Fusion Monster it picked (0 unknown). The rebuild restores what its activation set up (the
         /// script's rebuild hook); without them its Standby Phase summon never comes (DuelSim 2026-11-26).</summary>
-        int FutureFusionCounter = -1, int FutureFusionCode = 0);
+        int FutureFusionCounter = -1, int FutureFusionCode = 0,
+        /// <summary>Ours: its effects negated while it stays face-up (a synchro Vayu's graveyard effect summoned): the rebuild re-applies it.</summary>
+        bool Negated = false);
 
     /// <summary>
     /// Everything the bot knows at a decision (only what Omega shows it, plus its own deck list and the deck read), and
@@ -385,6 +387,7 @@ namespace BotTest.Game.AI.Search
                 (p.Attack, p.Defense) = (card.Attack, card.Defense);
                 p.Battled = card.Battled && controller == 1;
                 p.DestroyAtOwnersEnd = card.DestroyAtOwnersEnd && controller == 0;
+                p.Negated = card.Negated && location == SearchPosition.LocMZone;
                 p.UsedEffectMask = controller == 0 ? card.UsedEffectMask : 0;
                 (p.FutureFusionCounter, p.FutureFusionCode) = (card.FutureFusionCounter, card.FutureFusionCode);
                 p.PositionLockEndPhases = card.PositionLockEnds > 0 ? Math.Max(0, card.PositionLockEnds - RealTurn + 1) : 0;

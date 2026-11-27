@@ -1,0 +1,18 @@
+// Live 2026-11-27 15:33, Miracle Vayu turn 9 battle (log 2026-11-27_152348_Miracle_Vayu #046-#048): Goyo Guardian (pre-errata id,
+// as the live game showed it) facing Stardust Dragon and Mist Wurm. Live it attacked Mist Wurm (a close call over Stardust), then
+// declined Goyo's take. User: Stardust is the target (Mist Wurm's on-summon bounce is spent); why no Goyo take?
+{
+  "deck": "Vayu", "opponent": "HeroFrog", "lp": [1500, 8400], "turn": 9, "phase": "main1", "decision": "battle",
+  "normalSummonUsed": true,
+  "ours": {
+    "monsters": [ { "id": 7391468, "zone": 2, "thisTurn": true } ],
+    "hand": [ 6343408, 6343408 ],
+    "grave": [ 72714392, 19613556, 70342110, 29401950, 70368879, 28985331 ],
+    "banished": [ 75498415, 72714392, 33420078 ]
+  },
+  "theirs": {
+    "monsters": [ { "id": 44508094, "zone": 0 }, { "id": 27315304, "zone": 3 } ],
+    "handCount": 3,
+    "grave": [ 70368879, 70368879 ]
+  }
+}

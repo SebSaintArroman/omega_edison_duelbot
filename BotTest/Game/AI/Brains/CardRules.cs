@@ -171,6 +171,13 @@ namespace BotTest.Game.AI.Brains
                     return disabled | (theirFreshSet && ourThreat ? TagRules.Tag.None : TagRules.Tag.ActivateAtFirstOpportunity);
                 }),
 
+            // Return from the Different Dimension
+            // Never in Main Phase 2, a hard rule (user, 2026-11-27, Blackwing Hybrid #030: "return from a different dimension should
+            // never ever be activated in mp2. give that a hard card rule"; it paid 2600 LP to bring back Vayu and Sirocco, banished
+            // again in the End Phase).
+            new(new[] { ReturnFromTheDifferentDimension }, TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => context.Phase == (int)DuelPhase.Main2 ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
+
             // Waboku
             new(new[] { CardId.Waboku }, TagRules.Tag.ProtectsMonsters | TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.IsDoomed || context.InDamageStep && context.GladiatorWouldBeDestroyed

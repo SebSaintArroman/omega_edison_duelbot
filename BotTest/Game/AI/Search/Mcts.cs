@@ -1329,6 +1329,7 @@ namespace BotTest.Game.AI.Search
             string? lastKey = null; // the answer that led into the current node (for transpositions)
             bool attacked = false;
             (SideSummary Ours, SideSummary Theirs, bool Attacked)? turnEnd = null;
+            SideSummary? ownedAtTurnEnd = null; // our side as our turn ended without the monsters we took (Goyo, Brain Control): the sitting duck
             bool followRoutine = false;
             int randomSeen = host.RandomEvents;
             int routineNext = 0;
@@ -1463,7 +1464,10 @@ namespace BotTest.Game.AI.Search
                 {
                     var codesNow = host.MonsterCodes(0); // not the whole side summary (its hand, graveyard and deck reads): line-time audit 2026-11-25
                     // (The duel's first turn counts as Main Phase 2: no battle possible; user, 2026-11-18.)
-                    if ((host.Phase == (int)DuelPhase.Main2 || _view.FirstTurnOfDuel && host.Phase == (int)DuelPhase.Main1) && lastOwnCodes != null)
+                    // (A direct rebuild of a decision after our Battle Phase plays our Main Phase 2 as a Main Phase 1 with the Battle Phase
+                    // blocked: SearchMoveRules.RealPhase. Live 2026-11-27, Blackwing Hybrid #025: the line's Vayu synchro in Main Phase 2
+                    // kept its full board value.)
+                    if ((MoveRules.RealPhase(host) == (int)DuelPhase.Main2 || _view.FirstTurnOfDuel && host.Phase == (int)DuelPhase.Main1) && lastOwnCodes != null)
                     {
                         var before = lastOwnCodes.ToList();
                         main2Codes.AddRange(codesNow.Where(c => !before.Remove(c)));
@@ -1534,6 +1538,7 @@ namespace BotTest.Game.AI.Search
                     if (host.Turn != lastTurn && lastTurn == SearchTurn && rootReached && turnEnd == null)
                     {
                         turnEnd = (host.Summary(0), host.Summary(1), attacked); // our turn just ended: the board their backrow would have hit
+                        ownedAtTurnEnd = host.Summary(0, excludeForeign: true);
                         activatedInTurn = ActivatedInOurTurn();
                         lylaEffectUsed = LylaEffectUsedInOurTurn();
                         heavyExposure = _evaluator.HeavyExposure(turnEnd.Value.Ours, turnEnd.Value.Theirs);
@@ -2129,6 +2134,7 @@ namespace BotTest.Game.AI.Search
             if (turnEnd == null && host.Turn == SearchTurn)
             {
                 turnEnd = (host.Summary(0), host.Summary(1), attacked);
+                ownedAtTurnEnd = host.Summary(0, excludeForeign: true);
                 activatedInTurn = ActivatedInOurTurn();
                 lylaEffectUsed = LylaEffectUsedInOurTurn();
                 heavyExposure = _evaluator.HeavyExposure(turnEnd.Value.Ours, turnEnd.Value.Theirs);
@@ -2143,7 +2149,9 @@ namespace BotTest.Game.AI.Search
             // remove the fear of heavy storm and traps"). The sitting duck (their next attacker) stays.
             (peakTorrential, peakMirror, heavyExposure, peakSpot, peakIcarus) = (peakTorrential * TorrentialFear, peakMirror * MirrorForceFear,
                 heavyExposure * HeavyStormFear, peakSpot * SingleRemovalFear, peakIcarus * IcarusFear);
-            double sittingDuck = turnEnd is { } atEnd ? _evaluator.SittingDuckExposure(atEnd.Ours, atEnd.Theirs, lylaEffectUsed) : 0;
+            // A monster we took from them (Goyo Guardian, Brain Control) cost us nothing: no sitting duck for it, as exposures are net of what
+            // they cost us (user, 2026-11-27: Goyo's take of Mist Wurm scored ~0.9 below declining it, all from its sitting duck).
+            double sittingDuck = turnEnd is { } atEnd ? _evaluator.SittingDuckExposure(ownedAtTurnEnd ?? atEnd.Ours, atEnd.Theirs, lylaEffectUsed) : 0;
             double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck;
             if (Math.Abs(exposure) > 0.05)
                 trace?.Add($"  (overexposure: Torrential {peakTorrential:0.00}, Mirror Force {peakMirror:0.00}, Heavy Storm {heavyExposure:0.00}, " +
