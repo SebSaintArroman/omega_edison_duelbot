@@ -58,7 +58,8 @@ namespace BotTest.Game.AI.Brains
             new(new[] { CardId.ElementalHEROStratos }, TagRules.Tag.ActivateOnSummon),
 
             // Blackwing - Blizzard the Far North
-            new(new[] { BlackwingBlizzardTheFarNorth }, TagRules.Tag.ActivateOnSummon),
+            new(new[] { BlackwingBlizzardTheFarNorth }, TagRules.Tag.ActivateOnSummon | TagRules.Tag.DoNotSet),
+            new(new[] { BlackwingBoraTheSpear, BlackwingShuraTheBlueFlame }, TagRules.Tag.DoNotSet),
 
             // Lyla's optional effect is declined only in her summon window.
             new(new[] { CardId.LylaLightswornSorceress, CardId.LylaLightswornSorceressPreErrata }, TagRules.Tag.DeclineEffectOnSummon),
@@ -84,10 +85,13 @@ namespace BotTest.Game.AI.Brains
             new(new[] { CardId.Honest }, TagRules.Tag.StatChangeEffect), 
 
             // Blackwing - Kalut the Moon Shadow
-            new(new[] { BlackwingKalutTheMoonShadow }, TagRules.Tag.StatChangeEffect), 
+            new(new[] { BlackwingKalutTheMoonShadow }, TagRules.Tag.StatChangeEffect | TagRules.Tag.DoNotSet),
 
             // Shrink
             new(new[] { CardId.Shrink }, TagRules.Tag.StatChangeEffect), 
+
+            // A Normal Set preserves Dupe Frog's 2000 DEF. Its Special Summon position is handled separately.
+            new(new[] { DupeFrog }, TagRules.Tag.SetOnly),
 
             // Swap Frog: activate its summon effect while any listed Frog target remains in our deck.
             new(new[] { CardId.SwapFrog }, TagRules.Tag.ActivateOnSummon,
@@ -178,6 +182,13 @@ namespace BotTest.Game.AI.Brains
             new(new[] { ReturnFromTheDifferentDimension }, TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.Phase == (int)DuelPhase.Main2 ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
 
+            new(new[] { BurialFromADifferentDimension }, TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => context.IsOurTurn &&
+                    context.OwnBanished?.Count(id => CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.GoodDiscard)) >= 2
+                        ? TagRules.Tag.DoNotActivate : TagRules.Tag.None),
+
+            new(new[] { IndomitableGladiatorBeast }, TagRules.Tag.GoodDiscard),
+
             // Waboku
             new(new[] { CardId.Waboku }, TagRules.Tag.ProtectsMonsters | TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.IsDoomed || context.InDamageStep && context.GladiatorWouldBeDestroyed
@@ -190,7 +201,7 @@ namespace BotTest.Game.AI.Brains
             // monster) always, right before the Battle Phase (user, 2026-11-25: "don't use sirocco onto an empty board unless it gives you a
             // lethal attack in which case always do"; "only do this right before battle, in the atk position change window").
             // Its target: our Bora when the boost is that lethal (user, 2026-11-25).
-            new(new[] { BlackwingSiroccoTheDawn }, TagRules.Tag.GoodDiscard | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateBeforeBattle,
+            new(new[] { BlackwingSiroccoTheDawn }, TagRules.Tag.DoNotSet | TagRules.Tag.GoodDiscard | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateBeforeBattle,
                 TagsToDisableWhen: SiroccoTagsToDisable, AllowedTargets: SiroccoTargets),
 
             // Blackwing - Vayu the Emblem of Honor
@@ -333,6 +344,9 @@ namespace BotTest.Game.AI.Brains
 
             // Gladiator Beasts aren't set (they want to battle and tag out), except the one a routine sets, or with Waboku in
             // hand to keep a set one alive.
+            new(IsGladiatorBeast, TagRules.Tag.GoodDiscard,
+                TagsToDisableWhen: (_, context) => context.OwnHand.Count(IsGladiatorBeast) <= 2
+                    ? TagRules.Tag.GoodDiscard : TagRules.Tag.None),
             new(IsGladiatorBeast, TagRules.Tag.DoNotSet,
                 TagsToDisableWhen: (id, context) =>
                     context.PlannedSetCardId > 0 && Search.SearchHost.Is(id, context.PlannedSetCardId) ||

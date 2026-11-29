@@ -264,15 +264,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             return null;
         }
 
-        internal override double SearchSetupValue(DuelSim.Engine.SideSummary own)
-        {
-            if (!own.Monsters.Any(m => m.FaceUp && Search.SearchHost.Is(m.Code, CardId.GladiatorBeastDarius)))
-                return 0;
-            return -own.Monsters
-                .Where(m => m.FaceUp && m.Negated && CardId.Glads.Any(id => Search.SearchHost.Is(m.Code, id)))
-                .Sum(m => GladBodyBase + GladBodyPerThousand * (m.AttackPosition ? m.Attack : m.Defense * BoardEvaluator.DefenceShare) / 1000);
-        }
-
         // (No deck graveyard values: Shield Warrior, Skill Successor and Indomitable have their own graveyard readings; user, 2026-11-17.)
 
         protected override int[] ValueSetIds => GladValueSets;
@@ -553,6 +544,16 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         // The turn a routine wants the next tag-out to bring in Bestiari (Gyzarus material).
         private int _tagBestiariTurn = -1;
 
+        protected override async Task RecordDeckChainHoldsAsync(DecisionContext<SelectChainData> context)
+        {
+            if (IsOwnTurn(context.Header) ||
+                (DuelPhase)context.Header.CurrentPhase is not (DuelPhase.Draw or DuelPhase.Standby))
+                return;
+            foreach (var card in context.StateData.SelectableCards ?? Array.Empty<DynamicCard>())
+                if (card.IsCode(CardId.RaigekiBreak) && !await DoomedAsync(card, context.Header))
+                    HoldKey(card.ID, "chain:", GladRules.RaigekiThreat);
+        }
+
         private async Task<IdleCmdResponse?> TryRaigekiThreatAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> enemyMonsters)
         {
             var raigeki = (state.ActivableCards ?? Array.Empty<DynamicCard>())
@@ -716,7 +717,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 // A Bestiari staying on our field: Gyzarus in Main Phase 2 shuffles this tag-in back into the deck, so only its
                 // tag-in effect counts, not its body (user, 2026-11-11: "it may as well get retiari (or equeste or something)").
                 var ours = await GetBotMonsterCardsAsync();
-                bool dariusWorth = await DariusRevivesWorthAsync(ours, grave, (DuelPhase)context.Header.CurrentPhase);
+                bool dariusWorth = await DariusRevivesWorthAsync(ours, grave, context.Header);
                 var battlePhase = (DuelPhase)context.Header.CurrentPhase;
                 bool fodder = ours.Any(m => m.IsFaceup() && m.IsCode(CardId.GladiatorBeastBestiari) && !CanTagOutNow(m, battlePhase)) &&
                               (DuelPhase)context.Header.CurrentPhase is DuelPhase.BattleStart or DuelPhase.BattleStep or DuelPhase.Damage or DuelPhase.DamageCal or DuelPhase.Battle;
@@ -732,7 +733,14 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                         (value, why) = (value + 100, "the Bestiari planned for Gyzarus");
                     valued.Add((x, value, why));
                 }
-                valued = valued.OrderByDescending(v => v.Value).ToList();
+                int exposedPower = enemyMonsters.Select(monster => monster.IsAttack() ? monster.Attack : monster.Defense)
+                    .DefaultIfEmpty(0).Min();
+                bool setTrap = enemySpells.Any(card => !card.IsFaceup() &&
+                    (card.ID <= 0 || card.HasType(CardType.Trap)));
+                int preferredTag = CardRules.PreferredGladiatorTag(indexed.Select(x => x.Card.ID), setTrap, exposedPower);
+                valued = valued.OrderByDescending(v => v.X.Card.IsCode(preferredTag))
+                    .ThenByDescending(v => dariusWorth || !v.X.Card.IsCode(CardId.GladiatorBeastDarius))
+                    .ThenByDescending(v => v.Value).ToList();
                 var ordered = valued.Select(v => v.X).ToList();
                 if (valued.Count > 0)
                     Note(context, $"tag in {CardNames.Get(valued[0].X.Card.ID)}: {valued[0].Why} ({valued[0].Value:0.0})" +
@@ -796,7 +804,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
 
             // Discards (Raigeki Break, Heraklinos): Shield Warrior and Indomitable first (they work from the GY), then the least useful.
             if (hint == DHint.DISCARD && allOurs && In(CardLocation.Hand) && Rule(GladRules.Discard))
-                return Pick(indexed.OrderBy(x => DiscardRank(x.Card)), count, "discard");
+            {
+                var hand = (await GetBotHandCardsAsync()).Select(card => card.ID).ToArray();
+                var rules = new CardRuleRegistry.Context(Array.Empty<int>(), hand, 0, 0, 0, false);
+                return Pick(indexed.OrderByDescending(x => (CardRuleRegistry.TagsFor(x.Card.ID, rules) & TagRules.Tag.GoodDiscard) != 0)
+                    .ThenBy(x => DiscardRank(x.Card)), count, "discard");
+            }
 
             return await base.OnSelectCardAsync(context, ct);
         }
@@ -967,20 +980,23 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             (card.IsCode(CardId.Glads) || card.IsCode(CardId.GladiatorBeastGyzarus)) &&
             phase is DuelPhase.BattleStart or DuelPhase.BattleStep or DuelPhase.Damage or DuelPhase.DamageCal or DuelPhase.Battle;
 
-        private async Task<bool> DariusRevivesWorthAsync(List<DynamicCard> ours, List<DynamicCard> grave, DuelPhase phase)
+        private async Task<bool> DariusRevivesWorthAsync(List<DynamicCard> ours, List<DynamicCard> grave, BotStateHeader header)
         {
-            if (grave.Any(g => g.IsCode(CardId.GladiatorBeastBestiari, CardId.GladiatorBeastLaquari)))
-                return true;
-            if (!grave.Any(g => g.IsCode(CardId.Glads)))
+            var phase = (DuelPhase)header.CurrentPhase;
+            if (phase is not (DuelPhase.BattleStart or DuelPhase.BattleStep or DuelPhase.Battle or DuelPhase.Damage or DuelPhase.DamageCal) || !IsOwnTurn(header) || !grave.Any(g => g.IsCode(CardId.Glads)))
                 return false;
-            if (ours.Any(m => m.IsFaceup() && m.IsCode(CardId.GladiatorBeastBestiari, CardId.GladiatorBeastLaquari) && !CanTagOutNow(m, phase)))
-                return true;
-            if (!ours.Any(m => CanTagOutNow(m, phase)))
-                return false;
-            // One of them still in the deck for that tag-out: copies run minus those seen (hand, graveyard, field, banished).
+            var extra = await CurrentField.GetCardsInLocation(CardLocation.Extra);
+            var staying = ours.Where(m => m.IsFaceup() && m.IsCode(CardId.GladMonsters) && !CanTagOutNow(m, phase)).ToList();
+            var tagging = ours.Where(m => CanTagOutNow(m, phase)).ToList();
+            int futureMaterials = staying.Count + tagging.Sum(m => m.IsCode(CardId.GladiatorBeastGyzarus) ? 2 : 1);
             var seen = (await GetBotHandCardsAsync()).Concat(grave).Concat(ours)
-                .Concat(await CurrentField.GetCardsInLocation(CardLocation.Removed)).Where(c => c.CurrentCoordinates.Controller == 0 || c.CurrentCoordinates.Location != (byte)CardLocation.Removed).ToList();
-            return seen.Count(c => c.IsCode(CardId.GladiatorBeastBestiari)) < 1 || seen.Count(c => c.IsCode(CardId.GladiatorBeastLaquari)) < 3;
+                .Concat(await CurrentField.GetCardsInLocation(CardLocation.Removed))
+                .Where(c => c.CurrentCoordinates.Controller == 0 || c.CurrentCoordinates.Location != (byte)CardLocation.Removed).ToList();
+            bool MaterialAvailable(int id, int copies) =>
+                grave.Any(g => g.IsCode(id)) || staying.Any(m => m.IsCode(id)) || tagging.Count > 0 && seen.Count(c => c.IsCode(id)) < copies;
+            return extra.Any(c => c.IsCode(CardId.GladiatorBeastGyzarus)) && MaterialAvailable(CardId.GladiatorBeastBestiari, 1) ||
+                futureMaterials > 0 && extra.Any(c => c.IsCode(CardId.GladiatorBeastHeraklinos)) &&
+                MaterialAvailable(CardId.GladiatorBeastLaquari, 3);
         }
 
         private static int ReviveRank(DynamicCard card) =>

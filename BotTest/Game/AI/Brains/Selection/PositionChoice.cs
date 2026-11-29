@@ -69,15 +69,25 @@ namespace BotTest.Game.AI.Brains
                 : null;
         }
 
-        public CardPosition? RequiredSummonPosition(SelectPositionData state) =>
-            CardRuleRegistry.RequiredSummonPosition(state.CardID, state.Positions);
+        private async Task<CardPosition?> BoardSummonPositionAsync(SelectPositionData state, BotStateHeader header)
+        {
+            if (!Search.SearchHost.Available || CardRuleRegistry.RequiredSummonPosition(state.CardID, state.Positions) == null &&
+                !CardRules.IsGladiatorBeast(state.CardID) && !Search.SearchHost.Is(state.CardID, DupeFrog))
+                return CardRuleRegistry.RequiredSummonPosition(state.CardID, state.Positions);
+            var attackers = (await GetEnemyMonsterCardsAsync()).Where(card => card.IsFaceup() &&
+                (IsOwnTurn(header) || card.IsAttack() && !card.Attacked));
+            return CardRuleRegistry.RequiredBoardSummonPosition(state.CardID, state.Positions, await CurrentField.GetBotLifePoints(),
+                attackers.Select(card => card.Attack).DefaultIfEmpty(0).Max()) ??
+                CardRuleRegistry.RequiredSummonPosition(state.CardID, state.Positions);
+        }
 
         public override async Task<CardPosition> OnSelectPositionAsync(DecisionContext<SelectPositionData> context, CancellationToken ct = default)
         {
-            if (RequiredSummonPosition(context.StateData) is CardPosition required)
-                return required;
             var positions = context.StateData.Positions ?? Array.Empty<byte>();
             int id = context.StateData.CardID;
+            var required = await BoardSummonPositionAsync(context.StateData, context.Header);
+            if (required.HasValue)
+                return required.Value;
             // Summoned on their turn (Gorz and its token, a Battle Fader, a trap monster): attack position only if it beats
             // every attacker of theirs that can still attack; otherwise defence takes no damage (seen 2026-11-10: the Gorz
             // token went in attack position with Faultroll and Hyunlei still to attack).

@@ -46,6 +46,18 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Every answer the real bot sent: in our turn, after the anchor, it's a step of the replay.</summary>
         public virtual void ResponseSent(BotState state, object? data, byte[] response)
         {
+            if (data is SelectChainData chain && response.Length >= sizeof(int))
+            {
+                int index = BitConverter.ToInt32(response, 0);
+                RecordSentBattleBoost(chain, index);
+                if (chain.SelectableCards is { } cards && index >= 0 && index < cards.Length && cards[index].IsCode(BattleFader))
+                    _battleFaderSentTurn = _currentHeader.CurrentTurn;
+            }
+            if (state is BotState.SelectIdleCmd or BotState.SelectBattleCmd)
+            {
+                _sentBattleBoosts = null;
+                _battleFaderSentTurn = -1;
+            }
             RecordCheckpointAnswer(state, data, response); // every turn, ours or theirs (DeckBotBrain.TurnLog)
             if (IsSearchTwin || !IsOwnTurn(_currentHeader))
                 return;

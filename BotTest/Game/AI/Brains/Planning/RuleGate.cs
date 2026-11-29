@@ -31,6 +31,36 @@ namespace BotTest.Game.AI.Brains
                 return null;
             if (Answers(state, data) is not { Count: >= 2 } answers || KeyOf(state, data, answer, answers) is not string key)
                 return null;
+            async Task<bool> ChainActivationAllowed(object candidate)
+            {
+                if (data is not SelectChainData { Forced: false, SelectableCards: { } cards } chain ||
+                    candidate is not int index || index < 0 || index >= cards.Length)
+                    return true;
+                var context = new DecisionContext<SelectChainData>
+                {
+                    Bot = bot, Header = _currentHeader, State = state, StateData = chain
+                };
+                if (!await LiveChainActivationAllowedAsync(context, cards[index]))
+                    return false;
+                if (!CardRules.IsAttackBoost(cards[index].ID, cards[index].CurrentCoordinates.Location))
+                    return true;
+                int? allowed = await ApplySharedChainRulesAsync(context, index);
+                return allowed == null || allowed == index;
+            }
+            if (data is SelectEffectYnData effect && effect.EffectCard.IsCode(CardId.GorzTheEmissaryOfDarkness) && answer is true &&
+                await GorzNowAsync(new DecisionContext<SelectEffectYnData>
+                {
+                    Bot = bot, Header = _currentHeader, State = state, StateData = effect
+                }, new()) == null)
+                return false;
+            if (!await ChainActivationAllowed(answer))
+            {
+                DropPlan(bot, "its chain activation failed the live card rule");
+                return -1;
+            }
+            if (data is SelectPositionData position && answer is CardPosition selected &&
+                await BoardSummonPositionAsync(position, _currentHeader) is CardPosition required && selected != required)
+                return required;
             var options = answers.Select(a => a.Key).ToList();
             Interlocked.Increment(ref RuleGateChecks);
             // The real prompt, rebuilt: the turn replayed from its start; for our main phase and battle, else the board as it is now (the
@@ -108,7 +138,8 @@ namespace BotTest.Game.AI.Brains
             bot.LogNote($"search: RULE GATE: {Label(answers, key)} is left out by the rules at this prompt ({Had(key)}); playing {Label(answers, replacement)} instead");
             if (_searchLine != null || _plan != null)
                 DropPlan(bot, "its step failed the rule gate");
-            return answers.First(a => a.Key == replacement).Answer;
+            var replacementAnswer = answers.First(a => a.Key == replacement).Answer;
+            return await ChainActivationAllowed(replacementAnswer) ? replacementAnswer : -1;
         }
 
         /// <summary>Two answer keys of the same card in the same kind of place: equal once the place's last index (a graveyard position) is

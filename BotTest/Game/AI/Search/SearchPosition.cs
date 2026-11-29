@@ -185,7 +185,7 @@ namespace BotTest.Game.AI.Search
             return card;
         }
 
-        public string ToLua(ulong flags)
+        public string ToLua(ulong flags, bool ownDeckFirst = false)
         {
             var lua = new StringBuilder(8192);
             string N(ulong v) => v.ToString(CultureInfo.InvariantCulture);
@@ -193,7 +193,16 @@ namespace BotTest.Game.AI.Search
             for (int p = 0; p < 2; p++)
                 lua.Append("Debug.SetPlayerInfo(").Append(p).Append(',').Append(Math.Max(1, LifePoints[p])).Append(",0,1)\n");
             lua.Append("local c={}\n");
+            bool IsOwnDeck(int i) => Cards[i] is { Controller: 0, Location: LocDeck };
+            if (ownDeckFirst)
+                for (int i = 0; i < Cards.Count; i++)
+                    if (IsOwnDeck(i))
+                        AddCard(i);
             for (int i = 0; i < Cards.Count; i++)
+                if (!ownDeckFirst || !IsOwnDeck(i))
+                    AddCard(i);
+
+            void AddCard(int i)
             {
                 var card = Cards[i];
                 bool proc = card.Proper && card.Location is LocMZone or LocGrave or LocRemoved or LocSZone;
@@ -219,6 +228,11 @@ namespace BotTest.Game.AI.Search
                         // vanished from every rebuilt board). With the state, unequipping it is on offer too.
                         .Append("if c[").Append(i + 1).Append("]:IsHasEffect(EFFECT_UNION_LIMIT) then aux.SetUnionState(c[")
                         .Append(i + 1).Append("]) end end\n");
+                if (card.EquippedTo >= 0 && SearchHost.Is(card.Code, DarkNecrofear))
+                    lua.Append($"if c[{i + 1}] and c[{card.EquippedTo + 1}] then local t=c[{card.EquippedTo + 1}] ")
+                        .Append($"local e=Effect.CreateEffect(c[{i + 1}]) e:SetType(EFFECT_TYPE_SINGLE) e:SetCode(EFFECT_EQUIP_LIMIT) ")
+                        .Append("e:SetProperty(EFFECT_FLAG_CANNOT_DISABLE) e:SetValue(function(_,tc) return tc==t end) ")
+                        .Append($"e:SetReset(RESET_EVENT+RESETS_STANDARD) c[{i + 1}]:RegisterEffect(e) end\n");
                 foreach (int target in card.Targets)
                     lua.Append("if c[").Append(i + 1).Append("] and c[").Append(target + 1).Append("] then Debug.PreSetTarget(c[")
                         .Append(i + 1).Append("],c[").Append(target + 1).Append("]) end\n");

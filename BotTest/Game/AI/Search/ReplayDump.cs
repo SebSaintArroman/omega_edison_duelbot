@@ -130,7 +130,7 @@ namespace BotTest.Game.AI.Search
             public int Defense { get; set; } = -1;
             public bool Borrowed { get; set; }
             public bool DestroyAtOwnersEnd { get; set; }
-            public bool Negated { get; set; }
+            public bool? Negated { get; set; }
             public int PositionLockEnds { get; set; }
             public int UsedEffectMask { get; set; }
             public int FutureFusionCounter { get; set; } = -1;
@@ -148,12 +148,13 @@ namespace BotTest.Game.AI.Search
                 FutureFusionCounter = c.FutureFusionCounter, FutureFusionCode = c.FutureFusionCode, Negated = c.Negated,
             };
 
-            public ViewCard ToCard() => new(Code, Sequence, Position, Owner, Attacked,
+            public ViewCard ToCard(bool legacyVayu = false) => new(Code, Sequence, Position, Owner, Attacked,
                 EquipTarget is { Length: 3 } e ? (e[0], e[1], e[2]) : null,
                 Targets.Where(t => t.Length == 3).Select(t => (t[0], t[1], t[2])).ToList(),
                 Counters.Where(t => t.Length == 2).Select(t => (t[0], t[1])).ToList(),
                 Improper, ThisTurn, NoAttack, BaseAttack, BaseDefense, Battled, Attack, Defense, Borrowed, DestroyAtOwnersEnd,
-                PositionLockEnds, UsedEffectMask, FutureFusionCounter, FutureFusionCode, Negated);
+                PositionLockEnds, UsedEffectMask, FutureFusionCounter, FutureFusionCode,
+                Negated ?? (legacyVayu && Improper && (Code is CardId.BlackwingArmedWing or CardId.BlackwingArmorMaster or CardId.BlackwingSilverwindTheAscendant)));
         }
 
         internal sealed class ViewDto
@@ -245,7 +246,9 @@ namespace BotTest.Game.AI.Search
                 v.LifePoints[1] = LifePoints.ElementAtOrDefault(1);
                 v.EnemyKnownHand.AddRange(EnemyKnownHand); v.OwnHand.AddRange(OwnHand); v.OwnDeck.AddRange(OwnDeck); v.OwnGrave.AddRange(OwnGrave);
                 v.OwnBanished.AddRange(OwnBanished); v.OwnExtra.AddRange(OwnExtra);
-                v.OwnMonsters.AddRange(OwnMonsters.Select(c => c.ToCard())); v.OwnSpells.AddRange(OwnSpells.Select(c => c.ToCard()));
+                // Dumps written before the Negated field can identify Vayu's improper Blackwing Synchros from the banished Vayu.
+                bool legacyVayu = OwnBanished.Contains(CardId.BlackwingVayuTheEmblemOfHonor);
+                v.OwnMonsters.AddRange(OwnMonsters.Select(c => c.ToCard(legacyVayu))); v.OwnSpells.AddRange(OwnSpells.Select(c => c.ToCard()));
                 v.EnemyGrave.AddRange(EnemyGrave); v.EnemyBanished.AddRange(EnemyBanished);
                 foreach (var kv in OwnGraveImproper) v.OwnGraveImproper[kv.Key] = kv.Value;
                 foreach (var kv in EnemyGraveImproper) v.EnemyGraveImproper[kv.Key] = kv.Value;

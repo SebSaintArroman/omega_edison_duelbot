@@ -45,6 +45,11 @@
         public const int BurialFromADifferentDimension = 48976825;
         public const int CaiusTheShadowMonarch = 9748752;
         public const int CallOfTheHaunted = 97077563;
+        public const int LavalLakesideLady = 8041569;
+        public const int VolcanicShell = 33365932;
+        public const int KingOfTheSwamp = 79109599;
+        public const int Polymerization = 24094653;
+        public const int DarkNecrofear = 31829185;
         public const int CardTrooper = 85087012;
         public const int ChangeOfHeart = 4031928;
         public const int ChaosSorcerer = 9596126;
@@ -99,6 +104,7 @@
         public const int Jinzo = 77585513;
         public const int JinzoReturner = 9418534;
         public const int JunkSynchron = 63977008;
+        public const int KinkaByo = 45452224;
         public const int KingOfTheBeasts = 67757079;
         public const int LegacyOfYataGarasu = 30461781;
         public const int LylaLightswornSorceress = 22624373;
@@ -158,6 +164,7 @@
         public const int ThestalosTheFirestormMonarch = 26205777;
         public const int ThoughtRulerArchfiend = 70780151;
         public const int TorrentialTribute = 53582587;
+        public const int Tragoedia = 98777036;
         public const int TrapDustshoot = 64697231;
         public const int TytannialPrincessOfCamellias = 11819616;
         public const int TrapStun = 59616123;

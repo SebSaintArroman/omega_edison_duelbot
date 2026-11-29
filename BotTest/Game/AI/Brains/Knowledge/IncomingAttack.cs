@@ -65,6 +65,10 @@ namespace BotTest.Game.AI.Brains
             _ourMonstersBeforeTheirBattle = (IsOwnTurn(header) ? header.CurrentTurn + 1 : header.CurrentTurn, count);
         }
 
+        private IEnumerable<DynamicCard> RemainingAttackers(IEnumerable<DynamicCard> monsters, int turn, DynamicCard attacker) =>
+            monsters.Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked && !SameZone(card, attacker) &&
+                (_theirAttackedZones.Turn != turn || !_theirAttackedZones.Zones.Contains(card.CurrentCoordinates.Sequence)));
+
         /// <summary>What letting the current opponent attack through would cost us.</summary>
         protected sealed record IncomingAttack(
             DynamicCard Attacker,
@@ -132,9 +136,7 @@ namespace BotTest.Game.AI.Brains
 
             int damage = direct ? attacker.Attack
                 : target.IsAttack() && attacker.Attack > target.Attack ? attacker.Attack - target.Attack : 0;
-            int stillToCome = enemyMonsters
-                .Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked && !SameZone(card, attacker))
-                .Sum(card => card.Attack);
+            int stillToCome = RemainingAttackers(enemyMonsters, _currentHeader.CurrentTurn, attacker).Sum(card => card.Attack);
             bool lethal = damage >= lp || (direct && damage + stillToCome >= lp && stillToCome < lp);
             if (lethal)
                 costs.Add($"{damage} damage would (help) finish us at {lp} LP");

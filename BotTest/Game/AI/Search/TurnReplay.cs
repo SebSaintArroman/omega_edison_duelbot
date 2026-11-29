@@ -37,11 +37,46 @@ namespace BotTest.Game.AI.Search
         /// <summary>The engine turn the real turn is played on.</summary>
         public int RebuiltTurn => 1 + Start.SkipTurns;
 
+        public bool DeckBeforeGraveForReturn { get; }
+
         private TurnReplay(SearchView start, bool ours, IReadOnlyList<ReplayCheckpoint> checkpoints)
         {
             Start = start;
             Ours = ours;
             Checkpoints = checkpoints;
+            DeckBeforeGraveForReturn = FirstReturnSummonWasFromDeck(start, checkpoints);
+        }
+
+        private static bool FirstReturnSummonWasFromDeck(SearchView start, IReadOnlyList<ReplayCheckpoint> checkpoints)
+        {
+            // Return summons the selected group in engine card creation order. When the first
+            // recorded monster started in the deck and the other in the graveyard, preserve
+            // that ordering in the rebuild without changing either pile's order.
+            for (int i = 0; i + 2 < checkpoints.Count; i++)
+            {
+                if (checkpoints[i].Answer is not { Key: var chain } || !chain.StartsWith("chain:") ||
+                    SearchActions.KeyCardId(chain) != CardId.ReturnFromTheDifferentDimension ||
+                    checkpoints[i + 1].Answer is not { Key: var pick } || !pick.StartsWith("pick:"))
+                    continue;
+                var selected = pick[5..].Split('+').Select(key => SearchActions.KeyCardId("pick:" + key)).ToArray();
+                if (selected.Length != 2 || selected[0] == selected[1] ||
+                    !selected.All(code => checkpoints[i + 1].View.OwnBanished.Any(id => Canon(id) == code)))
+                    continue;
+                for (int k = i + 2; k < checkpoints.Count && checkpoints[k].State is BotState.SelectPlace or BotState.SelectPosition; k++)
+                {
+                    var field = checkpoints[k].View.OwnMonsters;
+                    var summoned = selected.Where(code => field.Any(card => Canon(card.Code) == code) &&
+                        checkpoints[k].View.OwnBanished.All(id => Canon(id) != code)).ToArray();
+                    if (summoned.Length != 1)
+                        continue;
+                    int first = summoned[0];
+                    int other = selected.First(code => code != first);
+                    return start.OwnDeck.Any(id => Canon(id) == first) &&
+                        !start.OwnGrave.Concat(start.OwnHand).Concat(start.OwnBanished).Any(id => Canon(id) == first) &&
+                        start.OwnGrave.Any(id => Canon(id) == other);
+                }
+            }
+            return false;
         }
 
         private static int Canon(int id) => SearchHost.CanonicalId(id) is > 0 and var c ? c : id;
@@ -259,9 +294,26 @@ namespace BotTest.Game.AI.Search
             int theirHandBefore = snapshot.EnemyHandCount + (ours ? 0 : 1); // their turn: their draw
             var fromHand = new List<int>(); // their cards that came from the hand or a draw / search, in order
             var milled = new List<int>();   // their cards that went from the deck to the graveyard (Ryko's mill), in order
+            int kingSearches = 0;
+            int kingsSeen = snapshot.EnemyGrave.Count(id => Canon(id) == CardId.KingOfTheSwamp);
+            int previousHand = theirHandBefore;
+            int previousEnemyLp = snapshot.LifePoints[1];
             foreach (var cp in checkpoints)
             {
                 var view = cp.View;
+                if (view.EnemyHandCount > previousHand &&
+                    view.EnemyGrave.Count(id => Canon(id) == CardId.KingOfTheSwamp) is var kingsInGrave && kingsInGrave > kingsSeen)
+                {
+                    kingSearches++;
+                    kingsSeen = kingsInGrave;
+                }
+                // Volcanic Shell pays 500 LP before the chain prompt and adds a copy from the deck on resolution.
+                if (previousEnemyLp - view.LifePoints[1] == 500 &&
+                    view.EnemyGrave.Any(id => Canon(id) == CardId.VolcanicShell) &&
+                    !v.EnemyDeckRest.Concat(v.EnemyDeckKnown).Concat(v.EnemyDeckTop).Any(id => Canon(id) == CardId.VolcanicShell))
+                    v.EnemyDeckRest.Add(CardId.VolcanicShell);
+                previousEnemyLp = view.LifePoints[1];
+                previousHand = view.EnemyHandCount;
                 // Cards they set that we never saw: stand-ins (a plain set body, an inert set card) in their hand, at the point they were set.
                 int faceDown = view.EnemyMonsters.Count(m => m.Code <= 0 || !FaceUp(m.Position));
                 for (int i = faceDownBefore; i < faceDown; i++)
@@ -289,8 +341,10 @@ namespace BotTest.Game.AI.Search
                 // and Brain Control too).
                 // (A monster only counts when it's on the field: its search came with its summon. One that went straight to the graveyard was milled;
                 // DuelSim 2026-11-26: Machina Gearframe, milled by their Ryko, was dealt to their hand as if it had searched.)
+                bool battleRecruit = IsBattle(cp.Phase) && handLeft == 0;
                 foreach (var (code, n) in seen)
-                    if (n > known.GetValueOrDefault(code) && ((SearchHost.Type(code) & 0x1) == 0 || onField.Contains(code)))
+                    if (n > known.GetValueOrDefault(code) &&
+                        ((SearchHost.Type(code) & 0x1) == 0 || onField.Contains(code) && !battleRecruit))
                         handLeft += (n - known.GetValueOrDefault(code)) * HandGain(code);
                 // Then a card whose text discards first: it's the one activated, so it claims a vanished set zone before the card it discarded
                 // (DuelSim 2026-11-26: their set Raigeki Break discarded Skill Successor; the zone went to Skill Successor and Raigeki to the hand).
@@ -368,6 +422,15 @@ namespace BotTest.Game.AI.Search
                         bool gone = view.EnemyGrave.Concat(view.EnemyBanished).Any(id => Canon(id) == code) &&
                                     !view.EnemyMonsters.Concat(view.EnemySpells).Any(c => c.Code > 0 && Canon(c.Code) == code) &&
                                     !view.EnemyKnownHand.Any(id => Canon(id) == code);
+                        if (code == CardId.Polymerization && kingSearches > 0 && onField.Contains(code))
+                        {
+                            kingSearches--;
+                            if (!v.EnemyDeckRest.Any(id => Canon(id) == code))
+                                v.EnemyDeckRest.Add(dealt);
+                            if (handLeft > 0)
+                                handLeft--;
+                            continue;
+                        }
                         if (gone && handLeft == 0)
                         {
                             milled.Add(dealt);
@@ -420,7 +483,7 @@ namespace BotTest.Game.AI.Search
         public ReplayRun Play(PuzzleEngine engine, Random rng)
         {
             var position = Start.Determinize(rng);
-            var host = engine.Load(position.ToLua(Start.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags), out var error);
+            var host = engine.Load(position.ToLua(Start.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags, DeckBeforeGraveForReturn), out var error);
             if (host == null)
                 return new ReplayRun(0, $"the engine rejected the position: {error}", 0);
             try
@@ -564,9 +627,7 @@ namespace BotTest.Game.AI.Search
                         // sent (memory: server attack order; live 2026-11-27, Blackwing Hybrid #089: "attack with Brionac", Goyo in M1 attacked for
                         // 2800, and the replay's Brionac hit for 2300).
                         if (prompt.Data is BattleCmdData ourBattle && cp.Answer.Key.StartsWith("attack:", StringComparison.Ordinal) &&
-                            (ourBattle.AttackableCards ?? Array.Empty<DynamicCard>())
-                                .Where(a => a.ActionIndex is { Length: > (int)BattleAction.Attack })
-                                .OrderBy(a => a.CurrentCoordinates.Sequence).FirstOrDefault() is { ID: > 0 } serverAttacker)
+                            SearchActions.FirstAttacker(ourBattle) is { ID: > 0 } serverAttacker)
                             packet = SearchActions.Packet((int)BattleAction.Attack, serverAttacker.ActionIndex![(int)BattleAction.Attack]);
                         _next = k + 1;
                         _extra = 0;
@@ -851,10 +912,20 @@ namespace BotTest.Game.AI.Search
             while (next < Checkpoints.Count - 1 && Checkpoints[next] is { State: BotState.SelectChain } passed && Declined(passed) && passed.View.AttackInProgress == null &&
                    NeedsFor(enemy, passed.View) is var passedNeeds && passedNeeds.UpMonsters.Count == 0 && passedNeeds.UpSpells.Count == 0 &&
                    passedNeeds.SetMonsters <= 0 && passedNeeds.SetSpells <= 0 && passedNeeds.Grave.Count == 0 &&
-                   passedNeeds.Defense.Count == 0 && passedNeeds.Attack.Count == 0)
+                   passedNeeds.Defense.Count == 0 && passedNeeds.Attack.Count == 0 &&
+                   passed.View.LifePoints[1] == enemy.LifePoints)
                 next++;
             var cp = Checkpoints[next];
             var needs = NeedsFor(enemy, cp.View);
+            // Tragoedia appeared after taking battle damage. Normal Summoning it here would
+            // consume the monsters that the observed battle needs.
+            int battleDamage = IsBattle(cp.Phase) && needs.UpMonsters.ContainsKey(CardId.Tragoedia)
+                ? enemy.LifePoints - cp.View.LifePoints[1] : 0;
+
+            bool LostBattle(DynamicCard attacker, int defenderAttack) =>
+                battleDamage > 0 && needs.Grave.ContainsKey(Canon(attacker.ID)) &&
+                defenderAttack - attacker.Attack == battleDamage;
+
             switch (prompt.Data)
             {
                 case IdleCmdData idle:
@@ -863,7 +934,9 @@ namespace BotTest.Game.AI.Search
                     byte[]? Pick(MainAction action, Func<int, bool> card)
                     {
                         string prefix = $"{(int)action}:";
-                        var o = options.FirstOrDefault(c => c.Key.StartsWith(prefix) && card(Canon(SearchActions.KeyCardId(c.Key))));
+                        var o = options.FirstOrDefault(c => c.Key.StartsWith(prefix) &&
+                            Canon(SearchActions.KeyCardId(c.Key)) is var code &&
+                            !(action is MainAction.Summon or MainAction.SetMonster && battleDamage > 0 && code == CardId.Tragoedia) && card(code));
                         return o == null ? null : SearchActions.Packet(o.Response);
                     }
                     // A card that can summon itself is special summoned (keeping the Normal Summon, as a player would: seen 2026-11-18, the replay
@@ -879,6 +952,16 @@ namespace BotTest.Game.AI.Search
                     bool NeededSummonSpell(int c) => (SearchHost.Type(c) & 0x2) != 0 &&
                         (SearchHost.Cards.Get(c)?.Text ?? "").Contains("Summon", StringComparison.OrdinalIgnoreCase) &&
                         (needs.UpSpells.GetValueOrDefault(c) > 0 || needs.Grave.GetValueOrDefault(c) > 0);
+                    if (cp.State == BotState.SelectChain && cp.Phase == host.Phase &&
+                        enemy.LifePoints - cp.View.LifePoints[1] == 500 &&
+                        Pick(MainAction.Activate, c => c == CardId.VolcanicShell) is { } shell)
+                        return (shell, null);
+                    // The Lakeside Lady activation already banished itself to pay its cost at this chain window.
+                    if (cp.State == BotState.SelectChain && cp.Phase == host.Phase &&
+                        Count(cp.View.EnemyBanished).GetValueOrDefault(CardId.LavalLakesideLady) >
+                        Count(host.BanishedCodes(1)).GetValueOrDefault(CardId.LavalLakesideLady) &&
+                        Pick(MainAction.Activate, c => c == CardId.LavalLakesideLady) is { } lakeside)
+                        return (lakeside, null);
                     var found = Pick(MainAction.Activate, c => PlainSpell(c) && needs.Grave.GetValueOrDefault(c) > 0 && needs.UpSpells.GetValueOrDefault(c) <= 0)
                                 ?? Pick(MainAction.SpSummon, c => needs.UpMonsters.GetValueOrDefault(c) > 0)
                                 ?? Pick(MainAction.Activate, c => needs.UpMonsters.GetValueOrDefault(c) > 0 && SummonsItself(c)) // an effect that summons itself
@@ -1010,6 +1093,10 @@ namespace BotTest.Game.AI.Search
                             enemy.Monsters.Any(m => m.FaceUp && m.AttackPosition && m.Attack == directDamage &&
                                 Canon(m.Code) == Canon(SearchActions.KeyCardId(o.Key))));
                     }
+                    if (attack == null && battleDamage > 0)
+                        attack = options.FirstOrDefault(o => o.Key.StartsWith("attack:") &&
+                            cp.View.OwnMonsters.Any(m => (m.Position & 0x1) != 0 &&
+                                LostBattle(SearchActions.AttackerFor(battle, o.Response.Index), m.Attack)));
                     if (attack != null)
                     {
                         int code = Canon(SearchActions.KeyCardId(attack.Key));
@@ -1070,6 +1157,30 @@ namespace BotTest.Game.AI.Search
                     return index >= 0 ? (new[] { (byte)1, (byte)index }, null)
                         : (null, $"recorded attack target {observed.Target?.Code.ToString() ?? "direct"} is unavailable");
                 }
+                case SelectCardData damageTarget when damageTarget.SelectionHint == (int)DHint.ATTACKTARGET &&
+                    battleDamage > 0 && declaredAttacker is { } prior &&
+                    host.CardAt(1, 0, (int)CardLocation.MonsterZone, prior.Zone) is { } battleLoser:
+                {
+                    var cards = damageTarget.SelectableCards ?? Array.Empty<DynamicCard>();
+                    int index = Array.FindIndex(cards, card => (card.Position & 0x1) != 0 && LostBattle(battleLoser, card.Attack));
+                    if (index >= 0)
+                        return (new[] { (byte)1, (byte)index }, null);
+                    break;
+                }
+                case SelectCardData cost when cost.SelectionHint == (int)DHint.REMOVE &&
+                    (cost.SelectableCards ?? Array.Empty<DynamicCard>()).All(card =>
+                        card.CurrentCoordinates.Location == (byte)CardLocation.Grave && card.CurrentCoordinates.Controller == 0) &&
+                    cp.View.EnemyBanished.Any(id => Canon(id) == CardId.LavalLakesideLady):
+                {
+                    var cards = cost.SelectableCards ?? Array.Empty<DynamicCard>();
+                    var alreadyBanished = Count(host.BanishedCodes(1));
+                    var target = Count(cp.View.EnemyBanished);
+                    int index = Array.FindIndex(cards, card => target.GetValueOrDefault(Canon(card.ID)) >
+                        alreadyBanished.GetValueOrDefault(Canon(card.ID)));
+                    if (index >= 0 && cost.Minimum == 1)
+                        return (new[] { (byte)1, (byte)index }, null);
+                    break;
+                }
                 // The target of their effect the real chain reported (ChainTargets: Faultroll's revive targeting X-Saber Airbellum in their
                 // graveyard), not what the quick policy would pick: the window's target is what D.D. Crow answers.
                 case SelectCardData targetPick when ChainTargetIndex(targetPick, cp) is int target and >= 0 &&
@@ -1081,7 +1192,8 @@ namespace BotTest.Game.AI.Search
                     bool fieldNeeds = needs.UpMonsters.Count > 0 || needs.UpSpells.Count > 0 || needs.SetMonsters > 0 || needs.SetSpells > 0;
                     for (int i = 0; i < cards.Length; i++)
                         if (needs.Any(Canon(cards[i].ID)) && !DestroyedByUs(cards[i], needs, next) && !SummonedInstead(cards[i], needs, host) &&
-                            !AlreadyUp(cards[i], needs) && !(fieldNeeds && host.Phase < cp.Phase && SetForGraveOnly(cards[i], needs)) &&
+                            !AlreadyUp(cards[i], needs) && !(fieldNeeds && host.Phase < cp.Phase &&
+                                (SetForGraveOnly(cards[i], needs) || needs.UpSpells.ContainsKey(Canon(cards[i].ID)))) &&
                             !FieldMonsterOnlyToGrave(cards[i], needs))
                             return (BitConverter.GetBytes(i), null);
                     // A face-down monster still to appear on their side: their monster's effect that summons from the deck brings it (DuelSim
@@ -1118,7 +1230,7 @@ namespace BotTest.Game.AI.Search
                     // ...also in our turn, when a monster still has to appear on their side: their trigger brings it (DuelSim 2026-11-26: their
                     // Gladiator Beast tagged out into Laquari in our Battle Phase; the replay declined the tag-out).
                     // ...and in their turn, a reviving trigger in an earlier phase than the checkpoint's while a monster still has to appear (live
-                    // 2026-11-27, Miracle Vayu #025: Kinka-byo's Normal Summon revived Moja in Main Phase 1 for their Stardust synchro, the
+                    // 2026-11-27, Miracle Vayu #025: Kinka-byo's Normal Summon revived a tuner in Main Phase 1 for their Stardust synchro, the
                     // checkpoint in the Battle Phase; the replay declined it).
                     bool earlierRevive = host.TurnPlayer == 1 && host.Phase < cp.Phase && needs.UpMonsters.Count > 0 &&
                                          RevivesFromGrave(Canon(yn.EffectCard.ID));
@@ -1137,6 +1249,23 @@ namespace BotTest.Game.AI.Search
                         : needs.SetMonsters > 0 ? (byte)CardPosition.FaceDownDefence : (byte)0;
                     return want != 0 && (position.Positions ?? Array.Empty<byte>()).Contains(want) ? (new[] { want }, null) : (null, null);
                 }
+            }
+            if (prompt.Data is SelectCardData { SelectionHint: (int)DHint.SPSUMMON, Minimum: 1, Maximum: 1, SelectableCards.Length: > 0 } revivePick &&
+                enemy.Monsters.Any(m => Canon(m.Code) == CardId.KinkaByo && m.FaceUp) &&
+                revivePick.SelectableCards.All(c => c.CurrentCoordinates is { Controller: 0, Location: (byte)CardLocation.Grave }))
+            {
+                // The revived card can return to the same graveyard before the next checkpoint.
+                // Prefer Moja for King's tribute, or a tuner for the observed Synchro.
+                var cards = revivePick.SelectableCards;
+                int material = -1;
+                if (needs.UpMonsters.ContainsKey(CardId.KingOfTheBeasts) &&
+                    enemy.GraveCodes.Any(code => Canon(code) == CardId.KingOfTheBeasts))
+                    material = Array.FindIndex(cards, c => Canon(c.ID) == CardId.Moja);
+                else if (needs.UpMonsters.Keys.Any(code => (SearchHost.Type(code) & (int)CardType.Synchro) != 0) &&
+                    !enemy.Monsters.Any(m => m.FaceUp && (m.Type & (int)CardType.Tuner) != 0 && needs.Grave.ContainsKey(Canon(m.Code))))
+                    material = Array.FindIndex(cards, c => (SearchHost.Type(Canon(c.ID)) & (int)CardType.Tuner) != 0);
+                if (material >= 0)
+                    return (new[] { (byte)1, (byte)material }, null);
             }
             return (OutcomePick(prompt.Data, host, next, 1), null);
         }
@@ -1305,8 +1434,18 @@ namespace BotTest.Game.AI.Search
                 // Their hand cards the checkpoint has in their graveyard first: a cost or discard sends one there, not the card they still play
                 // (DuelSim 2026-11-26: Machina Fortress's discard took Card Trooper, which they then normal summoned, not Peacekeeper).
                 var order = Enumerable.Range(0, cards.Length).OrderBy(i =>
-                    cards[i].CurrentCoordinates is { Location: (byte)CardLocation.Hand } hand && (hand.Controller == 0 ? player : 1 - player) == 1 &&
-                    tGrave[1].GetValueOrDefault(Canon(cards[i].ID)) > lGrave[1].GetValueOrDefault(Canon(cards[i].ID)) ? 0 : 1).ToList();
+                {
+                    var at = cards[i].CurrentCoordinates;
+                    if ((at.Controller == 0 ? player : 1 - player) != 1)
+                        return 1;
+                    int code = Canon(cards[i].ID);
+                    return at.Location switch
+                    {
+                        (byte)CardLocation.Hand when tGrave[1].GetValueOrDefault(code) > lGrave[1].GetValueOrDefault(code) => 0,
+                        (byte)CardLocation.Deck when tPlaced[1].GetValueOrDefault(code) > lPlaced[1].GetValueOrDefault(code) => 0,
+                        _ => 1,
+                    };
+                }).ToList();
                 foreach (int i in order)
                 {
                     if (chosen.Count >= Math.Max(1, max))

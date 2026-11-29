@@ -44,7 +44,7 @@ namespace BotTest.Game.AI.Brains
             IReadOnlyCollection<int>? OwnSpellTrapIds = null,
             // The phase (DuelPhase as int; -1 unknown) and how many of their face-down spells/traps were set this turn (-1 unknown): MST's
             // End Phase snipe (user, 2026-11-26).
-            int Phase = -1, int OpponentSetThisTurn = -1)
+            int Phase = -1, int OpponentSetThisTurn = -1, IReadOnlyCollection<int>? OwnBanished = null)
         {
             /// <summary>
             /// Stardust Dragon on their field: the flag a caller set, or read from their monsters when the caller listed them (user,
@@ -176,6 +176,21 @@ namespace BotTest.Game.AI.Brains
         public static CardPosition? RequiredSummonPosition(int id, IReadOnlyCollection<byte>? positions) =>
             positions?.Contains((byte)CardPosition.FaceUpAttack) == true &&
             HasUnconditionalTag(id, TagRules.Tag.NeverSummonInDefence) ? CardPosition.FaceUpAttack : null;
+
+        public static CardPosition? RequiredBoardSummonPosition(int id, IReadOnlyCollection<byte>? positions,
+            int lifePoints, int strongestAttacker)
+        {
+            if (positions?.Contains((byte)CardPosition.FaceUpAttack) != true ||
+                !positions.Contains((byte)CardPosition.FaceUpDefence))
+                return null;
+            if (Search.SearchHost.Is(id, CardId.DupeFrog))
+                return CardPosition.FaceUpDefence;
+            if (!HasUnconditionalTag(id, TagRules.Tag.NeverSummonInDefence) &&
+                (!CardRules.IsGladiatorBeast(id) || Search.SearchHost.Is(id, CardId.GladiatorBeastMurmillo)))
+                return null;
+            int attack = Search.SearchHost.Cards.Get(id)?.Attack ?? 0;
+            return strongestAttacker - attack >= lifePoints ? CardPosition.FaceUpDefence : CardPosition.FaceUpAttack;
+        }
 
         public static IReadOnlyCollection<int> AllowedTargets(int id, Context context, IReadOnlyCollection<int> candidates) =>
             ForCard(id)?.AllowedTargets?.Invoke(context, candidates) ?? candidates;

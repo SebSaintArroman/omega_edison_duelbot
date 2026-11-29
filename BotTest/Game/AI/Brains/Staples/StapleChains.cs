@@ -280,11 +280,7 @@ namespace BotTest.Game.AI.Brains
             // Read freshly summoned attackers (a new Grand Mole) before valuing them.
             await RefreshRewardOnDestroyAsync(enemyMonsters);
 
-            bool SameZone(DynamicCard a, DynamicCard b) =>
-                a.CurrentCoordinates.Location == b.CurrentCoordinates.Location && a.CurrentCoordinates.Sequence == b.CurrentCoordinates.Sequence;
-            var stillToAttack = enemyMonsters
-                .Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked && !SameZone(card, attacker))
-                .ToList();
+            var stillToAttack = RemainingAttackers(enemyMonsters, context.Header.CurrentTurn, attacker).ToList();
             if (stillToAttack.Count == 0)
                 return false;
 

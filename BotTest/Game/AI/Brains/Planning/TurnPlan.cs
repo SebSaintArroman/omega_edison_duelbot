@@ -364,7 +364,8 @@ namespace BotTest.Game.AI.Brains
                 await CheckOpenChoiceBeforeStepAsync(context.Bot, BotState.SelectBattleCmd, SearchActions.Battle(context.StateData).Select(c => c.Key).ToList());
             if (_searchLine == null || await PlanInterruptedAsync(context.Bot, context.Header))
                 return null;
-            var choices = SearchActions.Battle(context.StateData);
+            var choices = SearchActions.Battle(context.StateData)
+                .Where(choice => SearchActions.BattleAttackAllowed(context.StateData, choice.Response)).ToList();
             if (NextSearchLineKey(context.Bot, BotState.SelectBattleCmd, choices.Select(c => c.Key).ToList()) is not string key)
                 return null;
             var step = choices.First(c => c.Key == key);

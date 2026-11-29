@@ -42,11 +42,12 @@ namespace BotTest.Game.AI.Brains
             if (state.Player != 0 || state.Location != (short)CardLocation.MonsterZone)
                 return await base.OnSelectPlaceAsync(context, ct);
             var free = Enumerable.Range(0, 5).Where(seq => (state.Filter & (1 << seq)) != 0).ToList();
-            // The search lets any monster attack, so its zone doesn't matter there: the old centre-out order, no reads.
-            if (IsSearchTwin || free.Count <= 1 || state.CardID <= 0)
+            if (free.Count <= 1 || state.CardID <= 0)
                 return BotActionUtilities.BuildZoneResponse(0, (byte)CardLocation.MonsterZone, (byte)DefaultZone(free));
 
-            await PrepareContextAsync(context, ct);
+            // Simulated summons use the live placement rule. Their zone fixes their place in the attack order too.
+            if (!IsSearchTwin)
+                await PrepareContextAsync(context, ct);
             var own = (await GetBotMonsterCardsAsync()).Where(card => card.ID > 0).ToList();
             var enemy = await GetEnemyMonsterCardsAsync();
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
@@ -60,7 +61,8 @@ namespace BotTest.Game.AI.Brains
             var existing = new List<(int Zone, int Key)>();
             foreach (var card in own.Where(card => card.CurrentCoordinates.Sequence < 5))
             {
-                bool attacks = card.IsFaceup() && card.IsAttack();
+                // A face-up defender can be turned to attack before battle. Leave it room in the same order.
+                bool attacks = card.IsFaceup();
                 bool battleEffect = await TextMatchesAsync(card.ID, BattleDestroyEffectText);
                 existing.Add((card.CurrentCoordinates.Sequence, PlacementKey(card.ID, card.Attack, attacks, battleEffect, intoMonsters, oppLp)));
             }
@@ -69,7 +71,7 @@ namespace BotTest.Game.AI.Brains
             // them"; "keeping them tight in the middle is more important - it's more likely to want to put one first or last than in the
             // middle". The first monster in the middle. One that should attack first or last: the free zone with the fewest monsters out
             // of order around it, next to the group on its side (room left on both ends). One that belongs between others: the group
-            // kept tight and central first (the zone next to a monster of ours, nearest the middle), its order only after that.
+            // kept tight and central among zones that preserve its place in the attack order.
             int before = existing.Count(e => e.Key < newKey);
             int after = existing.Count(e => e.Key > newKey);
             int Inversions(int zone) =>
@@ -78,13 +80,16 @@ namespace BotTest.Game.AI.Brains
             int best = existing.Count == 0
                 ? free.OrderBy(zone => Math.Abs(zone - 2)).First()
                 : before > 0 && after > 0
-                    ? free.OrderBy(Gap).ThenBy(zone => Math.Abs(zone - 2)).ThenBy(Inversions).First()
+                    ? free.OrderBy(Inversions).ThenBy(Gap).ThenBy(zone => Math.Abs(zone - 2)).First()
                     : free.OrderBy(Inversions).ThenBy(Gap).ThenBy(zone => after == 0 ? zone : -zone).First();
 
-            string order = intoMonsters ? "into their monsters: Goyo-type first, then largest first" : "into an empty field: smallest first";
-            context.Bot.LogNote($"deck brain: place {CardNames.Get(state.CardID)} in M{best + 1} so the server's zone-order attacks follow our plan " +
-                                $"({order}; {before} of ours should attack before it, {after} after)");
-            _pendingPlacement = (state.CardID, best, context.Header.CurrentTurn);
+            if (!IsSearchTwin)
+            {
+                string order = intoMonsters ? "into their monsters: Goyo-type first, then largest first" : "into an empty field: smallest first";
+                context.Bot.LogNote($"deck brain: place {CardNames.Get(state.CardID)} in M{best + 1} so the server's zone-order attacks follow our plan " +
+                                    $"({order}; {before} of ours should attack before it, {after} after)");
+                _pendingPlacement = (state.CardID, best, context.Header.CurrentTurn);
+            }
             return BotActionUtilities.BuildZoneResponse(0, (byte)CardLocation.MonsterZone, (byte)best);
         }
 

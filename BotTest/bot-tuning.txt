@@ -391,6 +391,7 @@ BoardEvaluator.ExtraDeckAttackerChance = 0.3   # The chance they bring out their
 BoardEvaluator.ExplosivenessBase = 0.5   # Their unknown cards' risk scales with this plus their deck's explosiveness (0.5 + explosiveness).
 BoardEvaluator.FaceUpSpellBase = 0.3   # A face-up spell/trap's base worth, before its lasting effect.
 BoardEvaluator.FieldEffectWeight = 0.25   # Weight of a card's effect points (EffectEvaluator: a searcher or negate ~4) next to its body.
+BoardEvaluator.StardustFieldBonus = 2.0   # Additional card units for a face-up Stardust Dragon with active effects.
 BoardEvaluator.GenericAttackerAtk = 1400, 1600, 1800, 1900, 2100, 2400   # Without a deck read: the ATK bands of a typical deck's Level 4-or-lower attackers (paired with GenericAttackerChance; above the last band: 0).
 BoardEvaluator.GenericAttackerChance = 0.35, 0.28, 0.2, 0.14, 0.05, 0.02   # Without a deck read: the chance one unknown card is an attacker of at least that band's ATK (one per GenericAttackerAtk band).
 BoardEvaluator.GraveMonsterShare = 0.025   # A monster in the graveyard without a graveyard effect: this share of its field worth (spells/traps: 0). User, 2026-11-18.
@@ -414,7 +415,7 @@ BoardEvaluator.ProtectNeedCap = 2   # The most a monster's protection need count
 BoardEvaluator.ProtectionLpFrom = 4000   # Below this many life points, removal and protection gain value even with no monster to protect.
 BoardEvaluator.ProtectionWeight = 0.5   # A set card that protects (CardValue.Protects) gains this times what our most-at-risk monster needs (ProtectionNeed). Card units; adjust slowly.
 BoardEvaluator.ExtraThreatPerExplosiveness = 0.5   # The chance their next turn brings an Extra Deck monster (a threat) is this times their deck's explosiveness (the deck read's, 0-1). For set traps' TrapCatchWeight. User, 2026-11-24.
-BoardEvaluator.TrapCatchWeight = 0.15   # Our set trap that answers a monster (on its summon / attack, or any time) gains this times the chance their unknown cards (hand + draw) hold a threat it can hit, as the brain counts threats (over our biggest Normal Summon / face-up monster, beats our non-token monster, bouncer / strong effect, Extra Deck), the trap's "N or more ATK" still applying; from every list they're likely on. Card units. User, 2026-11-24: for all traps.
+BoardEvaluator.TrapCatchWeight = 0.18   # Our set trap that answers a monster (on its summon / attack, or any time) gains this times the chance their unknown cards (hand + draw) hold a threat it can hit, as the brain counts threats (over our biggest Normal Summon / face-up monster, beats our non-token monster, bouncer / strong effect, Extra Deck), the trap's "N or more ATK" still applying; from every list they're likely on. Card units. User, 2026-11-24: for all traps.
 BoardEvaluator.RemoveThreatWeight = 0.3   # A set card that can remove a card of theirs already on the field gains this times that card's worth (card units).
 BoardEvaluator.ReserveWeight = 0.5   # Held monsters count at this share of their field worth: safe from the removal, but they accomplish nothing this turn (user, 2026-11-15: Fortress and Gearframe both out must beat Fortress alone with Gearframe held).
 BoardEvaluator.RiskDiscountMax = 0.6   # How much the fear of their cards drops at full pressure (risk tolerance at its top): 0.6 = to 40%.
@@ -584,7 +585,7 @@ Search.LineValueAvailableShare = 0.9   # A follow-up answer counts for a move's 
 
 # added 2026-11-19 11:39 (new in the code since the file was written)
 # --- LineTally
-LineRules.BrainControlUnusedCost = 2   # Brain Control whose monster goes back to them at the end of our turn (not tributed, not Synchro material, no win): this small cost. User, 2026-11-19: "the goal of it is to tribute or synchro with my monster, or win that turn".
+LineRules.BrainControlUnusedCost = 3   # Brain Control whose monster goes back to them at the end of our turn (not tributed, not Synchro material, no win): this small cost. User, 2026-11-19: "the goal of it is to tribute or synchro with my monster, or win that turn".
 LineRules.EarlyTrapCost = 1.5   # A trap of ours fired on their turn in a window opened by nothing (no chain to answer, no attack, no summon just made; not their End Phase): it could have waited for the last possible moment. User, 2026-11-19.
 LineRules.ReturnTheirTurnCost = 1.5   # Return from the Different Dimension fired on their turn, even against an attack, unless Return is about to be destroyed: this cost, instead of EarlyTrapCost. Not on our turn (plenty of plays there). User, 2026-11-19.
 LineRules.SkipNormalSummonCost = 2   # Cost for ending our turn against an empty monster field without using an available Normal Summon or monster set.
@@ -636,7 +637,7 @@ DeckBotBrain.VayuPairShare = 0.15   # A live Vayu pair in our graveyard (Vayu + 
 # --- LineTally
 LineTally.AllureBonus = 0.3   # Allure of Darkness activated with a DARK in hand to banish: this small bonus (card units).
 LineTally.AttackLockCost = 0.4   # Per other monster of ours that could still attack, for an effect of ours that stops them attacking (Sirocco's boost, Chaos Sorcerer's banish): the downside of the effect, which a big enough gain (the boost winning a battle) overcomes. User, 2026-11-16: "stopping your things attacking is a negative part of an effect, it should have that".
-LineTally.BrainControlUnusedCost = 2   # Brain Control whose monster goes back to them at the end of our turn (not tributed, not Synchro material, no win): this small cost. User, 2026-11-19: "the goal of it is to tribute or synchro with my monster, or win that turn".
+LineTally.BrainControlUnusedCost = 3   # Brain Control whose monster goes back to them at the end of our turn (not tributed, not Synchro material, no win): this small cost. User, 2026-11-19: "the goal of it is to tribute or synchro with my monster, or win that turn".
 LineTally.DrawLaterCost = 0.5   # was 0.2 (CSV S4: too small to put draws first)
 LineTally.EarlyTrapCost = 1.5   # A trap of ours fired on their turn in a window opened by nothing (no chain to answer, no attack, no summon just made; not their End Phase): it could have waited for the last possible moment. User, 2026-11-19.
 LineTally.EffectAfterBattleCost = 0.5   # A monster effect of ours on offer in Main Phase 1, used only in Main Phase 2 after a Battle Phase while their board could remove that monster in the battle (a face-down flip, Fortress's battle trigger): this cost. User, 2026-11-18: "if a monster's effect could be used in mp1 or mp2 with no difference, it should be done in mp1".

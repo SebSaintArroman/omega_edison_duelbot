@@ -326,6 +326,9 @@ namespace BotTest.Game.AI.Brains
                     OwnMonsterIds = _ownMonsterIds,
                     BattleAhead = _phase == (int)DuelPhase.Main1 && idle.CanBattlePhase,
                     Phase = _phase,
+                    IsOurTurn = true,
+                    OwnBanished = action == MainAction.Activate && SearchHost.Is(id, BurialFromADifferentDimension)
+                        ? (IReadOnlyCollection<int>?)_host?.BanishedCodes(0) ?? _rules._view.OwnBanished : null,
                     DrawTrapException = noHandAnswer || (idle.SummonableCards?.Length ?? 0) == 0 &&
                         (idle.MonsterSetableCards?.Length ?? 0) == 0,
                     PlaguespreaderMayRevive = _plagueMayRevive == true
@@ -508,6 +511,7 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Ours: no "end the turn" from the Battle Phase while Main Phase 2 is on offer (CSV S10); attack boosts wait for the damage step.</summary>
         public static bool BattleAllowed(Prompt prompt, BattleCmdData battle, SearchActions.Choice<BattleCmdResponse> c) =>
             prompt.Player != 0 || !(c.Key == "end" && battle.CanMainPhaseTwo) &&
+            SearchActions.BattleAttackAllowed(battle, c.Response) &&
             (c.Response.Action != BattleAction.Activate ||
              !(battle.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
                  SearchHost.Is(card.ID, SearchActions.KeyCardId(c.Key)) &&
@@ -639,6 +643,17 @@ namespace BotTest.Game.AI.Brains
                     picks = theirsOrAllowed;
             }
             var allowedTargets = CardRuleRegistry.AllowedTargets(currentId, ruleContext, availableTargets);
+            if (select.Minimum == 1 && select.Maximum == 1 && (DHint)select.SelectionHint == DHint.SPSUMMON &&
+                CardRules.IsGladiatorBeast(currentId) && select.SelectableCards!.All(card =>
+                    card.CurrentCoordinates.Location == (byte)CardLocation.Deck && CardRules.IsGladiatorBeast(card.ID)))
+            {
+                bool setTrap = enemySide.SpellCodes.Any(card => !card.FaceUp &&
+                    (SearchHost.Is(card.Code, SearchView.InertCard) || (SearchHost.Type(card.Code) & (int)CardType.Trap) != 0));
+                int weakest = enemySide.Monsters.Select(card => card.AttackPosition ? card.Attack : card.Defense).DefaultIfEmpty(0).Min();
+                int preferred = CardRules.PreferredGladiatorTag(availableTargets, setTrap, weakest);
+                if (preferred > 0)
+                    allowedTargets = new[] { preferred };
+            }
             if (CardRuleRegistry.RequiresGoodDiscardDeckSend(currentId) &&
                 (DHint)select.SelectionHint == DHint.TOGRAVE &&
                 select.SelectableCards!.All(card => card.CurrentCoordinates.Location == (byte)CardLocation.Deck))
@@ -729,6 +744,8 @@ namespace BotTest.Game.AI.Brains
                 OpponentHand = enemySide?.HandCodes ?? _view.EnemyKnownHand,
                 UnknownOpponentHandCards = enemySide?.HandCodes.Any(code => SearchHost.Is(code, SearchView.InertCard)) ?? false,
                 IsOurTurn = ourTurn,
+                OwnBanished = cards.Any(card => SearchHost.Is(card.ID, BurialFromADifferentDimension))
+                    ? (IReadOnlyCollection<int>?)host?.BanishedCodes(0) ?? _view.OwnBanished : null,
                 OurFaceUpAttackers = ourSide?.Monsters.Count(monster => monster.FaceUp && monster.AttackPosition) ?? 0,
                 CanWinThisTurn = host != null && CanWinThisTurn(host),
                 OwnMonsterIds = ourSide?.Monsters.Select(monster => monster.Code).ToArray(),
@@ -763,6 +780,36 @@ namespace BotTest.Game.AI.Brains
                 return list;
             if (!chain.Forced)
             {
+                if (host != null && ourSide?.Monsters.Count == 0 &&
+                    host.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, BattleFader)))
+                {
+                    list.RemoveAll(option => IndexOf(option) is var index && index >= 0 &&
+                        SearchHost.Is(cards[index].ID, CompulsoryEvacuationDevice) && !IsDoomed(cards[index]));
+                }
+                var doomedDraw = list.FirstOrDefault(option => IndexOf(option) is var index && index >= 0 &&
+                    (SearchHost.Is(cards[index].ID, JarOfGreed) || SearchHost.Is(cards[index].ID, LegacyOfYataGarasu)) &&
+                    IsDoomed(cards[index]));
+                if (doomedDraw != null)
+                    return new() { doomedDraw with { MandatoryReason = "draw before removal" } };
+                if (!ourTurn && host != null && battlers.Opponent is { } attacking)
+                {
+                    bool hasGorz = list.Any(option => IndexOf(option) is var index && index >= 0 &&
+                        SearchHost.Is(cards[index].ID, GorzTheEmissaryOfDarkness));
+                    if (hasGorz && GorzWaits(host, attacking))
+                        list.RemoveAll(option => IndexOf(option) is var index && index >= 0 &&
+                            SearchHost.Is(cards[index].ID, GorzTheEmissaryOfDarkness));
+                    if (list.Count == 2 && opponentIsAttacking && !inDamageStep && host.IsDirectAttack && ourSide?.Monsters.Count == 0 &&
+                        !host.PendingChainEffects.Any(effect => effect.Player == 0 &&
+                            (SearchHost.Is(effect.Code, BattleFader) || SearchHost.Is(effect.Code, DimensionalPrison) ||
+                             SearchHost.Is(effect.Code, CompulsoryEvacuationDevice) || SearchHost.Is(effect.Code, MirrorForce))))
+                    {
+                        var necro = list.FirstOrDefault(option => IndexOf(option) is var index && index >= 0 &&
+                            SearchHost.Is(cards[index].ID, NecroGardna));
+                        if (necro != null && RemainingAttackPower(host, attacking).Sum is var rest &&
+                            rest < activationContext.OwnLifePoints && rest + attacking.Attack >= activationContext.OwnLifePoints)
+                            return new() { necro with { MandatoryReason = "negate the direct attack to survive" } };
+                    }
+                }
                 var boosts = list.Select(IndexOf)
                     .Where(index => index >= 0 && CardRules.IsAttackBoost(cards[index].ID, cards[index].CurrentCoordinates.Location)).ToHashSet();
                 if (boosts.Count > 0)
@@ -823,6 +870,27 @@ namespace BotTest.Game.AI.Brains
             return list;
         }
 
+        private static (int Sum, int Max) RemainingAttackPower(DuelHost host, DynamicCard attacker)
+        {
+            int sum = 0, max = 0;
+            for (int zone = 0; zone < 5; zone++)
+                if (zone != attacker.CurrentCoordinates.Sequence &&
+                    host.CardAt(0, 1, (int)CardLocation.MonsterZone, zone) is { Attacked: false } card &&
+                    (card.Position & (byte)CardPosition.FaceUpAttack) != 0)
+                {
+                    sum += card.Attack;
+                    max = Math.Max(max, card.Attack);
+                }
+            return (sum, max);
+        }
+
+        private static bool GorzWaits(DuelHost host, DynamicCard attacker)
+        {
+            var remaining = RemainingAttackPower(host, attacker);
+            return remaining.Max > attacker.Attack && remaining.Sum < host.LifePoints(0) &&
+                !DeckBotBrain.HandDiscardOnHitText.IsMatch(SearchHost.Cards.Get(attacker.ID)?.Text ?? "");
+        }
+
         // ------------------------------------------------------------------ yes / no and options
 
         /// <summary>
@@ -841,6 +909,9 @@ namespace BotTest.Game.AI.Brains
                 CanWinThisTurn = host != null && CanWinThisTurn(host),
                 OwnMonsterIds = ownSide?.Monsters.Select(monster => monster.Code).ToArray(),
             };
+            if (host != null && host.TurnPlayer == 1 && SearchHost.Is(effect.EffectCard.ID, GorzTheEmissaryOfDarkness) &&
+                host.BattlingCards(0).Opponent is { } attacker && GorzWaits(host, attacker))
+                return new("no", "wait for a larger attack", new byte[] { 0 }, "save Gorz for a bigger attack");
             var effectTags = CardRuleRegistry.TagsFor(effect.EffectCard.ID, effectContext);
             if ((effectTags & TagRules.Tag.DoNotActivate) != 0)
                 return new("no", "decline the effect", new byte[] { 0 }, "do not activate");

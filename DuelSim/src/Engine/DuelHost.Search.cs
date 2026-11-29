@@ -484,19 +484,30 @@ internal sealed partial class DuelHost
         var summary = _searchSummaries[player] ??= ReadSummary(player);
         if (!excludeForeign || summary.Foreign == 0)
             return summary;
-        return _searchSummaries[player + 2] ??= summary with
-        {
-            Monsters = ReadSearchMonsters(player, excludeForeign: true, out _)
-        };
+        if (_searchSummaries[player + 2] is { } owned)
+            return owned;
+        var monsters = ReadSearchMonsters(player, excludeForeign: true, out _, out var dariusRevives);
+        return _searchSummaries[player + 2] = summary with { Monsters = monsters, DariusRevives = dariusRevives };
     }
 
     private List<(int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated)>
-        ReadSearchMonsters(int player, bool excludeForeign, out int foreign)
+        ReadSearchMonsters(int player, bool excludeForeign, out int foreign, out HashSet<int>? dariusRevives)
     {
+        var cards = SearchMonsters(player);
+        HashSet<uint>? revivedZones = null;
+        for (int zone = 0; zone < cards.Count; zone++)
+            if (cards[zone] is { } card && (card.Position & Ocg.PosFaceUp) != 0 &&
+                BotTest.Game.AI.Search.SearchHost.Is(card.Code, GladiatorBeastDarius) &&
+                QueryCard(player, Ocg.LocMZone, (uint)zone) is { } darius)
+                foreach (var target in darius.Targets)
+                    if (target.Controller == player && target.Location == Ocg.LocMZone)
+                        (revivedZones ??= new()).Add(target.Sequence);
+        dariusRevives = null;
         var monsters = new List<(int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated)>();
         foreign = 0;
-        foreach (var card in SearchMonsters(player))
+        for (int zone = 0; zone < cards.Count; zone++)
         {
+            var card = cards[zone];
             if (card == null)
                 continue;
             if (card.Owner != player)
@@ -505,6 +516,8 @@ internal sealed partial class DuelHost
                 if (excludeForeign)
                     continue;
             }
+            if (revivedZones?.Contains((uint)zone) == true)
+                (dariusRevives ??= new()).Add(monsters.Count);
             monsters.Add((card.Code, card.Attack, card.Defense, (card.Position & Ocg.PosFaceUp) != 0,
                 (card.Position & (Ocg.PosFaceUpAttack | Ocg.PosFaceDownAttack)) != 0, Math.Max(card.Level, card.Rank), card.Type,
                 (card.Status & Ocg.StatusDisabled) != 0));
@@ -514,7 +527,7 @@ internal sealed partial class DuelHost
 
     private SideSummary ReadSummary(int player)
     {
-        var monsters = ReadSearchMonsters(player, excludeForeign: false, out int foreign);
+        var monsters = ReadSearchMonsters(player, excludeForeign: false, out int foreign, out var dariusRevives);
         int setSpells = 0, faceUpSpells = 0;
         var spells = new List<(int Code, bool FaceUp)>();
         foreach (var card in QueryList(player, Ocg.LocSZone))
@@ -538,6 +551,7 @@ internal sealed partial class DuelHost
         return new SideSummary(_lp[player], monsters, setSpells, faceUpSpells, hand.Count, deck.Count, deck,
             grave.Count, Count(Ocg.LocExtra), spells, hand, grave, foreign)
         {
+            DariusRevives = dariusRevives,
             ExtraCodes = player == 0 && grave.Contains(BlackwingVayuTheEmblemOfHonor) ? ExtraDeckCodes(player) : Array.Empty<int>(),
             // Their Normal Summon is spent only in their own turn after they used it; on the other turn, their next one comes first.
             NormalSummonAvailable = !(TurnPlayer == player && NormalSummonUsed(player)),
@@ -563,6 +577,8 @@ internal sealed record SideSummary(
     /// <summary>Monsters on this side the other player owns (taken), counted in Monsters unless left out.</summary>
     int Foreign = 0)
 {
+    // Indices in Monsters of cards still linked to the Darius that revived them.
+    public IReadOnlySet<int>? DariusRevives { get; init; }
     public IReadOnlyList<int> ExtraCodes { get; init; } = Array.Empty<int>();
     /// <summary>This side can still Normal Summon (or Set) before the other side's next turn: not its own turn with it used (DuelHost.NormalSummonUsed).</summary>
     public bool NormalSummonAvailable { get; init; } = true;

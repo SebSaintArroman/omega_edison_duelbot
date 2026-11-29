@@ -105,7 +105,7 @@ namespace BotTest.Game.AI.Brains
         /// Gorz comes out would lose the game. Returns the reason to summon now, or null to wait.
         /// </summary>
         // A battle-damage effect that takes a card from our hand (X-Saber Airbellum discards one at random).
-        protected static readonly System.Text.RegularExpressions.Regex HandDiscardOnHitText = new(
+        internal static readonly System.Text.RegularExpressions.Regex HandDiscardOnHitText = new(
             @"inflicts? battle damage[^.]{0,120}?(discard|send)[^.]{0,60}?hand",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
@@ -121,9 +121,7 @@ namespace BotTest.Game.AI.Brains
 
             if (enemyMonsters.Count == 0)
                 enemyMonsters = await GetEnemyMonsterCardsAsync();
-            var stillToAttack = enemyMonsters
-                .Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked && !SameZone(card, attacker))
-                .ToList();
+            var stillToAttack = RemainingAttackers(enemyMonsters, context.Header.CurrentTurn, attacker).ToList();
             int biggestLeft = stillToAttack.Select(card => card.Attack).DefaultIfEmpty(0).Max();
             if (attacker.Attack >= biggestLeft)
                 return $"special summon Gorz: {CardNames.Get(attacker.ID)} ({attacker.Attack}) is the biggest attacker, biggest token";

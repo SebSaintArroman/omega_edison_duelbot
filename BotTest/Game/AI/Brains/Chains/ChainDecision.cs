@@ -1,4 +1,5 @@
 using BotTest.Game.Field;
+using BotTest.Game.AI.Search;
 using BotTest.Utils;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
@@ -39,7 +40,7 @@ namespace BotTest.Game.AI.Brains
         protected virtual Task RecordDeckChainHoldsAsync(DecisionContext<SelectChainData> context) => Task.CompletedTask;
 
         /// <summary>Our set card is about to be removed anyway: their chain targets it, or they just activated Heavy Storm.</summary>
-        private async Task<bool> DoomedAsync(DynamicCard ours, BotStateHeader? header = null)
+        protected async Task<bool> DoomedAsync(DynamicCard ours, BotStateHeader? header = null)
         {
             if (ours.CurrentCoordinates.Location != (byte)CardLocation.SpellZone)
                 return false;
@@ -47,6 +48,15 @@ namespace BotTest.Game.AI.Brains
             if (await TreatBackrowAsDoomedAsync(IsOwnTurn(decision), (DuelPhase)decision.CurrentPhase))
                 return true;
             if (await OurSetCardTargetedAsync(ours))
+                return true;
+            // Lakeside Lady has already left the GY to pay its cost. If we have only one set card, it must be the target.
+            if (decision.LastChainPlayer == 1 && _checkpoints.Count >= 2 &&
+                _checkpoints[^1] is { State: BotState.SelectChain, View: var current } &&
+                current.RealTurn == decision.CurrentTurn &&
+                current.EnemyBanished.Count(id => SearchHost.Is(id, LavalLakesideLady)) >
+                    _checkpoints[^2].View.EnemyBanished.Count(id => SearchHost.Is(id, LavalLakesideLady)) &&
+                current.OwnSpells.Count(card => (card.Position & (byte)CardPosition.FaceDown) != 0) == 1 &&
+                !ours.IsFaceup())
                 return true;
             return _newFaceUpSpellZones.Count > 0 && (await GetEnemySpellCardsAsync())
                 .Any(card => card.IsCode(HeavyStorm) && _newFaceUpSpellZones.Contains(card.CurrentCoordinates.Sequence));

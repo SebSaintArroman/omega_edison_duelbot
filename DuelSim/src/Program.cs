@@ -350,7 +350,8 @@ public static class Program
                         var record = sc.Get(id);
                         var (_, why) = BotTest.Game.AI.Brains.EffectEvaluator.ScoreOnFieldAsync(id, Array.Empty<int>()).GetAwaiter().GetResult();
                         double tapered = BoardEvaluator.Taper(v.Field);
-                        double adds = 0.25 * tapered;
+                        double adds = record is { } && (record.Type & 0x1) != 0
+                            ? BoardEvaluator.MonsterFieldEffect(id, v.Field) : 0.25 * tapered;
                         double corr = BotTest.Game.AI.Brains.CardRuleRegistry.CorrectionFor(id);
                         console.WriteLine($"{record?.Name ?? id.ToString(),-42} {record?.Attack,5} {v.Held,5:0.0} {v.Field,5:0.0} {v.Grave,5:0.0}  {tapered,7:0.00} {corr,4:0.#} {adds,13:0.00}  " +
                                           (v.Protects > 0 ? $"protects {v.Protects:0.0}; " : "") + why);

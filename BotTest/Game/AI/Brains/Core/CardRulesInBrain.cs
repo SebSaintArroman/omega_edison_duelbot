@@ -142,12 +142,34 @@ namespace BotTest.Game.AI.Brains
         private async Task<bool> SharedIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move, IdleCmdData? allowed = null)
         {
             var state = context.StateData;
+            if (move.Action == MainAction.Activate &&
+                (state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
+                    card.IsCode(SkillSuccessor) &&
+                    (card.ActionActivateIndex ?? Array.Empty<ActivationCardIndex>()).Any(activation =>
+                        activation.ActionIndex == move.Index)))
+                return false;
+            if (move.Action == MainAction.Repos && (state.ReposableCards ?? Array.Empty<DynamicCard>())
+                .FirstOrDefault(card => card.ActionIndex is { Length: > (int)MainAction.Repos } indexes &&
+                    indexes[(int)MainAction.Repos] == move.Index) is { ID: > 0 } reposition &&
+                reposition.IsFaceup() && !reposition.IsAttack())
+            {
+                var ours = await GetBotMonsterCardsAsync();
+                var theirs = await GetEnemyMonsterCardsAsync();
+                int strongest = theirs.Where(card => card.IsFaceup() && card.IsAttack()).Select(card => card.Attack).DefaultIfEmpty(0).Max();
+                int life = await CurrentField.GetBotLifePoints();
+                // With no other attack-position monster and nothing this monster can beat, the switch only offers them lethal.
+                if (strongest - reposition.Attack >= life && !ours.Any(card => card.IsFaceup() && card.IsAttack()) &&
+                    (!state.CanBattlePhase || theirs.All(card => card.IsFaceup() &&
+                        (card.IsAttack() ? card.Attack : card.Defense) >= reposition.Attack)))
+                    return false;
+            }
             if (move.Action is MainAction.Summon or MainAction.SpSummon)
             {
                 var summons = allowed ?? await WithoutChimeratechSummonsAsync(state);
                 var cards = move.Action == MainAction.Summon ? summons.SummonableCards : summons.SpecialSummonableCards;
                 return (cards ?? Array.Empty<DynamicCard>()).Any(card =>
-                    card.ActionIndex is { } indexes && indexes.Length > (int)move.Action && indexes[(int)move.Action] == move.Index);
+                    card.ActionIndex is { } indexes && indexes.Length > (int)move.Action && indexes[(int)move.Action] == move.Index &&
+                    (move.Action != MainAction.Summon || !card.IsCode(DupeFrog)));
             }
             if (move.Action is MainAction.SetMonster or MainAction.SetSpell)
             {
@@ -188,11 +210,68 @@ namespace BotTest.Game.AI.Brains
                 return await CanRevivePlaguespreaderAsync(context, state, (await GetBotHandCardsAsync()).Count - 1);
             if (move.Action == MainAction.Activate &&
                 (state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
+                    card.IsCode(BurialFromADifferentDimension) &&
+                    (card.ActionActivateIndex ?? Array.Empty<ActivationCardIndex>()).Any(activation =>
+                        activation.ActionIndex == move.Index)))
+            {
+                var rules = new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false,
+                    IsOurTurn: true, OwnBanished: (await CurrentField.GetBotField()).OwnSide.Banish);
+                return (CardRuleRegistry.TagsFor(BurialFromADifferentDimension, rules) & TagRules.Tag.DoNotActivate) == 0;
+            }
+            if (move.Action == MainAction.Activate &&
+                (state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
                     card.IsCode(ReinforcementOfTheArmy) &&
                     (card.ActionActivateIndex ?? Array.Empty<ActivationCardIndex>()).Any(activation =>
                         activation.ActionIndex == move.Index)))
                 return await ReinforcementAllowedAsync(context);
             return true;
+        }
+
+        private sealed record BattleBoosts((int Turn, byte OwnZone, int OwnId, byte EnemyZone, int EnemyId) Battle,
+            int BaseAttack, int Total);
+        private BattleBoosts? _sentBattleBoosts;
+        private int _battleFaderSentTurn = -1;
+        private BattleBoosts? _offeredBattleBoosts;
+        private (DynamicCard Own, DynamicCard? Enemy) _offeredBattlers;
+
+        private void RecordSentBattleBoost(SelectChainData chain, int index)
+        {
+            if (_offeredBattleBoosts is { } battle && chain.SelectableCards is { } cards &&
+                index >= 0 && index < cards.Length && CardRules.IsAttackBoost(cards[index].ID, cards[index].CurrentCoordinates.Location))
+                _sentBattleBoosts = battle with
+                {
+                    Total = battle.Total + CardRules.AttackBoost(cards[index].ID, cards[index].CurrentCoordinates.Location,
+                        _offeredBattlers.Own, _offeredBattlers.Enemy)
+                };
+            _offeredBattleBoosts = null;
+        }
+
+        private async Task<bool> LiveChainActivationAllowedAsync(DecisionContext<SelectChainData> context, DynamicCard card)
+        {
+            var phase = (DuelPhase)context.Header.CurrentPhase;
+            if (card.IsCode(ReturnFromTheDifferentDimension))
+                return phase != DuelPhase.Main2;
+            if (card.IsCode(GorzTheEmissaryOfDarkness))
+                return await GorzNowAsync(context, new()) != null;
+            if (card.IsCode(CompulsoryEvacuationDevice) && _battleFaderSentTurn == context.Header.CurrentTurn &&
+                context.Header.LastChainPlayer >= 0 && IsBattlePhase(phase) &&
+                (await GetBotMonsterCardsAsync()).Count == 0)
+                return await DoomedAsync(card, context.Header);
+            if (card.IsCode(BurialFromADifferentDimension))
+            {
+                var rules = new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false,
+                    IsOurTurn: IsOwnTurn(context.Header), OwnBanished: (await CurrentField.GetBotField()).OwnSide.Banish);
+                return (CardRuleRegistry.TagsFor(card.ID, rules) & TagRules.Tag.DoNotActivate) == 0;
+            }
+            if (!card.IsCode(SkillSuccessor) || phase is DuelPhase.Damage or DuelPhase.DamageCal)
+                return true;
+            // Omega can report BattleStart during damage. Its attack declaration flag is down by then.
+            bool inDamage = IsBattlePhase(phase) && !await CurrentField.IsBotUnderAttack(!IsOwnTurn(context.Header)) &&
+                (await CurrentField.GetBotBattlingMonster()).ID > 0;
+            bool doomed = card.CurrentCoordinates.Location == (byte)CardLocation.Grave
+                ? (card.ChainOnlyOwnTargets ?? Array.Empty<CardCoordinate>()).Any(target => target.Controller == 1)
+                : await DoomedAsync(card, context.Header);
+            return inDamage || doomed;
         }
 
         private async Task<int?> ApplySharedChainRulesAsync(DecisionContext<SelectChainData> context, int brainIndex)
@@ -201,6 +280,9 @@ namespace BotTest.Game.AI.Brains
                 return null;
 
             var cards = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
+            if (!IsSearchTwin && brainIndex >= 0 && brainIndex < cards.Length &&
+                !await LiveChainActivationAllowedAsync(context, cards[brainIndex]))
+                return -1;
             // Omega can offer Sirocco's boost after its summon even when the card rule leaves only pass.
             if (cards.Length > 0 && cards.All(card => card.CurrentCoordinates.Controller == 0 && card.IsCode(BlackwingSiroccoTheDawn)))
             {
@@ -251,9 +333,10 @@ namespace BotTest.Game.AI.Brains
                 if (ourTurn && phase == DuelPhase.Standby &&
                     _opponentSummonedAndAttackedWithThreat == context.Header.CurrentTurn - 1)
                     return Required(drawTrap, "Standby Phase after the opponent summoned and attacked with a threat");
-                if (ourTurn && phase == DuelPhase.Draw &&
-                    await DoomedAsync(cards[drawTrap], context.Header))
-                    return Required(drawTrap, "doomed during the Draw Phase");
+                for (int i = drawTrap; i < cards.Length; i++)
+                    if (cards[i].CurrentCoordinates.Controller == 0 && cards[i].IsCode(JarOfGreed, LegacyOfYataGarasu) &&
+                        await DoomedAsync(cards[i], context.Header))
+                        return Required(i, "about to be removed");
             }
 
             if (brainIndex >= 0 && brainIndex < cards.Length && cards[brainIndex].IsCode(Waboku) &&
@@ -273,8 +356,19 @@ namespace BotTest.Game.AI.Brains
                 var card = cards[necro];
                 if ((card.ChainOnlyOwnTargets ?? Array.Empty<CardCoordinate>()).Any(target => target.Controller == 1))
                     return Required(necro, "opponent targeted it in the graveyard");
-                if (brainIndex == necro && (ourTurn || !IsBattlePhase(phase) || !await CurrentField.IsBotUnderAttack()))
+                bool incoming = !ourTurn && IsBattlePhase(phase) && await CurrentField.IsBotUnderAttack();
+                if (brainIndex == necro && !incoming)
                     return -1;
+                if (incoming && (brainIndex < 0 || brainIndex == necro) &&
+                    (await GetBotMonsterCardsAsync()).Count == 0)
+                {
+                    var attacker = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
+                    var attackers = await GetEnemyMonsterCardsAsync();
+                    int rest = RemainingAttackers(attackers, context.Header.CurrentTurn, attacker).Sum(monster => monster.Attack);
+                    int ownLp = await CurrentField.GetBotLifePoints();
+                    if (attacker.ID > 0 && rest < ownLp && rest + attacker.Attack >= ownLp)
+                        return Required(necro, "this is the direct attack we can negate to survive the battle phase");
+                }
             }
 
             if (IsSearchTwin)
@@ -329,6 +423,10 @@ namespace BotTest.Game.AI.Brains
             var boosts = cards.Select((card, index) => (Card: card, Index: index))
                 .Where(offer => offer.Card.CurrentCoordinates.Controller == 0 &&
                     CardRules.IsAttackBoost(offer.Card.ID, offer.Card.CurrentCoordinates.Location)).ToList();
+            if (!IsSearchTwin)
+                for (int i = boosts.Count - 1; i >= 0; i--)
+                    if (!await LiveChainActivationAllowedAsync(context, boosts[i].Card))
+                        boosts.RemoveAt(i);
             if (boosts.Count == 0 || brainIndex >= 0 && boosts.All(offer => offer.Index != brainIndex))
                 return null;
 
@@ -355,6 +453,11 @@ namespace BotTest.Game.AI.Brains
 
             DynamicCard? defender = enemy.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone ? enemy : null;
             int lp = await CurrentField.GetBotLifePoints(isOwnSide: false);
+            var battleKey = (context.Header.CurrentTurn, battler.CurrentCoordinates.Sequence, battler.ID,
+                enemy.CurrentCoordinates.Sequence, enemy.ID);
+            var sent = _sentBattleBoosts is { } previous && previous.Battle == battleKey
+                ? previous : new BattleBoosts(battleKey, battler.Attack, 0);
+            int trackedPending = Math.Clamp(sent.BaseAttack + sent.Total - battler.Attack, 0, sent.Total);
             int pending = (await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
                 .Where(card => card.IsFaceup() && (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Any(target =>
                     target.Controller == 0 && target.Location == (byte)CardLocation.MonsterZone &&
@@ -362,7 +465,7 @@ namespace BotTest.Game.AI.Brains
                 .Sum(card => CardRules.AttackBoost(card.ID, card.CurrentCoordinates.Location, battler, defender));
             // The one attack-boost rule (CardRules.AllowedAttackBoosts), on the real battle.
             var allowed = CardRules.AllowedAttackBoosts(boosts.Select(offer => (offer.Index, offer.Card.ID, (int)offer.Card.CurrentCoordinates.Location)),
-                battler, defender, defender == null, ourTurn, lp, pending);
+                battler, defender, defender == null, ourTurn, lp, Math.Max(pending, trackedPending));
             if (allowed.Count == 0)
                 return brainIndex >= 0 ? -1 : null;
             var offers = boosts.Select(offer => (offer.Index, Amount: CardRules.AttackBoost(offer.Card.ID,
@@ -370,6 +473,11 @@ namespace BotTest.Game.AI.Brains
 
             int chosen = allowed.Contains(brainIndex) ? brainIndex : offers.Where(offer => allowed.Contains(offer.Index))
                 .OrderByDescending(offer => offer.Amount).First().Index;
+            if (!IsSearchTwin)
+            {
+                _offeredBattleBoosts = sent;
+                _offeredBattlers = (battler, defender);
+            }
             if (CardRules.AttackBoostChoosesTarget(cards[chosen].ID))
                 PlanTarget(context.Header.CurrentTurn, battler, theirs: false);
             return chosen;

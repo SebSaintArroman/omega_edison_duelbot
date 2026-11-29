@@ -117,7 +117,11 @@ internal static class ReplayCheck
             {
                 MayChoose = deckBrain == null ? null : deckBrain.PlanMayChoose,
                 Suggestions = deckBrain == null ? null : deckBrain.PlanSuggestions,
-                FromTurnStart = replay, RootKey = dump.RootKey, LiveRootKeys = dump.Options,
+                FromTurnStart = replay,
+                // Older dumps can contain IDs that have since gained an Omega alias. Rebuild the key from the recorded board.
+                RootKey = dump.RootKey != null && replay.Checkpoints.LastOrDefault() is { } checkpoint && checkpoint.State == rootState
+                    ? DecisionKey.Of(rootState, checkpoint.View, dump.Options) : dump.RootKey,
+                LiveRootKeys = dump.Options,
                 CollectReplayMisses = true,
             }
             : new Mcts(view, tree, tree.Root, rootState, brainKey, dump.MidChain!.Activated.ToArray(), settings, evaluator, brains)

@@ -150,6 +150,16 @@ namespace BotTest.Game.AI.Search
             (data.AttackableCards ?? Array.Empty<DynamicCard>()).FirstOrDefault(card =>
                 card.ActionIndex is { Length: > (int)BattleAction.Attack } indexes && indexes[(int)BattleAction.Attack] == index);
 
+        // Omega executes the first available attacker in zone order, regardless of the index sent.
+        internal static DynamicCard FirstAttacker(BattleCmdData data) =>
+            (data.AttackableCards ?? Array.Empty<DynamicCard>())
+                .Where(card => card.ActionIndex is { Length: > (int)BattleAction.Attack })
+                .OrderBy(card => card.CurrentCoordinates.Sequence).FirstOrDefault();
+
+        internal static bool BattleAttackAllowed(BattleCmdData data, BattleCmdResponse response) =>
+            response.Action != BattleAction.Attack ||
+            FirstAttacker(data).ActionIndex is { } indexes && indexes[(int)BattleAction.Attack] == response.Index;
+
         public static List<Choice<BattleCmdResponse>> Battle(BattleCmdData data)
         {
             var choices = new List<Choice<BattleCmdResponse>>();

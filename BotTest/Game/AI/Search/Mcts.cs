@@ -1255,7 +1255,8 @@ namespace BotTest.Game.AI.Search
             var position = _view.Determinize(rng);
             SearchTimings.Add(ref SearchTimings.Cards, position.Cards.Count);
             long dealt = Stopwatch.GetTimestamp();
-            var lua = position.ToLua(_view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags); // 0x02: attacks on the first turn
+            var lua = position.ToLua(_view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags,
+                FromTurnStart?.DeckBeforeGraveForReturn == true); // 0x02: attacks on the first turn
             SearchTimings.Add(ref SearchTimings.Deal, dealt - start);
             SearchTimings.Add(ref SearchTimings.GeneratePuzzle, Stopwatch.GetTimestamp() - dealt);
             var host = engine.Load(lua, out var error);
@@ -3120,8 +3121,13 @@ namespace BotTest.Game.AI.Search
                 // A monster's position (plan step 5): a decision of the tree like any other. (Zones aren't: Omega places main monster zones
                 // itself whatever the bot answers, and spell/trap zones change nothing.)
                 case SelectPositionData position when (position.Positions?.Length ?? 0) > 1:
-                    if (prompt.Player == 0 && CardRuleRegistry.RequiredSummonPosition(position.CardID, position.Positions) is CardPosition required)
-                        return new List<Option> { new($"pos:{(byte)required}", "attack position", new[] { (byte)required }, "never summon in defence") };
+                    if (prompt.Player == 0 &&
+                        (CardRuleRegistry.RequiredBoardSummonPosition(position.CardID, position.Positions, host.LifePoints(0),
+                            host.Summary(1).Monsters.Where(monster => monster.FaceUp && (host.TurnPlayer == 0 || monster.AttackPosition))
+                                .Select(monster => monster.Attack).DefaultIfEmpty(0).Max()) ??
+                         CardRuleRegistry.RequiredSummonPosition(position.CardID, position.Positions)) is CardPosition required)
+                        return new List<Option> { new($"pos:{(byte)required}", required == CardPosition.FaceUpAttack
+                            ? "attack position" : "defence position", new[] { (byte)required }, "summon position rule") };
                     return position.Positions!.Select(p => new Option($"pos:{p}", (CardPosition)p switch
                     {
                         CardPosition.FaceUpAttack => "attack position", CardPosition.FaceUpDefence => "defence position",

@@ -22,7 +22,11 @@ public static class OmegaIds
             bool scripted = scripts.Read($"c{id}.lua") != null || cards.Get(id) is { Type: var t } && (t & 0x10) != 0 && (t & 0x20) == 0;
             if (known && scripted)
                 continue;
-            int official = cards.Get(id)?.Alias is > 0 and var alias ? alias : id - OmegaOffset;
+            int official = cards.Get(id)?.Alias is > 0 and var alias ? alias : id switch
+            {
+                97077565 => 97077563, // Omega's Call of the Haunted
+                _ => id - OmegaOffset
+            };
             if (cards.Get(official) is not { } officialCard || scripts.Read($"c{official}.lua") == null)
                 continue;
             cards.AddAlias(id, officialCard);

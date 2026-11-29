@@ -27,6 +27,12 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Weight of a card's effect points (EffectEvaluator: a searcher or negate ~4) next to its body.")]
         private static readonly Tuned<double> FieldEffectWeight = new(0.25), HeldEffectWeight = new(0.1);
 
+        [Tunable("Additional card units for a face-up Stardust Dragon with active effects.")]
+        public static readonly Tuned<double> StardustFieldBonus = new(2.0);
+
+        internal static double MonsterFieldEffect(int code, double points) =>
+            FieldEffectWeight * Taper(points) + (SearchHost.Is(code, StardustDragon) ? StardustFieldBonus : 0);
+
         /// <summary>A monster in the graveyard without a graveyard effect: this share of its field worth (user, 2026-11-18: 5%).</summary>
         [Tunable("A monster in the graveyard without a graveyard effect (or an override): this share of its field worth (face-up, printed ATK, field effects). Spells/traps without one: 0. User, 2026-11-18.")]
         public static readonly Tuned<double> GraveMonsterShare = new(0.025); // user, 2026-11-18: 2.5% (5% "feels a little high")
@@ -136,7 +142,14 @@ namespace BotTest.Game.AI.Brains
         internal AdvantageCounts CountAdvantage(SideSummary ours, SideSummary theirs, bool pressuring = false)
         {
             ours = ScoringSide(ours);
-            static int Monsters(SideSummary s) => s.Monsters.Count(m => (m.Type & 0x4000) == 0);
+            static int Monsters(SideSummary s)
+            {
+                int count = 0;
+                for (int i = 0; i < s.Monsters.Count; i++)
+                    if ((s.Monsters[i].Type & 0x4000) == 0 && s.DariusRevives?.Contains(i) != true)
+                        count++;
+                return count;
+            }
             double ourGraveValue = ours.GraveCodes.Where(code => code > 0).Sum(code => GraveValue(code, 0));
             double theirGraveValue = theirs.GraveCodes.Where(code => code > 0).Sum(code => GraveValue(code, 1));
             // A live Vayu pair has its own score, so remove both cards' standalone values.
@@ -276,7 +289,7 @@ namespace BotTest.Game.AI.Brains
         {
             if (SearchHost.Cards.Get(id) is not { } card || (card.Type & 0x1) == 0)
                 return 0;
-            return PlusOneBonus * MonsterCardValue + MonsterBase + AtkValue(card.Attack) + FieldEffectWeight * Taper(_values.Get(id, 0).Field) + Bonus(id, CardPlace.Field, 0);
+            return PlusOneBonus * MonsterCardValue + MonsterBase + AtkValue(card.Attack) + MonsterFieldEffect(id, _values.Get(id, 0).Field) + Bonus(id, CardPlace.Field, 0);
         }
 
         // A zone without one copy of this card (it can't fetch or pay with itself).
@@ -295,23 +308,7 @@ namespace BotTest.Game.AI.Brains
 
         private double SetTrapAdjustment(SideSummary side, int player) =>
             side.SpellCodes.Where(card => !card.FaceUp && IsKnownTrap(card.Code))
-                .Sum(card => HandCardValue(card.Code, player) - 1) +
-            (player == 1 ? UnknownSetsIn(side) * UnknownSetFutureValue : 0);
-
-        /// <summary>
-        /// Each unknown set card of theirs, on top of counting as a card: what it still threatens if it stays set, weighted as a trap
-        /// sprung on a bait attacker is (WipeTrapCost / SingleTrapCost: Mirror Force 2, D-Prison 1.5 with the card). At least single
-        /// removal's weight, more by the chance this one set card is a wipe (the backrow read). So destroying one (Lyla, MST) gains
-        /// 1.5 to 2. User, 2026-11-24: "destroying a card should have just factored into the score ... it should be the same weighting
-        /// as the bait attacker"; "it should average over all things, there's no way it could be less than 1.5".
-        /// </summary>
-        private double UnknownSetFutureValue =>
-            SingleTrapFutureValue + Math.Min(1, PerSetChance(MirrorForceChance) + PerSetChance(TorrentialChance)) *
-            Math.Max(0, WipeTrapFutureValue - SingleTrapFutureValue);
-
-        /// <summary>The chance one unknown set card of theirs is X, from "any of their unknown set cards is X" (as ChanceWith).</summary>
-        private double PerSetChance(double anyChance) =>
-            anyChance <= 0 || UnknownSets <= 0 ? 0 : 1 - Math.Pow(1 - Math.Min(anyChance, 0.999), 1.0 / UnknownSets);
+                .Sum(card => HandCardValue(card.Code, player) - 1);
 
         private static bool IsMonster(int code) =>
             code > 0 && code != SearchView.InertCard && SearchHost.Cards.Get(code) is { } card && (card.Type & 0x1) != 0;
@@ -854,7 +851,7 @@ namespace BotTest.Game.AI.Brains
                     // On its better stat, whatever the position: the discount is the same either way, so the position's own stat difference
                     // counts in full (user, 2026-11-25: Dark End Dragon's 2100 ATK vs 1600 DEF "is still 500 point difference, that's quite
                     // significant"; discounted on its position's stat, a quarter of it was left and defence tied).
-                    discount += (1 - Main2BoardShare) * (MonsterBase + AtkValue(Math.Max(m.Attack, m.Defense * DefenceShare)) + (m.Negated ? 0 : FieldEffectWeight * Taper(card.Field)));
+                    discount += (1 - Main2BoardShare) * (MonsterBase + AtkValue(Math.Max(m.Attack, m.Defense * DefenceShare)) + (m.Negated ? 0 : MonsterFieldEffect(m.Code, card.Field)));
                 }
             return discount;
         }
@@ -1036,7 +1033,7 @@ namespace BotTest.Game.AI.Brains
         {
             var card = _values.Get(m.Code, side);
             double field = m.FaceUp
-                ? MonsterBase + AtkValue(Power(m)) + (m.Negated ? 0 : FieldEffectWeight * Taper(card.Field))
+                ? MonsterBase + AtkValue(Power(m)) + (m.Negated ? 0 : MonsterFieldEffect(m.Code, card.Field))
                 : card.LikesSet ? SetFlipBase + SetFlipEffectWeight * Taper(card.Held) : WallValue;
             field += Bonus(m.Code, m.FaceUp ? CardPlace.Field : CardPlace.Set, side);
             bool token = (m.Type & 0x4000) != 0;
@@ -1098,7 +1095,7 @@ namespace BotTest.Game.AI.Brains
         private double ReserveWorth(SideSummary ours) => ReserveWeight *
             ours.HandCodes.Where(c => c != SearchView.InertCard).Sum(code =>
                 SearchHost.Cards.Get(code) is { } r && (r.Type & 0x1) != 0 && !r.IsExtraDeckMonster
-                    ? MonsterBase + AtkValue(r.Attack) + FieldEffectWeight * Taper(_values.Get(code, 0).Field) : 0);
+                    ? MonsterBase + AtkValue(r.Attack) + MonsterFieldEffect(code, _values.Get(code, 0).Field) : 0);
 
         private double SetCardWorth(int code) => IsKnownTrap(code)
             ? SetTrapBase + PlusOneBonus * HandCardValue(code, 0)
@@ -1233,7 +1230,7 @@ namespace BotTest.Game.AI.Brains
             foreach (var m in ours.Monsters.Where(m => m.FaceUp))
             {
                 var card = _values.Get(m.Code, 0);
-                double effect = m.Negated ? 0 : FieldEffectWeight * Taper(card.Field) + Bonus(m.Code, CardPlace.Field, 0);
+                double effect = m.Negated ? 0 : MonsterFieldEffect(m.Code, card.Field) + Bonus(m.Code, CardPlace.Field, 0);
                 double good = effect + ProtectBodyShare * (MonsterBase + AtkValue(Power(m)));
                 int power = m.AttackPosition ? m.Attack : m.Defense;
                 double lost = theirBest > power ? 1
@@ -1332,7 +1329,7 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Our set trap that answers a monster gains this times the chance their unknown cards (hand + draw) hold one it can hit
         /// (threats as the brain counts them: ThreatOdds, ExtraThreatPerExplosiveness). Card units.</summary>
         [Tunable("Our set trap that answers a monster (on its summon / attack, or any time) gains this times the chance their unknown cards (hand + draw) hold a threat it can hit, as the brain counts threats (over our biggest Normal Summon / face-up monster, beats our non-token monster, bouncer / strong effect, Extra Deck), the trap's \"N or more ATK\" still applying; from every list they're likely on. Card units. User, 2026-11-24: for all traps.")]
-        public static readonly Tuned<double> TrapCatchWeight = new(0.15); // user, 2026-11-24: a small change (was 0.5)
+        public static readonly Tuned<double> TrapCatchWeight = new(0.18);
         [Tunable("The chance their next turn brings an Extra Deck monster (a threat) is this times their deck's explosiveness (the deck read's, 0-1). For set traps' TrapCatchWeight. User, 2026-11-24.")]
         public static readonly Tuned<double> ExtraThreatPerExplosiveness = new(0.5);
 
@@ -1410,15 +1407,18 @@ namespace BotTest.Game.AI.Brains
 
             // Monsters: body (current ATK, or DEF in defence) plus what their effects can still do on the field (nothing when
             // negated: a Synchro summoned by Vayu is only its body).
-            foreach (var m in s.Monsters)
+            for (int i = 0; i < s.Monsters.Count; i++)
             {
+                if (s.DariusRevives?.Contains(i) == true)
+                    continue;
+                var m = s.Monsters[i];
                 var card = _values.Get(m.Code, side);
                 // Lyla's effect destroys a spell/trap: with none on the other side it's worth nothing (user, 2026-11-18).
                 bool idle = SearchHost.Is(m.Code, LylaLightswornSorceress) && other != null && other.SpellCodes.Count == 0;
                 if (m.FaceUp)
                 {
                     AddPair("Face-up monsters: base value", MonsterBase, "Face-up monsters: ATK/DEF value", AtkValue(Power(m)));
-                    Add(SideMonsterEffects, m.Negated || idle ? 0 : Effect(card.Field, FieldEffectWeight));
+                    Add(SideMonsterEffects, m.Negated || idle ? 0 : MonsterFieldEffect(m.Code, card.Field));
                 }
                 else if (card.LikesSet)
                     AddPair("Set monsters with effects: base value", SetFlipBase,

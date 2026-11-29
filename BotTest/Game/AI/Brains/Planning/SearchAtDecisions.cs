@@ -905,7 +905,15 @@ namespace BotTest.Game.AI.Brains
 
         private async Task<BattleCmdResponse> SearchBattleAsync(DecisionContext<BattleCmdData> context, BattleCmdResponse brainChoice, CancellationToken ct)
         {
-            var choices = SearchActions.Battle(context.StateData).Where(c => !(c.Key == "end" && context.StateData.CanMainPhaseTwo)).ToList(); // CSV S10
+            var offered = SearchActions.Battle(context.StateData);
+            var choices = offered.Where(c => !(c.Key == "end" && context.StateData.CanMainPhaseTwo) &&
+                SearchActions.BattleAttackAllowed(context.StateData, c.Response)).ToList();
+            bool changedAttacker = !SearchActions.BattleAttackAllowed(context.StateData, brainChoice);
+            if (changedAttacker)
+            {
+                ClearAim();
+                brainChoice = choices.FirstOrDefault(c => c.Response.Action == BattleAction.Attack)?.Response ?? brainChoice;
+            }
             // The line the search committed to when it replaced the brain's move: its next step, while it's on offer.
             if (!IsSearchTwin && NextSearchLineKey(context.Bot, BotState.SelectBattleCmd, choices.Select(c => c.Key).ToList()) is string lineKey)
             {
@@ -921,7 +929,7 @@ namespace BotTest.Game.AI.Brains
                 return brainChoice;
 
             bool summonUsed = _normalSummonSeen.Turn == context.Header.CurrentTurn && _normalSummonSeen.Used;
-            var outcome = await SearchUntilSureAsync(context.Bot, BotState.SelectBattleCmd, brainKey, choices.Select(c => c.Key).ToList(),
+            var outcome = await SearchUntilSureAsync(context.Bot, BotState.SelectBattleCmd, brainKey, offered.Select(c => c.Key).ToList(),
                 choices.Select(c => c.Key).ToHashSet(), summonUsed, battleDone: false, inBattle: true, ct);
             if (outcome == null)
                 return brainChoice;
@@ -935,7 +943,7 @@ namespace BotTest.Game.AI.Brains
                 attackPlan.Steps[attackPlan.Next].State == BotState.SelectCard)
                 _plan = attackPlan with { Next = attackPlan.Next + 1 };
             if (chosen.StartsWith("attack:") && (better != null || brainChoice.Action == BattleAction.Attack))
-                AimAttack(context.Bot, outcome, chosen, overriding: better != null);
+                AimAttack(context.Bot, outcome, chosen, overriding: better != null || changedAttacker);
             return better == null ? brainChoice : choices.First(c => c.Key == better.Key).Response;
         }
 
