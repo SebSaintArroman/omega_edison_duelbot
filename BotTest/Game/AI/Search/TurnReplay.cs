@@ -1155,7 +1155,7 @@ namespace BotTest.Game.AI.Search
                     int index = observed.Target is { } target ? Array.FindIndex(cards, card =>
                         SameBattler(target, new(card.ID, card.CurrentCoordinates.Sequence), cp.View.OwnMonsters)) : -1;
                     return index >= 0 ? (new[] { (byte)1, (byte)index }, null)
-                        : (null, $"recorded attack target {observed.Target?.Code.ToString() ?? "direct"} is unavailable");
+                        : (null, $"recorded attack target {observed.Target?.Code.ToString() ?? "direct"} is unavailable (our field: {string.Join(", ", host.Summary(0).Monsters.Select(m => $"{m.Code} {m.Attack}/{m.Defense} negated={m.Negated}"))}; their field: {string.Join(", ", host.Summary(1).Monsters.Select(m => $"{m.Code} {m.Attack}/{m.Defense}"))})");
                 }
                 case SelectCardData damageTarget when damageTarget.SelectionHint == (int)DHint.ATTACKTARGET &&
                     battleDamage > 0 && declaredAttacker is { } prior &&

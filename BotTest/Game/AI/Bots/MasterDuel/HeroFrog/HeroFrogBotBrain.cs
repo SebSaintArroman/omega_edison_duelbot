@@ -494,7 +494,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             // Absolute Zero (a WATER monster) first (user, 2026-11-10). A Main Phase 1 whose Battle Phase would be skipped
             // (nothing of ours can attack) counts as no battle ahead: bounce now, or the turn ends with it still out (seen
             // 2026-11-11: Swap Frog in defence, the Battle Phase skipped, no bounce).
-            bool battleAhead = (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && context.Header.CurrentTurn > 1 &&
+            bool battleAhead = state.CanBattlePhase && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && context.Header.CurrentTurn > 1 &&
                                await BattleWorthEnteringAsync() == null;
             bool summonLeft = !NormalSummonUsed(context.Header) &&
                               ((state.SummonableCards ?? Array.Empty<DynamicCard>()).Length + (state.MonsterSetableCards ?? Array.Empty<DynamicCard>()).Length) > 0;
@@ -504,6 +504,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 .FirstOrDefault(card => IsId(card, CardId.SwapFrog) && card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone);
             if (swap.ID <= 0 || !Rule(HeroFrogRules.SwapBounce))
                 return null;
+            if (!state.CanBattlePhase && context.Header.CurrentTurn > 1 &&
+                botMonsters.Any(monster => monster.CurrentCoordinates.Sequence != swap.CurrentCoordinates.Sequence))
+                HoldPhaseMove("end", HeroFrogRules.SwapBounce);
             PlanTarget(context.Header.CurrentTurn, swap, theirs: false);
             Note(context, "Swap Frog returns itself to the hand: safe for next turn instead of being destroyed");
             MarkActivated(context, CardId.SwapFrog);

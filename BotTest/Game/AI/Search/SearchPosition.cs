@@ -293,8 +293,7 @@ namespace BotTest.Game.AI.Search
                 // Vayu's synchro keeps its effects negated in the rebuild (live 2026-11-27, Blackwing Hybrid #045: Armed Wing's boost and piercing
                 // came back and the replay missed).
                 if (Cards[i].Negated && Cards[i].Location == LocMZone)
-                    lua.Append($"if {c} then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_SINGLE) e:SetCode(EFFECT_DISABLE) ")
-                        .Append($"e:SetReset(RESET_EVENT+RESETS_STANDARD) {c}:RegisterEffect(e) local e2=e:Clone() e2:SetCode(EFFECT_DISABLE_EFFECT) {c}:RegisterEffect(e2) end\n");
+                    lua.Append($"if {c} then {c}:NegateEffects({c}) end\n");
                 if (Cards[i].DestroyAtOwnersEnd && Cards[i].Location == LocMZone)
                     lua.Append($"if {c} then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS) e:SetRange(LOCATION_MZONE) ")
                         .Append($"e:SetCode(EVENT_PHASE+PHASE_END) e:SetCountLimit(1) e:SetCondition(function(e) return Duel.IsTurnPlayer(e:GetHandler():GetControler()) end) ")
@@ -374,11 +373,11 @@ namespace BotTest.Game.AI.Search
                 lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) ")
                     .Append("e:SetCode(").Append(code).Append(") e:SetTargetRange(1,0) e:SetReset(").Append(untilEnd).Append(untilCount)
                     .Append(") Duel.RegisterEffect(e,0) end\n");
+            // Spend the ordinary Normal Summon without blocking effects that grant another one, such as Swap Frog.
             if (NormalSummonUsed)
-            {
-                PlayerBlock("EFFECT_CANNOT_SUMMON");
-                PlayerBlock("EFFECT_CANNOT_MSET");
-            }
+                lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS) ")
+                    .Append("e:SetCode(EVENT_PHASE_START+PHASE_DRAW) e:SetOperation(function(e) ")
+                    .Append("if Duel.GetTurnCount()==_st_turn then Duel.IncreaseSummonedCount() e:Reset() end end) Duel.RegisterEffect(e,0) end\n");
             if (BattlePhaseDone)
                 PlayerBlock("EFFECT_CANNOT_BP");
             // Ours, this turn (CSV S1 follow-up, 2026-11-15: the rebuilt turn offered moves the real one didn't): a monster summoned,

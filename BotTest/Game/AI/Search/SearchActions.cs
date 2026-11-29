@@ -447,6 +447,11 @@ namespace BotTest.Game.AI.Search
                 if (group.Count() == 1 && real.Count == 1)
                     map[group.First()] = real[0];
             }
+            var unmatchedSim = simLeft.Where(key => !map.ContainsKey(key)).ToArray();
+            var unmatchedLive = liveLeft.Where(key => !map.ContainsValue(key)).ToArray();
+            foreach (string key in unmatchedSim)
+                if (SameMoveIn(key, unmatchedLive) is string live && SameMoveIn(live, unmatchedSim) == key)
+                    map[key] = live;
             return map;
         }
 
@@ -461,7 +466,13 @@ namespace BotTest.Game.AI.Search
             if (DescOf(LooseKey(key)) is not { } desc)
                 return null;
             string bare = Bare(LooseKey(key));
-            var fits = keys.Where(k => DescOf(LooseKey(k)) is { } d && (d == 0 || desc == 0) && Bare(LooseKey(k)) == bare).Distinct().Take(2).ToList();
+            // Omega and the simulator label Miracle Fusion's single hand activation differently.
+            bool miracleFusion = KeyCardId(bare) == CardId.MiracleFusion;
+            bool SameEffect(long other) => desc == 0 || other == 0 ||
+                miracleFusion && (desc == 1169 && other == 1170 || desc == 1170 && other == 1169);
+            var fits = keys.Select(candidate => (Key: candidate, Loose: LooseKey(candidate)))
+                .Where(candidate => Bare(candidate.Loose) == bare && DescOf(candidate.Loose) is { } other && SameEffect(other))
+                .Select(candidate => candidate.Key).Distinct().Take(2).ToList();
             return fits.Count == 1 ? fits[0] : null;
         }
 
