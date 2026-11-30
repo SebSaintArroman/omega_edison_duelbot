@@ -8,9 +8,8 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// RULE deck.shelter-spares-from-mirror: spare attackers go to defence before battle against a likely Mirror Force
-    /// (round-robin 43).
+    /// <summary> RULE deck.shelter-spares-from-mirror: spare attackers go to defence before battle against a likely
+    /// Mirror Force.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -64,10 +63,9 @@ namespace BotTest.Game.AI.Brains
                 return _ => false;
             var current = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
             bool NotCurrent(DynamicCard card) => !(current.ID > 0 && card.CurrentCoordinates.Sequence == current.CurrentCoordinates.Sequence);
-            // Omega never sets "attacked" on their monsters, and an attack we get no prompt for (seen 2026-11-13: Nova Summoner
-            // destroyed our Ryko unseen) leaves no trace: each monster of ours lost since their Battle Phase began counts as one
-            // attack (one of them the current battler's). When those cover all their other attackers, none is still to come
-            // (user: "nova had already attacked so was no threat").
+            // Omega never sets "attacked" on their monsters, and an attack we get no prompt for leaves no trace:
+            // each monster of ours lost since their Battle Phase began counts as one attack (one of them the
+            // current battler's). When those cover all their other attackers, none is still to come.
             var theirAttackers = (await GetEnemyMonsterCardsAsync()).Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack()).ToList();
             int lost = _ourMonstersBeforeTheirBattle.Turn == header.CurrentTurn
                 ? Math.Max(0, _ourMonstersBeforeTheirBattle.Count - (await GetBotMonsterCardsAsync()).Count(card => card.ID != 0))

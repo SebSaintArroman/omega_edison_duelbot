@@ -54,8 +54,7 @@ namespace BotTest.Game.AI.Brains
                 .Where(card => card.IsFaceup() && card.ID > 0 && !BouncesAttacker(card) && (card.GetRealPower() >= best || IsBattleProof(card)))
                 .OrderByDescending(TargetThreat)
                 .ToList();
-            // Brionac bounces (a discard each), whatever their ATK: an Extra Deck monster goes back for good (seen 2026-11-10:
-            // Brionac held against Stardust Dragon and King of the Beasts with three cards in hand).
+            // Brionac bounces (a discard each), whatever their ATK: an Extra Deck monster goes back for good.
             if (BounceSynchroIds.Contains(synchro.Id) && discards > 0)
             {
                 var bounced = threats.OrderByDescending(BounceRemoves).ThenByDescending(TargetThreat).Take(discards).ToList();
@@ -65,9 +64,8 @@ namespace BotTest.Game.AI.Brains
             }
             foreach (var threat in threats)
             {
-                // Can't be destroyed by battle: out-attacking it isn't an answer. Piercing damage past it in defence is (user,
-                // 2026-11-13: against Gellenduo "both brionac and flamvell uruquazas are great picks - I'd have gone for
-                // uruquazas"); Brionac's bounce is above.
+                // Can't be destroyed by battle: out-attacking it isn't an answer. Piercing damage past it in
+                // defence is; Brionac's bounce is above.
                 if (IsBattleProof(threat))
                 {
                     if (synchro.Pierces && !threat.IsAttack() && synchro.Attack > threat.Defense)
@@ -107,11 +105,10 @@ namespace BotTest.Game.AI.Brains
         // Brionac, Dragon of the Ice Barrier (official and Omega's pre-errata id): discard cards to return as many cards to the hand.
         protected static readonly int[] BounceSynchroIds = { BrionacDragonOfTheIceBarrier, BrionacDragonOfTheIceBarrierPreErrata };
 
-        /// <summary>
-        /// A synchro of this Level that wins this turn, with the reason, or null. Our other attackers plus the synchro must
-        /// cover their life points once nothing blocks: with no monster of theirs left, or with a bouncer (Brionac) that can
-        /// return every monster of theirs (one discard each, from <paramref name="handAfterCost"/>). Lethal comes first: it
-        /// beats any synchro that only answers a threat (seen 2026-11-10: Goyo picked over a lethal Brionac).
+        /// <summary> A synchro of this Level that wins this turn, with the reason, or null. Our other attackers
+        /// plus the synchro must cover their life points once nothing blocks: with no monster of theirs left, or
+        /// with a bouncer (Brionac) that can return every monster of theirs (one discard each, from <paramref
+        /// name="handAfterCost"/>). Lethal comes first: it beats any synchro that only answers a threat.
         /// </summary>
         protected async Task<(SynchroOption Synchro, string Answer)?> LethalSynchroForLevelAsync(int level, List<DynamicCard> enemyMonsters,
             int otherAttackers, int handAfterCost, int oppLp, bool canAttack)

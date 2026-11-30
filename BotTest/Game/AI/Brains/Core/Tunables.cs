@@ -1,8 +1,7 @@
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// Numbers of the shared brain's rules that used to be written inline (user, 2026-11-16: "ALL of these moved to one location that I
-    /// can manually tweak"). Each is listed in bot-tuning.txt under DeckBotBrain; the values here are the built-in ones.
+    /// Built-in values for shared rules. Tune each deck and state in the DeckBotBrain rows of the scoring table.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -41,7 +40,7 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Gorz in their hand: its chance shrinks to this share on a Long clock.")]
         public static readonly Tuned<double> GorzLongClockFactor = new(0.8);
         [Tunable("Gorz in their hand: its chance shrinks to this share when we can answer Gorz.")]
-        public static readonly Tuned<double> GorzAnswerableFactor = new(0); // user, 2026-11-16: no Gorz fear when we can deal with Gorz (was 0.25)
+        public static readonly Tuned<double> GorzAnswerableFactor = new(0); // no Gorz fear when we can deal with Gorz
 
         // ------------------------------------------------------------------ risk
 

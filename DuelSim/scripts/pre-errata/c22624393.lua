@@ -1,8 +1,6 @@
 --ライトロード・マジシャン ライラ (Pre-Errata)
 --Lyla, Lightsworn Sorceress (Pre-Errata) - Omega id 22624393, plays as 22624373
---The current script word for word, under the Omega id: Omega gives this card's effects descriptions from its own id
---(live 2026-11-24: 22624393*16 = 361990288 for the destroy, +1 for the End Phase mill), so the sim's keys match the real game's.
---(Live Goyo keeps the official id in its descriptions, as its script here does; Ryko and Brionac unconfirmed.)
+--Use the Omega ID for effect descriptions so simulated destroy and mill keys match the live game.
 local s,id=GetID()
 function s.initial_effect(c)
 	--destroy

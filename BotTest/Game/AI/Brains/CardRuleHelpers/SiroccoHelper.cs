@@ -14,12 +14,12 @@ namespace BotTest.Game.AI.Brains
         private static bool IsBlackwingCard(int id) =>
             Search.SearchHost.Available && Search.SearchHost.Cards.Get(id)?.SetCodes().Any(code => (code & 0x0fff) == 0x33) == true;
 
-        /// <summary>
-        /// Whether Sirocco's boost makes one lethal attack (user, 2026-11-25). The boosted Blackwing gets the ATK of every other face-up
-        /// Blackwing of ours and is the only one to attack, so its ATK is all our attack-position Blackwings' together. Lethal needs:
+        /// <summary> Whether Sirocco's boost makes one lethal attack. The boosted Blackwing gets the ATK of every
+        /// other face-up Blackwing of ours and is the only one to attack, so its ATK is all our attack-position
+        /// Blackwings' together. Lethal needs:
         ///  1. no face-down spell/trap of theirs;
-        ///  2. no Necro Gardna in their graveyard, no Honest or Kalut known in their hand, and no Honest suspected there (user,
-        ///     2026-11-25: "yes count suspicion");
+        ///  2. no Necro Gardna in their graveyard, no Honest or Kalut known in their hand, and no Honest suspected
+        ///  there;
         ///  3. their field empty, or an attack-position monster the attack goes through for lethal, or (with our Bora, which takes the
         ///     boost: SiroccoTargets) a defence-position monster it pierces for lethal: a face-down one at the highest-DEF Normal Summon in
         ///     their list (OpponentLikelySetDefense).
@@ -74,8 +74,8 @@ namespace BotTest.Game.AI.Brains
             return lift;
         }
 
-        /// <summary>Sirocco's target: our Bora when the boost is the one-attack lethal (SiroccoLethal) and Bora is on offer; otherwise any
-        /// (user, 2026-11-25: "just do the bora restriction if there's the lethal rules applying"; Shura stays a good target otherwise).</summary>
+        /// <summary>Sirocco's target: our Bora when the boost is the one-attack lethal (SiroccoLethal) and Bora is
+        /// on offer; otherwise any.</summary>
         private static IReadOnlyCollection<int> SiroccoTargets(CardRuleRegistry.Context context, IReadOnlyCollection<int> candidates)
         {
             var bora = candidates.Where(id => Search.SearchHost.Is(id, BlackwingBoraTheSpear)).ToArray();

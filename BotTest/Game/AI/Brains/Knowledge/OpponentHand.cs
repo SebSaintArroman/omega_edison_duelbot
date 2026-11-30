@@ -18,9 +18,8 @@ namespace BotTest.Game.AI.Brains
         // Pinned set cards already reported in the log.
         private readonly HashSet<(bool Monster, int Zone, int Id)> _pinnedLogged = new();
 
-        /// <summary>
-        /// The cards we know are in their hand: revealed ones (Trap Dustshoot, ...), and a Grand Mole-type monster seen going
-        /// back to it. The search plays their turn with these only (user, 2026-11-11: "don't guess at unknowns").
+        /// <summary> The cards we know are in their hand: revealed ones (Trap Dustshoot,...), and a Grand Mole-type
+        /// monster seen going back to it. The search plays their turn with these only.
         /// </summary>
         private List<int> KnownEnemyHand()
         {

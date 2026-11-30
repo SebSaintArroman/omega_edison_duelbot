@@ -28,22 +28,22 @@ namespace BotTest.Game.AI.Brains
         public double Cost { get; }
     }
 
-    /// <summary>
-    /// A rule that holds a resource back (a spend: Machina Fortress's summon, Vayu, a synchro): its built-in hold cost in the Conservative
-    /// strategic state is ConservativeHoldFactor times its base (user, 2026-11-24), written to the tuning file as its own
-    /// <c>&lt;Brain&gt;.HoldCost.&lt;rule&gt;@Conservative</c> line (StateTuning). Declared on the rule's constant in any deck's rule set:
-    /// <c>[ResourceHold] public const string X = "...";</c>.
+    /// <summary> A rule that holds a resource back (a spend: Machina Fortress's summon, Vayu, a synchro): its
+    /// built-in hold cost in the Conservative strategic state is ConservativeHoldFactor times its base, written to
+    /// the tuning file as its own <c>&lt;Brain&gt;.HoldCost.&lt;rule&gt;@Conservative</c> line (StateTuning).
+    /// Declared on the rule's constant in any deck's rule set: <c>[ResourceHold] public const string X =
+    /// "...";</c>.
     /// </summary>
     [AttributeUsage(AttributeTargets.Field)]
     public sealed class ResourceHoldAttribute : Attribute
     {
     }
 
-    /// <summary>
-    /// A rule that plays around Heavy Storm or their traps (holding sets for Storm, no chip into backrow, defence under Mirror Force, the
-    /// Torrential test, a likely Bottomless): its built-in probability in the Desperate strategic state is 0 (user, 2026-11-24: "It should
-    /// however remove the fear of heavy storm and traps"), written to the tuning file as <c>&lt;Brain&gt;.Rule.&lt;rule&gt;@Desperate = 0</c>
-    /// (StateTuning). Declared on the rule's constant in any deck's rule set: <c>[TrapFear] public const string X = "...";</c>.
+    /// <summary> A rule that plays around Heavy Storm or their traps (holding sets for Storm, no chip into backrow,
+    /// defence under Mirror Force, the Torrential test, a likely Bottomless): its built-in probability in the
+    /// Desperate strategic state is 0, written to the tuning file as <c>&lt;Brain&gt;.Rule.&lt;rule&gt;@Desperate =
+    /// 0</c> (StateTuning). Declared on the rule's constant in any deck's rule set: <c>[TrapFear] public const
+    /// string X = "...";</c>.
     /// </summary>
     [AttributeUsage(AttributeTargets.Field)]
     public sealed class TrapFearAttribute : Attribute
@@ -73,8 +73,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Nearly a ban: only lethal or avoiding a loss should break it.</summary>
         public const double Critical = 6;
 
-        // The tiers are only a rule's starting cost: in the tuning file every rule has its own number (user, 2026-11-17: "give every
-        // rule its own score ... I won't want to do big sweeping tier changes"). A tier word left in the file still reads as its value.
+        // The tiers are only a rule's starting cost: in the tuning file every rule has its own number. A tier word
+        // left in the file still reads as its value.
 
         /// <summary>A declared cost as the tuning file writes it.</summary>
         public static string Number(double declared) => declared.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
@@ -103,7 +103,30 @@ namespace BotTest.Game.AI.Brains
         private readonly Dictionary<string, double> _probabilities = new(StringComparer.Ordinal);
         private readonly Dictionary<string, double> _costs = new(StringComparer.Ordinal);
 
-        private sealed record FileRule(string? Cost, string?[] StateCosts, string? Probability, string?[] StateProbabilities);
+        private sealed record FileRule(string CostKey, string ProbabilityKey, string? Cost, string?[] StateCosts, string? Probability, string?[] StateProbabilities);
+        internal sealed record TableRule(double[] Costs, double[] Probabilities);
+        private IReadOnlyDictionary<string, TableRule>? _table;
+
+        internal void UseTable(IReadOnlyDictionary<string, TableRule> table) => _table = table;
+
+        internal static IReadOnlyDictionary<string, TableRule> CompileTable(TuningProfile profile)
+        {
+            var result = new Dictionary<string, TableRule>(StringComparer.Ordinal);
+            foreach (var (rule, file) in FileRules.Value)
+            {
+                var costs = new double[StateTuning.StateCount];
+                var probabilities = new double[StateTuning.StateCount];
+                costs[0] = Math.Max(0, profile.Required(file.CostKey));
+                probabilities[0] = Math.Clamp(profile.Required(file.ProbabilityKey), 0, 1);
+                foreach (var state in StateTuning.States)
+                {
+                    costs[(int)state] = Math.Max(0, profile.Required(StateTuning.Key(file.CostKey, state)));
+                    probabilities[(int)state] = Math.Clamp(profile.Required(StateTuning.Key(file.ProbabilityKey, state)), 0, 1);
+                }
+                result.Add(rule, new TableRule(costs, probabilities));
+            }
+            return result;
+        }
 
         // Rule name -> the tuning file's cost and probability, base and per state (with the built-in ones: its declared tier, else
         // Standard; [ResourceHold]'s Conservative cost, [TrapFear]'s Desperate 0, [InStates]). Every rule of the RuleSet classes gets a cost
@@ -115,15 +138,14 @@ namespace BotTest.Game.AI.Brains
                 double.TryParse(f, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double factor) ? factor : 1.5;
             foreach (var type in typeof(RuleGates).Assembly.GetTypes().Where(t => t.GetCustomAttribute<RuleSetAttribute>() != null))
             {
-                // Filed under the brain the rule set belongs to (user, 2026-11-17: generic rules under DeckBotBrain, a deck's own under
-                // that deck's brain).
+                // Filed under the brain the rule set belongs to.
                 var appliesTo = type.GetCustomAttribute<RuleSetAttribute>()!.AppliesTo;
                 string brain = appliesTo.Length > 0 ? appliesTo[0].Name : nameof(DeckBotBrain);
                 foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.IsLiteral && f.FieldType == typeof(string)))
                 {
                     string rule = (string)field.GetRawConstantValue()!;
                     double declared = field.GetCustomAttribute<HoldCostAttribute>()?.Cost ?? HoldCosts.Standard;
-                    // A value set under the old key (HoldCost.<rule>, before 2026-11-17) carries over.
+                    // A value set under the old key (HoldCost.<rule>) carries over.
                     string fallback = Tuning.Existing($"HoldCost.{rule}") ?? HoldCosts.Number(declared);
                     string costKey = $"{brain}.HoldCost.{rule}", probabilityKey = $"{brain}.Rule.{rule}";
                     string cost = Tuning.Entry(costKey, fallback, "");
@@ -147,7 +169,7 @@ namespace BotTest.Game.AI.Brains
                         stateProbabilities[(int)state] = Tuning.Existing(stateProbabilityKey) ??
                             (probabilityDefault != null ? Tuning.Entry(stateProbabilityKey, probabilityDefault, $"the rule's probability in the {state} state") : null);
                     }
-                    rules[rule] = new FileRule(cost, stateCosts, probability, stateProbabilities);
+                    rules[rule] = new FileRule(costKey, probabilityKey, cost, stateCosts, probability, stateProbabilities);
                 }
             }
             Tuning.Flush();
@@ -156,6 +178,21 @@ namespace BotTest.Game.AI.Brains
 
         private static double? Number(string? text) => text == null ? null : HoldCosts.Resolve(text);
 
+        internal void CaptureTuning(Type brainType, Dictionary<string, double> snapshot)
+        {
+            foreach (var rule in Declared(brainType))
+            {
+                var file = FileRules.Value[rule];
+                snapshot[file.CostKey] = Cost(rule);
+                snapshot[file.ProbabilityKey] = Probability(rule);
+                foreach (var state in StateTuning.States)
+                {
+                    snapshot[StateTuning.Key(file.CostKey, state)] = Cost(rule, state);
+                    snapshot[StateTuning.Key(file.ProbabilityKey, state)] = Probability(rule, state);
+                }
+            }
+        }
+
         /// <summary>What a search line pays for a move this rule held back (card units), in the base state.</summary>
         public double Cost(string rule) => Cost(rule, TagRules.BotStrategicState.Base);
 
@@ -163,6 +200,8 @@ namespace BotTest.Game.AI.Brains
         /// state (along its chain), the file's for it, this brain's base value, the file's, the declared tier, Standard.</summary>
         internal double Cost(string rule, TagRules.BotStrategicState state)
         {
+            if (_table != null && _table.TryGetValue(rule, out var specified))
+                return specified.Costs[(int)state];
             FileRules.Value.TryGetValue(rule, out var file);
             foreach (var s in StateTuning.Chain(state))
             {
@@ -190,6 +229,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>A rule's probability in this strategic state: as Cost, this brain's then the file's for the state, then the base.</summary>
         internal double Probability(string rule, TagRules.BotStrategicState state)
         {
+            if (_table != null && _table.TryGetValue(rule, out var specified))
+                return specified.Probabilities[(int)state];
             FileRules.Value.TryGetValue(rule, out var file);
             foreach (var s in StateTuning.Chain(state))
             {
@@ -207,6 +248,7 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Every value this brain set itself (a search twin copies its brain's).</summary>
         public void CopyFrom(RuleGates other)
         {
+            _table = other._table;
             foreach (var (rule, p) in other._probabilities)
                 _probabilities[rule] = p;
             foreach (var (rule, c) in other._costs)
@@ -217,7 +259,7 @@ namespace BotTest.Game.AI.Brains
         internal bool Roll(string rule, TagRules.BotStrategicState state, out double probability)
         {
             probability = Probability(rule, state);
-            return probability >= 0.5; // no roll (user, 2026-11-17): a rule set to fire half the time or more fires, below that it does not
+            return probability >= 0.5; // no roll: a rule set to fire half the time or more fires, below that it does not
         }
 
         /// <summary>Every rule declared for this brain type (RuleSet classes in its assembly that apply to it).</summary>

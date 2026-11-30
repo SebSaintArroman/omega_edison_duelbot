@@ -29,7 +29,7 @@ namespace BotTest.Game.AI.Brains
             var card = context.StateData.EffectCard;
             if (!await GoodDiscardDeckSendAllowedAsync(card.ID, context.Header, context.Bot))
                 return false;
-            // Ryko's flip destroys a card on the field: with nothing of theirs there it would hit our own (seen 2026-11-09).
+            // Ryko's flip destroys a card on the field: with nothing of theirs there it would hit our own.
             if (card.IsCode(RykoLightswornHunter) && card.CurrentCoordinates.Controller == 0 &&
                 (await GetEnemyMonsterCardsAsync()).Count + (await GetEnemySpellCardsAsync()).Count == 0)
             {

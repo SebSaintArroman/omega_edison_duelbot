@@ -28,7 +28,8 @@ namespace BotTest.Game.AI.Brains
         protected static bool IsMachine(DynamicCard card) => (card.Race & (int)CardRace.Machine) != 0;
 
         /// <summary>The idle state with the never-summon monsters (D.D. Crow) taken out of the summon / set lists.</summary>
-        /// <summary>A D.D. Crow that could have been set at the last filtered decision: only for the last-resort blocker (round-robin 14b).</summary>
+        /// <summary>A D.D. Crow that could have been set at the last filtered decision: only for the last-resort
+        /// blocker.</summary>
         private DynamicCard _neverSummonSet;
 
         protected IdleCmdData WithoutNeverSummons(IdleCmdData state)
@@ -46,23 +47,20 @@ namespace BotTest.Game.AI.Brains
 
         // ------------------------------------------------------------------ Chimeratech Fortress Dragon
 
-        /// <summary>
-        /// A monster of ours that leaves the field before their turn (a Jinzo revived by Jinzo - Returner is destroyed in our
-        /// End Phase): no Chimeratech material for them (user, 2026-11-10). Default: none.
+        /// <summary> A monster of ours that leaves the field before their turn (a Jinzo revived by Jinzo - Returner
+        /// is destroyed in our End Phase): no Chimeratech material for them. Default: none.
         /// </summary>
         protected virtual bool GoneByTheirTurn(DynamicCard card) => false;
 
-        /// <summary>
-        /// A face-up Jinzo that Jinzo - Returner's graveyard effect brought back this turn: destroyed in our End Phase, so it's
-        /// Chimeratech material for us before then (user, 2026-11-24).
+        /// <summary> A face-up Jinzo that Jinzo - Returner's graveyard effect brought back this turn: destroyed in
+        /// our End Phase, so it's Chimeratech material for us before then.
         /// </summary>
         protected bool DiesThisEndPhase(DynamicCard card) =>
             card.ID > 0 && card.IsFaceup() && card.IsCode(Jinzo) && (IsReturnerJinzo(card) || GoneByTheirTurn(card));
 
-        /// <summary>
-        /// This turn Jinzo - Returner revived a Jinzo (marked for death in our End Phase) and Chimeratech Fortress Dragon is in our
-        /// Extra Deck: before the End Phase we fuse our Cyber Dragon with that Jinzo, so a Machine next to Cyber Dragon isn't left
-        /// for their Chimeratech (user, 2026-11-24: the "don't summon alongside Cyber Dragon" rule is relaxed on that turn).
+        /// <summary> This turn Jinzo - Returner revived a Jinzo (marked for death in our End Phase) and Chimeratech
+        /// Fortress Dragon is in our Extra Deck: before the End Phase we fuse our Cyber Dragon with that Jinzo, so
+        /// a Machine next to Cyber Dragon isn't left for their Chimeratech.
         /// </summary>
         protected async Task<bool> DoomedJinzoFuseAheadAsync(IEnumerable<DynamicCard> botMonsters) =>
             botMonsters.Any(DiesThisEndPhase) &&
@@ -150,11 +148,11 @@ namespace BotTest.Game.AI.Brains
                 (int)card.CurrentCoordinates.Sequence, card.ID)).ToList(), what);
 
         /// <summary>
-        /// A fusion material prompt: the planned materials still on offer, or an empty list to finish once the minimum is
-        /// met. Null when there's no plan. A select/unselect prompt (<paramref name="onePerPrompt"/>) takes ONE card per
-        /// answer (Omega rejects several at once and the duel stalls; seen 2026-11-07 with Overload Fusion): the prompt
-        /// repeats for the next one. Each card picked is ticked off the plan, so a picked card is never picked (unselected)
-        /// again.
+        /// A fusion material prompt: the planned materials still on offer, or an empty list to finish
+        /// once the minimum is met. Null when there's no plan. A select/unselect prompt (<paramref
+        /// name="onePerPrompt"/>) takes ONE card per answer (Omega rejects several at once and the duel stalls):
+        /// the prompt repeats for the next one. Each card picked is ticked off the plan, so a picked card is never
+        /// picked (unselected) again.
         /// </summary>
         protected IList<byte>? SelectPlannedMaterials<T>(DecisionContext<T> context, DynamicCard[] cards, int minimum, int maximum, int hint,
             bool onePerPrompt = false)
@@ -201,9 +199,8 @@ namespace BotTest.Game.AI.Brains
                 return null;
             var botMonsters = await GetBotMonsterCardsAsync();
             var faceUp = botMonsters.Where(card => card.ID > 0 && card.IsFaceup()).ToList();
-            // Cyber Dragon and the Jinzo(s) Jinzo - Returner revived this turn, about to be destroyed in our End Phase: always fuse them,
-            // every such Jinzo as material (user, 2026-11-24: "it *must* fuse cyber dragon with jinzo just before moving into end phase";
-            // "use as many jinzo's that are going to die anyway as possible").
+            // Cyber Dragon and the Jinzo(s) Jinzo - Returner revived this turn, about to be destroyed in our End
+            // Phase: always fuse them, every such Jinzo as material.
             var doomed = faceUp.Any(card => card.IsCode(CyberDragon)) ? faceUp.Where(DiesThisEndPhase).ToList() : new List<DynamicCard>();
             string? exposure = null;
             if (doomed.Count == 0 && (exposure = ChimeratechExposure(botMonsters)) == null)
@@ -279,7 +276,7 @@ namespace BotTest.Game.AI.Brains
                 }
             }
 
-            // No target on their card: the graveyard cards' own "targeted by" lists (user, 2026-11-25: Debris Dragon on Dandylion).
+            // No target on their card: the graveyard cards' own "targeted by" lists.
             if ((await TheirGraveTargetsAsync(context.Bot)).FirstOrDefault(-1) is int marked and >= 0)
             {
                 if (!Rule(DeckRules.DDCrowChain))
@@ -328,13 +325,13 @@ namespace BotTest.Game.AI.Brains
             return null;
         }
 
-        /// <summary>
-        /// Round-robin 14a (user, 2026-11-13): Treeborn, Vayu, Plaguespreader and co. are answered by chaining Crow to their
-        /// effects (above). Dark Armed Dragon is summoned without a chain, so the one way to stop it is to banish a DARK first:
-        /// on their turn (Standby / Main Phase 1, nothing on the chain), with exactly three DARKs in their graveyard and DAD
-        /// likely in their hand, banish one — a DARK with a graveyard effect of its own (Vayu, Plaguespreader, Necro Gardna)
-        /// first. "Firing crow in advance is just worse than chaining it so don't do this too often": a roll on the DAD
-        /// chance times CrowPreemptWeight, once per turn. Returns their graveyard index to banish, or null.
+        /// <summary> Round-robin 14a: Treeborn, Vayu, Plaguespreader and co. are answered by chaining Crow to their
+        /// effects (above). Dark Armed Dragon is summoned without a chain, so the one way to stop it is to banish a
+        /// DARK first: on their turn (Standby / Main Phase 1, nothing on the chain), with exactly three DARKs in
+        /// their graveyard and DAD likely in their hand, banish one — a DARK with a graveyard effect of its own
+        /// (Vayu, Plaguespreader, Necro Gardna) first. "Firing crow in advance is just worse than chaining it so
+        /// don't do this too often": a roll on the DAD chance times CrowPreemptWeight, once per turn. Returns their
+        /// graveyard index to banish, or null.
         /// </summary>
         private async Task<int?> CrowAgainstDadAsync(DecisionContext<SelectChainData> context)
         {
@@ -365,11 +362,11 @@ namespace BotTest.Game.AI.Brains
             return pick.Index;
         }
 
-        /// <summary>
-        /// Round-robin 14a, extended (user, 2026-11-13): Crow on a big monster in their graveyard that brings itself back (Machina
-        /// Fortress, with a hand card to pay) when we have no set answer to it (Bottomless, D-Prison, Mirror Force, a set Ryko...).
-        /// Either turn: also when their chain link is removal about to take our last answer (their MST on our Bottomless leaves
-        /// nothing for the Fortress). Returns their graveyard index, or null.
+        /// <summary> Round-robin 14a, extended: Crow on a big monster in their graveyard that brings itself back
+        /// (Machina Fortress, with a hand card to pay) when we have no set answer to it (Bottomless, D-Prison,
+        /// Mirror Force, a set Ryko...). Either turn: also when their chain link is removal about to take our last
+        /// answer (their MST on our Bottomless leaves nothing for the Fortress). Returns their graveyard index, or
+        /// null.
         /// </summary>
         private async Task<int?> CrowAgainstReviverAsync(DecisionContext<SelectChainData> context)
         {
@@ -470,12 +467,9 @@ namespace BotTest.Game.AI.Brains
             };
         }
 
-        /// <summary>
-        /// A banish from their graveyard with no planned target (D.D. Crow fired by the search, say): a card with a graveyard effect
-        /// first, then a Fairy (user, 2026-11-14: "for playing against fairies: getting the fairies out of my grave should be the
-        /// priority when picking grave targets over non-fairy monsters (although cards with graveyard effects are still higher
-        /// priority than that)"; 2026-11-17: D.D. Crow took Mirror Force over Soul of Purity and Light), then other monsters by
-        /// ATK, spells/traps last. The lower-ranked cards are held, so the search's lines pay to pick them. Null if not that prompt.
+        /// <summary> A banish from their graveyard with no planned target (D.D. Crow fired by the search, say): a
+        /// card with a graveyard effect first, then a Fairy, then other monsters by ATK, spells/traps last. The
+        /// lower-ranked cards are held, so the search's lines pay to pick them. Null if not that prompt.
         /// </summary>
         [Tunable("The deck-read chance (their deck type, or their list running Dark Armed Dragon) from which a graveyard fuel goal applies.")]
         public static readonly Tuned<double> FuelGoalDeckChance = new(0.5);
@@ -490,8 +484,9 @@ namespace BotTest.Game.AI.Brains
             if ((DHint)context.StateData.SelectionHint != DHint.REMOVE || cards.Length < 2 || context.StateData.Maximum != 1 ||
                 !cards.All(card => card.CurrentCoordinates.Controller != 0 && card.CurrentCoordinates.Location == (byte)CardLocation.Grave && card.ID > 0))
                 return null;
-            // Fuel goals (user, 2026-11-17): against a Fairy deck, its Fairies while they have 4 or fewer in the graveyard (a card that wants
-            // 4 there: keep them away from it); against a Dark Armed Dragon deck, its DARKs while they have 3 or fewer (DAD wants exactly 3).
+            // Fuel goals: against a Fairy deck, its Fairies while they have 4 or fewer in the graveyard (a card
+            // that wants 4 there: keep them away from it); against a Dark Armed Dragon deck, its DARKs while they
+            // have 3 or fewer (DAD wants exactly 3).
             static bool IsMonster(int id) => (Search.SearchHost.Type(id) & (int)CardType.Monster) != 0;
             static bool IsFairy(int id) => IsMonster(id) && (Search.SearchHost.Race(id) & (long)CardRace.Fairy) != 0;
             static bool IsDark(int id) => IsMonster(id) && (Search.SearchHost.Attribute(id) & (int)CardAttribute.Dark) != 0;

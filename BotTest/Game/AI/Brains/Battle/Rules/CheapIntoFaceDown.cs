@@ -12,13 +12,11 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.cheap-into-face-down
-        /// A cheap monster (Necro Gardna, an expendable body) attacks a likely Ryko first when everything we have out is cheap:
-        /// if it's Ryko, its flip has nothing better to destroy (Necro even works from the graveyard). With a good card out,
-        /// Ryko just destroys that instead, so the usual order applies.
-        /// The cheap monster must beat the face-down's assumed DEF: a 100-ATK Substitoad kills nothing and only hands a
-        /// flipped Ryko its target (seen 2026-11-11).
+        /// <summary> RULE deck.cheap-into-face-down A cheap monster (Necro Gardna, an expendable body) attacks a
+        /// likely Ryko first when everything we have out is cheap: if it's Ryko, its flip has nothing better to
+        /// destroy (Necro even works from the graveyard). With a good card out, Ryko just destroys that instead, so
+        /// the usual order applies. The cheap monster must beat the face-down's assumed DEF: a 100-ATK Substitoad
+        /// kills nothing and only hands a flipped Ryko its target.
         /// </summary>
         private BattleCmdResponse? CheapIntoFaceDown(BattleSituation battle, DynamicCard faceDown)
         {

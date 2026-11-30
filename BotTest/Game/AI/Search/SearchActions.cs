@@ -14,11 +14,9 @@ namespace BotTest.Game.AI.Search
     {
         public sealed record Choice<T>(string Key, string Label, T Response);
 
-        /// <summary>
-        /// The set window as one main-phase move (user, 2026-11-24: "go to set window should be a single thing, rather than evaluating
-        /// every card to be set separately, which biases towards setting by having more chances to draw a good line there"). Below it
-        /// the search picks a set plan (SetPlanPrefix): every spell/trap it sets, played in a random order so the order never matters.
-        /// Monster sets stay their own moves (they compete with the Normal Summon).
+        /// <summary> The set window as one main-phase move. Below it the search picks a set plan (SetPlanPrefix):
+        /// every spell/trap it sets, played in a random order so the order never matters. Monster sets stay their
+        /// own moves (they compete with the Normal Summon).
         /// </summary>
         public const string SetWindowKey = "setwin";
 
@@ -45,9 +43,9 @@ namespace BotTest.Game.AI.Search
             var at = card.CurrentCoordinates;
             // Unknown cards: 0 in the search's engine, a negative id on live Omega (-3 for a face-down monster): same key.
             int id = Math.Max(0, card.ID);
-            // Hand, Deck and Extra Deck: copies are interchangeable and the order differs between rebuilds (every engine
-            // shuffles its own way), so the card alone is the key. Keyed by position, a search pick from the deck didn't
-            // replay (seen 2026-11-10: the turn planner lost most of its lines after One for One / Substitoad).
+            // Hand, Deck and Extra Deck: copies are interchangeable and the order differs between rebuilds (every
+            // engine shuffles its own way), so the card alone is the key. Keyed by position, a search pick from the
+            // deck didn't replay.
             return at.Location switch
             {
                 (byte)CardLocation.Hand => $"{id}@hand",
@@ -289,10 +287,9 @@ namespace BotTest.Game.AI.Search
         /// <summary>The bot packet for a main/battle choice ([u16 action][u16 index], as BotResponseWriter writes it).</summary>
         public static byte[] Packet(int action, int index) => BitConverter.GetBytes((action & 0xffff) | (index << 16));
 
-        /// <summary>
-        /// The idle / battle prompt's options without this answer (a bot packet), to ask our brain again when the search refused it
-        /// (user, 2026-11-24: "refused moves shouldn't go straight into fallback, they should just remove that option and try again").
-        /// Null when it isn't one of these prompts or the answer isn't among its options.
+        /// <summary> The idle / battle prompt's options without this answer (a bot packet), to ask our brain again
+        /// when the search refused it. Null when it isn't one of these prompts or the answer isn't among its
+        /// options.
         /// </summary>
         public static object? WithoutAnswer(object? data, byte[] packet)
         {
@@ -425,9 +422,10 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary>
-        /// Keys of a replayed game's options that mean a real option in another zone (a card the replay put elsewhere: user, 2026-11-24,
-        /// Brain Control's Card Trooper), each to the real key. Only one-to-one matches by LooseKey among the keys that don't already
-        /// match exactly: two copies of a card in different zones can't be told apart, and stay as they are.
+        /// Keys of a replayed game's options that mean a real option in another zone (a card the replay
+        /// put elsewhere), each to the real key. Only one-to-one matches by LooseKey among the keys that don't
+        /// already match exactly: two copies of a card in different zones can't be told apart, and stay as they
+        /// are.
         /// </summary>
         /// <summary>The cards of these pick keys, each as a one-card key ("card:K"; "cards:K1+K2" gives both); other keys ("cancel") give none.</summary>
         public static IEnumerable<string> PickCardKeys(IEnumerable<string> pickKeys) =>
@@ -456,10 +454,9 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary>
-        /// The one key among these that is the same action on the same card as this one, when one side has no effect description (Omega
-        /// reports some activations with none: seen 2026-11-17, Swap Frog's return to hand as "&lt;&gt;", so the live move "…:0" matched no option
-        /// of the search's engine, which gives it its real description: no verdict, and every mid-chain replay after it missed). Null when
-        /// none or several fit (a card with two effects can't be told apart without its description).
+        /// The one key among these that is the same action on the same card as this one, when one side
+        /// has no effect description (Omega reports some activations with none). Null when none or several fit (a
+        /// card with two effects can't be told apart without its description).
         /// </summary>
         public static string? SameMoveIn(string key, IEnumerable<string> keys)
         {
@@ -476,8 +473,9 @@ namespace BotTest.Game.AI.Search
             return fits.Count == 1 ? fits[0] : null;
         }
 
-        /// <summary>An option as a decision's key holds it: LooseKey without the effect description, which Omega sometimes leaves out (Swap Frog's
-        /// return to hand, "&lt;&gt;") while the search's engine gives it: with it the real decision never matched the tree's (a DESYNC, 2026-11-17).</summary>
+        /// <summary>An option as a decision's key holds it: LooseKey without the effect description, which Omega
+        /// sometimes leaves out (Swap Frog's return to hand, "&lt;&gt;") while the search's engine gives it: with
+        /// it the real decision never matched the tree's.</summary>
         public static string DecisionOptionKey(string key) => Bare(LooseKey(key));
 
         private static long? DescOf(string key) =>

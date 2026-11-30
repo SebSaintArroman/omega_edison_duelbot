@@ -2,18 +2,16 @@ using DuelSim.Engine;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// The bot's standing in the duel from life points and card counts (user, 2026-11-24), feeding the strategic state:
+    /// <summary> The bot's standing in the duel from life points and card counts, feeding the strategic state:
     ///  - Desperate: they're DesperateCardGap or more ahead of us on card score ("also enter desperate if opponent has 3+ more card
     ///    advantage score than the bot");
-    ///  - Conservative: our LP at least ConservativeLpFrom and neither side more than ConservativeCardGap ahead ("when its lifepoints
-    ///    are high and neither person has much card advantage on the other, it should play a little more conservatively"). Resource
-    ///    holds ([ResourceHold] rules) then cost their own Conservative hold cost (StateTuning: HoldCost.<rule>@Conservative).
-    /// Card score: each side's whole card advantage score as the search counts it (BoardEvaluator.CardAdvantageScores: hand count
-    /// and values, monsters, spells/traps and set trap values, graveyard values, Vayu pairs; user, 2026-11-24: "it should be the total
-    /// card advantage score").
-    /// Priority (ThreatenedState.Assessment): Desperate, Threatened, Pressuring, Conservative, Base (user: "prefer pressuring over
-    /// conservative if both are hit at the same time").
+    ///  - Conservative: our LP at least ConservativeLpFrom and neither side more than ConservativeCardGap ahead
+    ///  ("when its lifepoints are high and neither person has much card advantage on the other, it should play a
+    ///  little more conservatively"). Resource holds ([ResourceHold] rules) then cost their own Conservative hold
+    ///  cost (StateTuning: HoldCost.<rule>@Conservative). Card score: each side's whole card advantage score as the
+    ///  search counts it (BoardEvaluator.CardAdvantageScores: hand count and values, monsters, spells/traps and set
+    ///  trap values, graveyard values, Vayu pairs). Priority (ThreatenedState.Assessment): Desperate, Threatened,
+    ///  Pressuring, Conservative, Base.
     /// </summary>
     internal static class StandingState
     {

@@ -33,13 +33,14 @@ namespace BotTest.Game.AI.Brains
                 return banish;
             if (ReturnDimensionPick(context) is IList<byte> returned)
                 return returned;
-            // Synchro materials, when there's a choice: the cheapest by tribute cost (a spent Lyla, or one whose mill would deck us
-            // out, goes first; user, 2026-11-12).
+            // Synchro materials, when there's a choice: the cheapest by tribute cost (a spent Lyla, or one whose
+            // mill would deck us out, goes first).
             if ((DHint)context.StateData.SelectionHint == DHint.SMATERIAL && context.StateData.SelectableCards is { Length: > 1 } materialCards &&
                 materialCards.All(card => card.CurrentCoordinates.Controller == 0 && card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone))
             {
-                // Select/unselect prompts come one card at a time, and picking a card already chosen unchooses it: never pick the
-                // same card twice in one selection (a loop that hung a whole duel, 2026-11-12). Reset at the next main decision.
+                // Select/unselect prompts come one card at a time, and picking a card already chosen unchooses it:
+                // never pick the same card twice in one selection (a loop that hung a whole duel). Reset at the
+                // next main decision.
                 int take = Math.Max(1, context.StateData.Minimum);
                 static (int, int, int) Spot(DynamicCard card) => (card.CurrentCoordinates.Controller, card.CurrentCoordinates.Location, card.CurrentCoordinates.Sequence);
                 var cheapest = Enumerable.Range(0, materialCards.Length).Where(i => !_materialsPicked.Contains(Spot(materialCards[i])))
@@ -52,14 +53,14 @@ namespace BotTest.Game.AI.Brains
                     return cheapest.Select(i => (byte)i).ToList();
                 }
             }
-            // Brionac's discards and targets as planned (here, so every deck brain reaches them before its own discard / target
-            // handling: round-robin 44a, Blackwing's discard handler took the prompt and discarded 1 of the planned 2).
+            // Brionac's discards and targets as planned (here, so every deck brain reaches them before its own
+            // discard / target handling).
             if (BrionacPick(context) is IList<byte> brionac)
                 return brionac;
             if (PlannedTarget(context) is IList<byte> planned)
                 return planned;
-            // A tribute cost asked as a card selection (the release hint: Icarus Attack, Substitoad...): the planned tribute,
-            // else the cheapest by TributeCost (seen 2026-11-11: Icarus fell to the wrapper default and tributed Armor Master over Vayu).
+            // A tribute cost asked as a card selection (the release hint: Icarus Attack, Substitoad...): the
+            // planned tribute, else the cheapest by TributeCost.
             if (SelectTributeCard(context) is IList<byte> tribute)
                 return tribute;
             if (_lastStapleActivated != MysticalSpaceTyphoon)
@@ -73,8 +74,8 @@ namespace BotTest.Game.AI.Brains
             var theirs = (context.StateData.SelectableCards ?? Array.Empty<DynamicCard>())
                 .Select((card, index) => (Card: card, Index: index))
                 .Where(x => x.Card.CurrentCoordinates.Controller != 0)
-                // A card that stays on the field first: a face-up Normal / Quick-Play Spell or Normal / Counter Trap is only
-                // there while it resolves, so destroying it does nothing (seen 2026-11-10: our MST took their resolving MST).
+                // A card that stays on the field first: a face-up Normal / Quick-Play Spell or Normal / Counter
+                // Trap is only there while it resolves, so destroying it does nothing.
                 .OrderBy(x => WorthRemovingSpellTrap(x.Card) ? 0 : 1)
                 // The card we chained MST at (a continuous card whose effect is resolving), if it's there.
                 .ThenBy(x => wanted.HasValue && x.Card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone &&

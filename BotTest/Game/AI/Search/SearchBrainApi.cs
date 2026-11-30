@@ -31,8 +31,8 @@ namespace BotTest.Game.AI.Search
 
         public override Task<BotStateHeader> GetBotStateHeader(int botId, CancellationToken ct = default) => Task.FromResult(Header());
 
-        // The board can't change while the brain makes one decision, but it re-reads the whole field before every card it looks at
-        // (2026-11-17 profile: a third of the brain's time in the lines). Each view is read once per decision; Reset starts the next.
+        // The board can't change while the brain makes one decision, but it re-reads the whole field before every
+        // card it looks at. Each view is read once per decision; Reset starts the next.
         private readonly Task<FieldInfo>?[] _fields = new Task<FieldInfo>?[2];
         private readonly Dictionary<(int Viewer, int Controller, int Location, int Sequence), Task<DynamicCard>> _cards = new();
 

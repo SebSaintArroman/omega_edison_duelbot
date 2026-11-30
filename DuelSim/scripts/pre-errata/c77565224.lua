@@ -3,9 +3,7 @@
 --"Select 1 Fusion Monster in your Extra Deck and send the Fusion Material Monsters listed on it from your Main Deck to the Graveyard.
 --During your 2nd Standby Phase after activation, Special Summon the selected Fusion Monster (this is treated as a Fusion Summon).
 --When this card is removed from the field, destroy that monster. When that monster is destroyed, destroy this card."
---Edison (pre-errata): the Fusion Monster is picked and its materials are sent when the card resolves. The current card (c77565204)
---sends nothing until the next Standby Phase, so the play search's replays of Omega's picks never matched (2026-11-18: "pick Chimeratech
---Overdragon not on offer"). As Omega asks it: "select 1-1 for CONFIRM" (the Fusion), then select/unselect for FMATERIAL (the materials).
+--Resolve by selecting the Fusion Monster in a CONFIRM prompt, then sending its materials through FMATERIAL prompts.
 local s,id=GetID()
 --Each card's activation effect (its pick and materials live there), for the rebuild hook.
 s.acts=s.acts or setmetatable({},{__mode='k'})

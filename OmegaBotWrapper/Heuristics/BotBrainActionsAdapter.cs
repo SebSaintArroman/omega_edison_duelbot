@@ -65,8 +65,8 @@ namespace OmegaBotWrapper.Heuristics
         }
 
         /// <summary>
-        /// Every answer passes the brain's rule gate before it's sent (IDecisionRefiner.GateAsync; user, 2026-11-26: "there should categorically
-        /// not be any way of the bot ignoring our rules"), whatever produced it: a plan's step, the search, the brain.
+        /// Every answer passes the brain's rule gate before it's sent (IDecisionRefiner.GateAsync),
+        /// whatever produced it: a plan's step, the search, the brain.
         /// </summary>
         private async Task<T> Gate<T>(BotState state, object data, T answer)
         {
@@ -163,7 +163,7 @@ namespace OmegaBotWrapper.Heuristics
 
         public async Task<bool> OnSelectEffectYn(SelectEffectYnData state)
         {
-            // Every decision is searched (user, 2026-11-18); the plan's answer, then the brain's, only when the search has no verdict.
+            // Every decision is searched; the plan's answer, then the brain's, only when the search has no verdict.
             bool used = await SearchedYesNo(BotState.SelectEffectYn) is bool searched
                 ? searched
                 : (_brain as IDecisionRefiner)?.PlannedEffectYn(state) is bool planned

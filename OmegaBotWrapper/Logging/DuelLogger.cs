@@ -95,9 +95,8 @@ namespace OmegaBotWrapper.Logging
         private static bool IsReason(string note) =>
             ReasonNote.IsMatch(note) && !note.StartsWith("brain score", StringComparison.Ordinal) && !HiddenFromPage.IsMatch(note);
 
-        // Kept in the .log, left off the AI Room page (user, 2026-11-20: "remove the 'turn log' entries and the 'tuning' entry. keep the
-        // deck brain where it says what it thinks my set cards are, but remove the one where it clarifies the move it's taking (because
-        // I'll see that below anyway now)"): the turn log's bookkeeping, the tuning file, and the deck brain's note naming its own move.
+        // Kept in the.log, left off the AI Room page: the turn log's bookkeeping, the tuning file, and the deck
+        // brain's note naming its own move.
         private static readonly System.Text.RegularExpressions.Regex HiddenFromPage = new(
             @"^(turn log|tuning): |^deck brain: (activate|normal summon|special summon|summon|tribute summon|set( trap| spell| monster)?|flip summon|flip|" +
             @"attack|chain|tribute|change position|change|pass|end the turn|go to the battle phase|go to main phase 2) ",
@@ -161,15 +160,15 @@ namespace OmegaBotWrapper.Logging
                     sent = SafeDescribe(() => DecisionDescriber.DescribeResponse(stateData, sentResponse));
 
                 string phase = PhaseName(header.CurrentPhase);
-                // What a pass doesn't chain to (user, 2026-11-17: "pass (no chain to <card name>) ... or game action if it's not a
-                // card eg pass (no chain to going to end phase)"): a card that came face-up or out since the last decision, else the
-                // phase we just moved into. Effects that change nothing on the board can't be seen here: those stay a plain pass.
+                // What a pass doesn't chain to: a card that came face-up or out since the last decision, else the
+                // phase we just moved into. Effects that change nothing on the board can't be seen here: those stay
+                // a plain pass.
                 if (chosen == "PASS (no chain)" && ChainedTo(_previous, board, _previousPhase, phase) is { } chainedTo)
                     chosen = $"PASS (no chain to {chainedTo})";
                 _previousPhase = phase;
 
-                // What we drew, once at the start of our turn (user, 2026-11-18: "please show informationally at the start of the turn what it
-                // drew. keep it looking nice (also small like the passes)"): the cards our hand gained since the last decision (their turn).
+                // What we drew, once at the start of our turn: the cards our hand gained since the last decision
+                // (their turn).
                 string? drew = null;
                 if (header.CurrentPlayer == 0 && header.CurrentTurn > 1)
                 {
@@ -265,24 +264,26 @@ namespace OmegaBotWrapper.Logging
 
                 // Short "what and why" summary for the terminal: the chosen action plus the brain's reasons.
                 var reasons = notes.Where(IsReason).ToList();
-                // (Zone choices too: Omega places cards itself, so "ZONE player 0, location 0x4, sequence 2" says nothing; user, 2026-11-16.)
+                // (Zone choices too: Omega places cards itself, so "ZONE player 0, location 0x4, sequence 2" says
+                // nothing)
                 bool boringPass = state == BotState.SelectChain && reasons.Count == 0 || state == BotState.SelectPlace;
                 if (!boringPass)
                 {
                     var narration = new StringBuilder();
                     narration.Append($"[{Stamp(now)} T{header.CurrentTurn} {phase}] {chosen}");
-                    // First in the expanded entry (user, 2026-11-16): every card in hand and on the field, each marked face-up or face-down.
+                    // First in the expanded entry: every card in hand and on the field, each marked face-up or
+                    // face-down.
                     if (board != null)
                     {
                         string Field(SideSnapshot s, bool isBot)
                         {
-                            // (No zones: "I don't need to know the zones things are in, just list them", user 2026-11-16.)
+                            // (No zones: "I don't need to know the zones things are in, just list them")
                             var cards = s.Monsters.Select(c => FieldCardText(c, isBot))
                                 .Concat(s.SpellTraps.Select(c => FieldCardText(c, isBot))).ToList();
                             return cards.Count == 0 ? "-" : string.Join(" · ", cards);
                         }
-                        // Every card the bot knows is there (user, 2026-11-17: "are we listing known hand cards here? we should be. if none are
-                        // known, say none known"): the brain's deck read when it tells us, else what the server shows.
+                        // Every card the bot knows is there: the brain's deck read when it tells us, else what the
+                        // server shows.
                         IReadOnlyList<int> knownHand = board.Opponent.Hand;
                         try { if (_bot.KnownOpponentHand?.Invoke() is { } fromBrain) knownHand = fromBrain; } catch { }
                         string theirHand = $"{board.Opponent.HandCount} card(s), " + (knownHand.Count > 0 ? $"known: {string.Join(", ", knownHand.Select(CardNames.Get))}" : "none known");
@@ -295,8 +296,7 @@ namespace OmegaBotWrapper.Logging
                         narration.Append($"{Environment.NewLine}    because {reason}");
                     if (sent != null)
                         narration.Append($"{Environment.NewLine}    (validator changed it to: {sent})");
-                    // A summon or monster set: the monsters it could have played instead (user, 2026-11-12: "when a summon is
-                    // made, please also list all the monsters in the hand below").
+                    // A summon or monster set: the monsters it could have played instead.
                     if (state == BotState.SelectIdleCmd && (chosen.StartsWith("NORMAL SUMMON") || chosen.StartsWith("SPECIAL SUMMON") || chosen.StartsWith("SET MONSTER")))
                     {
                         var offered = options.Split(" | ")
@@ -306,10 +306,9 @@ namespace OmegaBotWrapper.Logging
                         if (offered.Count > 0)
                             narration.Append($"{Environment.NewLine}    monsters on offer: {string.Join("; ", offered)}");
                     }
-                    // Detail for the page's expandable entries (user, 2026-11-16: "a summary line on each action and then click in for
-                    // detail about decision time, reasoning, cards in hand, what set cards are"): one "detail <what>: ..." line each.
+                    // Detail for the page's expandable entries: one "detail <what>:..." line each.
                     var start = noteTimes.Count > 0 ? noteTimes[0] : now;
-                    // Plain words (user, 2026-11-16: "tidy this please to make more human readable").
+                    // Plain words.
                     narration.Append($"{Environment.NewLine}    detail decision: #{_decisionCount} · {PromptName(state)} · took {(now - start).TotalSeconds:0.0} s");
                     if (board != null)
                     {
@@ -319,11 +318,11 @@ namespace OmegaBotWrapper.Logging
                     }
                     if (TidyOptions(options) is string tidy)
                         narration.Append($"{Environment.NewLine}    detail could have: {tidy}");
-                    // The score breakdown of the move played (user, 2026-11-20): the page draws it as a table in the expanded entry.
+                    // The score breakdown of the move played: the page draws it as a table in the expanded entry.
                     foreach (var note in notes)
                         if (note.StartsWith(ScoreBreakdown.Prefix, StringComparison.Ordinal))
                             narration.Append($"{Environment.NewLine}    breakdown: {note.Substring(ScoreBreakdown.Prefix.Length)}");
-                    // (Not every note: the deck brain's and the search's bookkeeping stays in the .log file, user 2026-11-16.)
+                    // (Not every note: the deck brain's and the search's bookkeeping stays in the.log file)
                     DecisionNarrated?.Invoke(narration.ToString());
                 }
 
@@ -490,7 +489,7 @@ namespace OmegaBotWrapper.Logging
                     ["deck"] = _bot.DeckName,
                     ["botId"] = _bot.BotID
                 });
-                // (No "Logging duel to ..." line: "Duel log saved" names the file at the end; user, 2026-11-18: log noise.)
+                // (No "Logging duel to..." line: "Duel log saved" names the file at the end)
             }
         }
 
@@ -801,8 +800,7 @@ namespace OmegaBotWrapper.Logging
         /// face-down, and its stats and position when face-up.</summary>
         private static string FieldCardText(CardSnapshot c, bool isBot)
         {
-            // (User, 2026-11-16: "you can just say atk, def, or set as the three possible positions ... if its stats are at their
-            // normal stat totals you don't need to report them. also unknown card can just say unknown.")
+
             if (c.Id <= 0)
                 return "unknown";
             var parts = new List<string>();
@@ -898,7 +896,7 @@ namespace OmegaBotWrapper.Logging
             int hand = after.HandCount - before.HandCount;
             if (hand > 0 && isBot)
             {
-                // Our draws (and cards returned to the hand) by name, with the whole hand after (user, 2026-11-12).
+                // Our draws (and cards returned to the hand) by name, with the whole hand after.
                 var remaining = before.Hand.ToList();
                 var drawn = after.Hand.Where(id => !remaining.Remove(id)).ToList();
                 changes.Add($"{who} hand +{hand}" + (drawn.Count > 0 ? $": {string.Join(", ", drawn.Select(CardNames.Get))}" : "") +

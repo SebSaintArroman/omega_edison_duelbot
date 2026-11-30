@@ -36,7 +36,7 @@ namespace BotTest.Game.AI.Brains
                 danger += e?.NotMirror == true ? SetCardIsMirrorForceChance * EvidenceResidual : SetCardIsMirrorForceChance;
                 danger += e?.NotTorrential == true ? SetCardIsTorrentialChance * EvidenceResidual : SetCardIsTorrentialChance;
             }
-            return danger; // (no random tie-break jitter: user, 2026-11-17, no rolls)
+            return danger; // (no random tie-break jitter)
         }
 
         private string DescribeSetCardOdds(DynamicCard card)
@@ -60,15 +60,15 @@ namespace BotTest.Game.AI.Brains
         protected async Task<(double Chance, string Why)> PushGetsThroughAsync()
         {
             var stops = await SetCardStopChancesAsync();
-            // A known Honest in their hand with a face-up LIGHT monster of theirs to back: one battle is theirs for sure (user,
-            // 2026-11-11: "pushes won't work under Honest").
+            // A known Honest in their hand with a face-up LIGHT monster of theirs to back: one battle is theirs for
+            // sure.
             int honest = OpponentMemory.KnownHonest > 0 &&
                          (await GetEnemyMonsterCardsAsync()).Any(card => card.ID > 0 && card.IsFaceup() && card.IsAttack() && (card.Attribute & 0x10) != 0)
                 ? OpponentMemory.KnownHonest : 0;
             if (honest > 0)
                 return (0, $"a known Honest in their hand wins the battle for their LIGHT monster");
-            // Their face-down monsters (round-robin 27: "lethal this turn" through a 49%-Ryko face-down, and it was Ryko): an attack
-            // has to go through each, and a Ryko flip destroys one of our attackers. A probability, like the set cards.
+            // Their face-down monsters: an attack has to go through each, and a Ryko flip destroys one of our
+            // attackers. A probability, like the set cards.
             var faceDowns = (await GetEnemyMonsterCardsAsync()).Where(card => !card.IsFaceup()).ToList();
             double rykoThrough = faceDowns.Aggregate(1.0, (acc, card) => acc * (1 - FaceDownRykoChance(card) * RykoBreaksPush));
             string rykoWhy = faceDowns.Count > 0 ? $"; their {faceDowns.Count} face-down monster(s) Ryko {string.Join("/", faceDowns.Select(c => FaceDownRykoChance(c).ToString("P0")))}" : "";
@@ -98,8 +98,8 @@ namespace BotTest.Game.AI.Brains
         protected async Task<List<double>> SetCardStopChancesAsync()
         {
             var stops = new List<double>();
-            // How much their set cards are feared in our strategic state (StateTuning; Desperate: not at all, so none counts for pushes,
-            // lethal rolls or direct attacks; user, 2026-11-24: "remove the fear of heavy storm and traps").
+            // How much their set cards are feared in our strategic state (StateTuning; Desperate: not at all, so
+            // none counts for pushes, lethal rolls or direct attacks).
             if (SetCardFear <= 0)
                 return stops;
             foreach (var card in (await GetEnemySpellCardsAsync()).Where(card => !card.IsFaceup()))
@@ -210,9 +210,8 @@ namespace BotTest.Game.AI.Brains
             var setZones = (await GetEnemySpellCardsAsync()).Where(card => !card.IsFaceup())
                 .Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
 
-            // A face-up Jinzo (theirs or ours) or Royal Decree: no trap can be activated, so their set cards are only a threat
-            // as quick-play spells (user, 2026-11-10: "the chance of me having anything that's going to punish an attack is
-            // very low (0 if I don't have any quick play spells in my deck)").
+            // A face-up Jinzo (theirs or ours) or Royal Decree: no trap can be activated, so their set cards are
+            // only a threat as quick-play spells.
             bool trapsNegated = await TrapsNegatedAsync();
             if (trapsNegated != OpponentDeck.TrapsNegated && context.Bot.DuelLog != null)
                 context.Bot.LogNote(trapsNegated

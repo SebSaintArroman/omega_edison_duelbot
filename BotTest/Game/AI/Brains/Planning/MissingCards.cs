@@ -3,10 +3,9 @@ using OmegaBotWrapper;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Cards the search's database doesn't have (not in cards.cdb or cards-extra.cdb, not even as an Omega id over an official one): the
-    /// search can't play them, so each one is flagged once in missing-cards.jsonl to be added by hand, as Mutiny in the Sky was (user,
-    /// 2026-11-27: "lets just flag cards that aren't in the database. this wont happen often").
+    /// <summary> Cards the search's database doesn't have (not in cards.cdb or cards-extra.cdb, not even as an
+    /// Omega id over an official one): the search can't play them, so each one is flagged once in
+    /// missing-cards.jsonl to be added by hand, as Mutiny in the Sky was.
     /// </summary>
     public abstract partial class DeckBotBrain
     {

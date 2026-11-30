@@ -40,8 +40,8 @@ namespace BotTest.Game.AI.Brains
             new[] { JarOfGreed, LegacyOfYataGarasu, TrapDustshoot };
 
         /// <summary>
-        /// Set cards that don't count towards Heavy Storm exposure or the set cap: storm-proof sets, and bait cards
-        /// (Jar of Greed, MST, Burial...), which are set to be removed (the user's rule, 2026-11-06).
+        /// Set cards that don't count towards Heavy Storm exposure or the set cap: storm-proof sets, and
+        /// bait cards (Jar of Greed, MST, Burial...), which are set to be removed (the user's rule).
         /// </summary>
         protected bool IsStormFree(int cardId) => StormProofSets.Contains(cardId) || BaitCardIds.Contains(cardId);
 
@@ -77,8 +77,7 @@ namespace BotTest.Game.AI.Brains
             if (chance > 0)
             {
                 bool wait = TheyCanWait;
-                // Early in the duel more careful with exposure, later less (user, 2026-11-13: "maybe adjust the risk tolerance
-                // for heavy storm as the game goes on").
+                // Early in the duel more careful with exposure, later less.
                 var (riskTol, riskWhy) = await RiskToleranceAsync();
                 double weight = StormExposureWeight * (wait ? UnpressuredExposureFactor : 1) * (RiskHoldCeiling - riskTol);
                 double holdChance = 1 - Math.Pow(1 - chance, weight * ourSet * ourSet);

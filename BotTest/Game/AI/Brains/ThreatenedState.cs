@@ -12,8 +12,7 @@ namespace BotTest.Game.AI.Brains
         internal readonly record struct Assessment(IReadOnlyList<StrategicCard> Threats, int Answers, bool IsPressuring = false,
             TagRules.BotStrategicState Standing = TagRules.BotStrategicState.Base)
         {
-            // Desperate first (far behind on cards), then Threatened, Pressuring over Conservative (user, 2026-11-24: "prefer pressuring
-            // over conservative if both are hit at the same time"), Base last.
+            // Desperate first (far behind on cards), then Threatened, Pressuring over Conservative, Base last.
             public TagRules.BotStrategicState State =>
                 Standing == TagRules.BotStrategicState.Desperate ? TagRules.BotStrategicState.Desperate :
                 Threats.Count > Answers ? TagRules.BotStrategicState.Threatened :

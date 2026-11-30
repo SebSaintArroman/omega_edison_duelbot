@@ -1,3 +1,4 @@
+using BotTest.Decks;
 using BotTest.Utils;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Logging;
@@ -19,7 +20,6 @@ public sealed class BotControlService
     private string _statusDetail = "Choose a format and a deck to start the duel.";
     private DateTimeOffset _lastUpdated = DateTimeOffset.Now;
     private readonly List<LogEntry> _logs = new();
-    private Task? _runningTask;
     private CancellationTokenSource? _cts;
 
     /// <summary>The deck option that picks one of the real decks at random when the duel starts.</summary>
@@ -33,13 +33,16 @@ public sealed class BotControlService
     private DeckSelection? _lastPlayed;
     private readonly Random _random = new();
 
-    private static string CommentsPath => Path.Combine(DuelLogOptions.Directory, "comments.jsonl");
+    private readonly DuelComments _comments = new();
 
     public BotControlService()
     {
         RegisterCardNamesForLogs();
-        // Master Duel only (user, 2026-11-11), with "Random deck" first.
-        _formatOptions = DeckCatalog.GetFormatOptions()
+        // Master Duel only, with "Random deck" first.
+        _formatOptions = DeckCatalog.Definitions
+            .GroupBy(deck => new { deck.FormatId, deck.FormatName })
+            .Select(group => new FormatOption(group.Key.FormatId, group.Key.FormatName,
+                group.Select(deck => new DeckOptionDto(deck.DeckId, deck.DeckName, deck.AssetDeckId)).ToArray()))
             .Where(format => format.Id == "MasterDuel")
             .Select(format => format with { Decks = format.Decks.Prepend(new DeckOptionDto(RandomDeckId, RandomDeckName)).ToArray() })
             .ToArray();
@@ -55,7 +58,7 @@ public sealed class BotControlService
         _ = Task.Run(AutoLoopAsync);
     }
 
-    // ---------------------------------------------------------------- auto-start (user, 2026-11-12: "can it just always be on?")
+    // ---------------------------------------------------------------- auto-start
 
     /// <summary>Whether the bot fills Omega's waiting bot slots by itself (on by default; the page's button pauses it).</summary>
     private volatile bool _autoEnabled = true;
@@ -96,10 +99,7 @@ public sealed class BotControlService
                     if (_isBusy)
                         continue;
                     var selection = Resolve(new DeckSelection(_selectedFormat, _selectedDeckId, _selectedDeckName));
-                    _isBusy = true;
-                    _cts = new CancellationTokenSource();
-                    var token = _cts.Token;
-                    run = _runningTask = Task.Run(() => ExecuteDuelAsync(selection, requestRematch: false, token, auto: true));
+                    run = StartDuelLocked(selection, requestRematch: false, auto: true);
                 }
                 await run;
             }
@@ -175,14 +175,11 @@ public sealed class BotControlService
             }
 
             selection = Resolve(new DeckSelection(_selectedFormat, _selectedDeckId, _selectedDeckName));
-            _isBusy = true;
-            _cts = new CancellationTokenSource();
             _status = "Connecting";
             _statusDetail = $"Connecting the bot to the deck {selection.DeckName}...";
             _lastUpdated = DateTimeOffset.Now;
             AddLog($"Starting the duel with {selection.DeckName}.", "system");
-            var token = _cts.Token;
-            _runningTask = Task.Run(() => ExecuteDuelAsync(selection, requestRematch: false, token));
+            _ = StartDuelLocked(selection, requestRematch: false);
         }
 
         return CommandResult.Ok("Duel started.");
@@ -199,22 +196,27 @@ public sealed class BotControlService
                 return CommandResult.Fail("Wait for the current flow to finish before requesting a rematch.");
             }
 
-            // A rematch keeps the deck just played, unless "Random deck" is the selection: then each rematch draws again too (user,
-            // 2026-11-13: "it seems to pick machina control a lot" - five Machina Control duels in a row were rematches of one draw).
+            // A rematch keeps the deck just played, unless "Random deck" is the selection: then each rematch draws
+            // again too.
             selection = _selectedDeckId == RandomDeckId
                 ? Resolve(new DeckSelection(_selectedFormat, _selectedDeckId, _selectedDeckName))
                 : _lastPlayed ?? Resolve(new DeckSelection(_selectedFormat, _selectedDeckId, _selectedDeckName));
-            _isBusy = true;
-            _cts = new CancellationTokenSource();
             _status = "Rematch";
             _statusDetail = "Requesting rematch and preparing a new connection...";
             _lastUpdated = DateTimeOffset.Now;
             AddLog("Requesting rematch.", "system");
-            var rematchToken = _cts.Token;
-            _runningTask = Task.Run(() => ExecuteDuelAsync(selection, requestRematch: true, rematchToken));
+            _ = StartDuelLocked(selection, requestRematch: true);
         }
 
         return CommandResult.Ok("Rematch requested.");
+    }
+
+    private Task StartDuelLocked(DeckSelection selection, bool requestRematch, bool auto = false)
+    {
+        _isBusy = true;
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        return Task.Run(() => ExecuteDuelAsync(selection, requestRematch, token, auto));
     }
 
     public CommandResult ResetSelection()
@@ -253,7 +255,7 @@ public sealed class BotControlService
             return selection;
         var decks = _formatOptions.First(f => f.Id == selection.FormatId).Decks.Where(d => d.Id != RandomDeckId).ToList();
         var deck = decks[_random.Next(decks.Count)];
-        Console.WriteLine($"[Random deck] drew {deck.Name}"); // engine chatter on the page (user, 2026-11-17)
+        Console.WriteLine($"[Random deck] drew {deck.Name}"); // engine chatter on the page
         return new DeckSelection(selection.FormatId, deck.Id, deck.Name);
     }
 
@@ -274,48 +276,15 @@ public sealed class BotControlService
             decision = _currentBot?.DuelLog?.DecisionCount ?? _lastDecision;
             deck = _lastPlayed?.DeckName ?? _selectedDeckName;
         }
-        int? line = null;
-        string? logFile = basePath == null ? null : basePath + ".log";
-        try
-        {
-            if (logFile != null && File.Exists(logFile))
-            {
-                using var stream = new FileStream(logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream);
-                int count = 0;
-                while (reader.ReadLine() != null)
-                    count++;
-                line = count;
-            }
-        }
-        catch (IOException)
-        {
-        }
-        var entry = new CommentEntry(DateTimeOffset.Now, text.Trim(), deck,
-            logFile == null ? null : Path.GetFileName(logFile), decision > 0 ? decision : null, line);
-        lock (_sync)
-        {
-            System.IO.Directory.CreateDirectory(DuelLogOptions.Directory);
-            File.AppendAllText(CommentsPath, System.Text.Json.JsonSerializer.Serialize(entry) + Environment.NewLine);
-        }
+        var entry = _comments.Save(text.Trim(), deck, basePath, decision);
         AddLog($"Comment saved{(entry.Decision is int d ? $" at decision #{d:000}" : "")}{(entry.LogFile != null ? $" in {entry.LogFile}" : "")}.", "system");
         return CommandResult.Ok("Comment saved.");
     }
 
+    public bool ChangeComment(DateTimeOffset timestamp, string? text) => _comments.Change(timestamp, text);
+
     /// <summary>The saved comments, newest first.</summary>
-    public IReadOnlyList<CommentEntry> GetComments(int max = 50)
-    {
-        lock (_sync)
-        {
-            if (!File.Exists(CommentsPath))
-                return Array.Empty<CommentEntry>();
-            return File.ReadAllLines(CommentsPath)
-                .Where(l => !string.IsNullOrWhiteSpace(l))
-                .Select(l => { try { return System.Text.Json.JsonSerializer.Deserialize<CommentEntry>(l); } catch { return null; } })
-                .Where(c => c != null).Select(c => c!)
-                .Reverse().Take(max).ToList();
-        }
-    }
+    public IReadOnlyList<CommentEntry> GetComments(int max = 50) => _comments.Read(max);
 
     /// <summary>
     /// Gives the duel logger readable card names: deck *CardId constants first, then the card-list enums.
@@ -425,7 +394,6 @@ public sealed class BotControlService
                 }
                 _currentBot = null;
                 _isBusy = false;
-                _runningTask = null;
                 _cts?.Dispose();
                 _cts = null;
                 _lastUpdated = DateTimeOffset.Now;

@@ -4,11 +4,9 @@ using OmegaBotWrapper.Struct;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// The cards in their graveyard their chain link targets, read from each graveyard card's own "targeted by" lists (OwnTargets /
-    /// ChainOnlyOwnTargets) on a fresh card read, the way ChainBait finds their removal aimed at our set cards. Used when the activating
-    /// card itself reports no target (live 2026-11-25: Debris Dragon's revive targeted Dandylion, no target was reported, and D.D. Crow
-    /// banished a Lonefire Blossom; user: "you need to find a way to see which is being targeted. you managed it for other things").
+    /// <summary> The cards in their graveyard their chain link targets, read from each graveyard card's own
+    /// "targeted by" lists (OwnTargets / ChainOnlyOwnTargets) on a fresh card read, the way ChainBait finds their
+    /// removal aimed at our set cards. Used when the activating card itself reports no target.
     /// </summary>
     public abstract partial class DeckBotBrain
     {

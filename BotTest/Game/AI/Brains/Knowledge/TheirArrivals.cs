@@ -42,8 +42,8 @@ namespace BotTest.Game.AI.Brains
             var arrived = now.Where(x => !_enemyZoneSnapshot.Contains(x)).Select(x => x.Zone).ToHashSet();
             // A face-down card (id 0) in a zone that now shows a card: flipped face-up since the previous decision.
             _flippedFaceUpZones = now.Where(x => x.Id > 0 && _enemyZoneSnapshot.Contains((x.Zone, 0))).Select(x => x.Zone).ToHashSet();
-            // Round-robin 29a (user, 2026-11-13: "assume it's always a ryko if omega doesn't show you"): a face-down monster
-            // arriving while their Super-Nimble Mega Hamster has just turned face-up this turn is what the Hamster set.
+            // a face-down monster arriving while their Super-Nimble Mega Hamster has just turned face-up this turn
+            // is what the Hamster set.
             if (now.Any(x => x.Id == SuperNimbleMegaHamster && _flippedFaceUpZones.Contains(x.Zone)))
                 _hamsterFlipTurn = _currentHeader.CurrentTurn;
             foreach (var (zone, id) in now.Where(x => x.Id == 0 && arrived.Contains(x.Zone)))
@@ -104,11 +104,9 @@ namespace BotTest.Game.AI.Brains
             @"\b(when|if) this card is (normal |special |flip |tribute )?summoned",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// What the opponent most likely just activated (their chain link at this prompt), and how we know. Omega doesn't say
-        /// which card a chain link is (card Status is always 0, chain targets mostly empty), so it's read from what changed
-        /// on their field (user, 2026-11-12, round-robin 15: Pot of Greed was the link, but a Machina Fortress out since
-        /// their last turn was taken for it, and its battle-destruction effect "threatened" our Solemn Judgment):
+        /// <summary> What the opponent most likely just activated (their chain link at this prompt), and how we
+        /// know. Omega doesn't say which card a chain link is (card Status is always 0, chain targets mostly
+        /// empty), so it's read from what changed on their field:
         ///  1. a spell/trap that just turned face-up (or arrived face-up from the hand): that is the link, for certain, and
         ///     no monster is guessed alongside it;
         ///  2. otherwise only a monster whose effect fits this moment: one that arrived this phase with an on-summon effect,
@@ -138,11 +136,9 @@ namespace BotTest.Game.AI.Brains
         // Their monster zones holding a card that was face-down at the previous decision and is face-up now (a Flip).
         private HashSet<int> _flippedFaceUpZones = new();
 
-        /// <remarks>
-        /// Only in the turn and phase it arrived: an arrival is a guess at what is activating an effect now (Omega doesn't
-        /// say which card a chain link is), and a monster that came out earlier isn't "just summoned" any more (round-robin 15:
-        /// a Machina Fortress out since their last turn was taken as the activator of their Pot of Greed, and Solemn Judgment
-        /// went off as a doomed card).
+        /// <remarks> Only in the turn and phase it arrived: an arrival is a guess at what is activating an effect
+        /// now (Omega doesn't say which card a chain link is), and a monster that came out earlier isn't "just
+        /// summoned" any more.
         /// </remarks>
         protected bool IsLatestArrival(DynamicCard card) =>
             card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&

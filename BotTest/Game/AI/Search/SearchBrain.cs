@@ -8,11 +8,10 @@ using OmegaBotWrapper.States;
 
 namespace BotTest.Game.AI.Search
 {
-    /// <summary>
-    /// Our side of an imagined line played by our own brain (user, 2026-11-10: sensible lines beat random ones): a twin
-    /// of the playing brain (same deck, its own search off) answers our off-tree decisions in a search duel, reading
-    /// the board through <see cref="SearchBrainApi"/> instead of the server. One per search thread (brains aren't
-    /// thread-safe). Anything it can't answer, or any error, falls back to the quick policy.
+    /// <summary> Our side of an imagined line played by our own brain: a twin of the playing brain (same deck, its
+    /// own search off) answers our off-tree decisions in a search duel, reading the board through <see
+    /// cref="SearchBrainApi"/> instead of the server. One per search thread (brains aren't thread-safe). Anything
+    /// it can't answer, or any error, falls back to the quick policy.
     /// </summary>
     internal sealed class SearchBrain
     {
@@ -73,10 +72,9 @@ namespace BotTest.Game.AI.Search
         private long _readVersion = -1;
 
         /// <summary>
-        /// Starts one of the twin's decisions: its board reads (SearchBrainApi's views, the wrapper's and GameField's caches) are dropped
-        /// only when the line's board has changed since they were made (line-time audit 2026-11-25: the twin re-read the whole board at
-        /// every prompt, twice at a Main Phase prompt, Decide then BlockedIdleMoves). A board changed without the host noticing is caught by
-        /// DuelHost's stale-board check.
+        /// Starts one of the twin's decisions: its board reads (SearchBrainApi's views, the wrapper's and
+        /// GameField's caches) are dropped only when the line's board has changed since they were made. A board
+        /// changed without the host noticing is caught by DuelHost's stale-board check.
         /// </summary>
         private BotStateHeader BeginDecision()
         {

@@ -9,6 +9,7 @@ namespace BotTest.Game.AI.Brains
         int Slot { get; set; }
         Type ValueType { get; }
         object BaseValue { get; set; }
+        object ValueInState(TagRules.BotStrategicState state);
         /// <summary>The tuning file's value for a strategic state (StateTuning), or null to drop it.</summary>
         void SetStateValue(TagRules.BotStrategicState state, object? value);
         /// <summary>Set when any profile gives it a value for some state.</summary>
@@ -16,11 +17,12 @@ namespace BotTest.Game.AI.Brains
     }
 
     /// <summary>
-    /// A static tunable (a [Tunable] static field) that each side of a DuelSim duel can see with its own value (self-play tuning, user
-    /// 2026-11-24), and each strategic state with its own (StateTuning, user 2026-11-25). Reads as a plain double / int / bool:
-    /// <c>Weight * 2</c>, <c>Math.Max(Weight, 0)</c>, <c>if (Flag)</c>. The value, first found: the reading side's profile for the ambient
-    /// state, the tuning file's for that state (each along the state's chain: Desperate, then Threatened), the side's profile, the file's
-    /// (Base). Live without per-state values, a read is two flag checks plus Base.
+    /// A static tunable (a [Tunable] static field) that each side of a DuelSim duel can see with its own
+    /// value (self-play tuning), and each strategic state with its own (StateTuning). Reads as a plain double / int
+    /// / bool: <c>Weight * 2</c>, <c>Math.Max(Weight, 0)</c>, <c>if (Flag)</c>. The value, first found: the reading
+    /// side's profile for the ambient state, the tuning file's for that state (each along the state's chain:
+    /// Desperate, then Threatened), the side's profile, the file's (Base). Live without per-state values, a read is
+    /// two flag checks plus Base.
     /// </summary>
     public sealed class Tuned<T> : ITuned, IFormattable where T : struct
     {
@@ -41,19 +43,24 @@ namespace BotTest.Game.AI.Brains
         {
             get
             {
+                if (TuningProfile.AnyInUse && StateTuning.CurrentTableRow is { } row)
+                    return From(row[Slot]);
+                var profile = TuningProfile.Current;
+                if (profile is { IsTable: true })
+                    return From(profile.TableValue(Slot, StateTuning.Current));
                 if ((_hasStateValues || ProfileStates) && StateTuning.AnyStaticStateValues)
                 {
                     var state = StateTuning.Current;
                     if (state != TagRules.BotStrategicState.Base)
                         foreach (var s in StateTuning.Chain(state))
                         {
-                            if (ProfileStates && TuningProfile.Current is { } p && p.TryGet(Slot, s, out double fromProfile))
+                            if (ProfileStates && profile != null && profile.TryGet(Slot, s, out double fromProfile))
                                 return From(fromProfile);
                             if (_stateValues[(int)s] is { } fromFile)
                                 return fromFile;
                         }
                 }
-                if (TuningProfile.AnyInUse && TuningProfile.Current is { } profile && profile.TryGet(Slot, out double value))
+                if (profile != null && profile.TryGet(Slot, out double value))
                     return From(value);
                 return Base;
             }
@@ -62,15 +69,18 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The value in a given strategic state (where the caller knows the state, rather than the ambient one).</summary>
         internal T In(TagRules.BotStrategicState state)
         {
+            var profile = TuningProfile.Current;
+            if (profile is { IsTable: true })
+                return From(profile.TableValue(Slot, state));
             if (_hasStateValues || ProfileStates)
                 foreach (var s in StateTuning.Chain(state))
                 {
-                    if (ProfileStates && TuningProfile.Current is { } p && p.TryGet(Slot, s, out double fromProfile))
+                    if (ProfileStates && profile != null && profile.TryGet(Slot, s, out double fromProfile))
                         return From(fromProfile);
                     if (_stateValues[(int)s] is { } fromFile)
                         return fromFile;
                 }
-            if (TuningProfile.AnyInUse && TuningProfile.Current is { } profile && profile.TryGet(Slot, out double value))
+            if (profile != null && profile.TryGet(Slot, out double value))
                 return From(value);
             return Base;
         }
@@ -99,6 +109,7 @@ namespace BotTest.Game.AI.Brains
         public string ToString(IFormatProvider? provider) => ToString(null, provider);
 
         Type ITuned.ValueType => typeof(T);
+        object ITuned.ValueInState(TagRules.BotStrategicState state) => In(state);
 
         object ITuned.BaseValue
         {

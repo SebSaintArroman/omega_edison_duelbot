@@ -13,9 +13,9 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>
-        /// RULE deck.skip-empty-battle-phase
-        /// Nothing can attack, or no attacker has a worthwhile attack (BattleWorthEnteringAsync): don't enter the Battle Phase.
-        /// The default scorer then decides without it. (Skipping isn't logged: user, 2026-11-12.)
+        /// RULE deck.skip-empty-battle-phase Nothing can attack, or no attacker has a worthwhile attack
+        /// (BattleWorthEnteringAsync): don't enter the Battle Phase. The default scorer then decides without it.
+        /// (Skipping isn't logged)
         /// </summary>
         private async Task<IdleCmdResponse?> SkipEmptyBattlePhaseAsync(DecisionContext<IdleCmdData> context, CancellationToken ct)
         {

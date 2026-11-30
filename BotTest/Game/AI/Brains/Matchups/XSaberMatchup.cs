@@ -4,8 +4,7 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains.Matchups
 {
-    /// <summary>
-    /// Playing against X-Sabers (user's notes, 2026-11-10):
+    /// <summary> Playing against X-Sabers:
     ///  - XX-Saber Emmersblade on their field: a good chance of XX-Saber Hyunlei next turn, which destroys up to 3
     ///    spells/traps when Synchro Summoned. Like Heavy Storm, but signalled by their board: keep at most
     ///    <see cref="MaxSetsUnderHyunlei"/> exposed set card.

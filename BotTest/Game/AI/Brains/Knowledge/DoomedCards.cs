@@ -28,9 +28,8 @@ namespace BotTest.Game.AI.Brains
             var ourSpellZone = await CurrentField.GetCardsInSpellZone();
             var at = ours.CurrentCoordinates;
             var theirSpellZones = enemySpells.Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
-            // Their card's targets come from their side (controller 1 = us: seen 2026-11-10, their MST on our Black Whirlwind as
-            // [1/8/2]; 2026-11-12, Lyla on our Jar of Greed as [1/8/1] with their own set card in S2 too). Our own side's
-            // controller only counts as ours when their zone there is empty.
+            // Their card's targets come from their side (controller 1 = us). Our own side's controller only counts
+            // as ours when their zone there is empty.
             bool HitsOurs(CardCoordinate t) =>
                 t.Location == at.Location && t.Sequence == at.Sequence &&
                 (t.Controller != at.Controller || t.Location == (byte)CardLocation.SpellZone && !theirSpellZones.Contains(t.Sequence));
@@ -69,19 +68,17 @@ namespace BotTest.Game.AI.Brains
         [Tunable("LP worth one card when paying a cost (LP matter little above ~1500; a cost that leaves us in reach is never paid).")]
         public int LifePointsPerCard { get; set; } = 2000;
 
-        /// <summary>
-        /// Whether a card of ours with an activation cost, about to be removed, is worth using now: the normal card's trade
-        /// with its own card counted as free, since it's lost either way (user, 2026-11-12: "treat them as the normal card but
-        /// give it the bonus it would get if it went +1"). Solemn Judgment: negating the chain link costs them that card, and
-        /// saves the other cards of ours it would take; against half our LP (LifePointsPerCard a card; never when what's left
-        /// is within reach of their board). Other costly cards: their deck's own logic decides (override).
+        /// <summary> Whether a card of ours with an activation cost, about to be removed, is worth using now: the
+        /// normal card's trade with its own card counted as free, since it's lost either way. Solemn Judgment:
+        /// negating the chain link costs them that card, and saves the other cards of ours it would take; against
+        /// half our LP (LifePointsPerCard a card; never when what's left is within reach of their board). Other
+        /// costly cards: their deck's own logic decides (override).
         /// </summary>
         protected virtual async Task<(bool Use, string Why)> DoomedCostlyWorthAsync(DecisionContext<SelectChainData> context, DynamicCard ours,
             DynamicCard? threat, int reach)
         {
-            // Raigeki Break and Icarus Attack (user, 2026-11-18: "it should have seen raigeki break was doomed and weighed discarding one card in
-            // hand against killing krystia"; "why didn't doomed logic kick in for icarus atk?"): the card itself is free, so the trade is what
-            // it destroys against what it costs (a discard / a Winged Beast tribute).
+            // Raigeki Break and Icarus Attack: the card itself is free, so the trade is what it destroys against
+            // what it costs (a discard / a Winged Beast tribute).
             if (ours.IsCode(RaigekiBreak) || ours.IsCode(IcarusAttack))
                 return await DoomedRemovalWorthAsync(context, ours);
             if (!ours.IsCode(SolemnJudgment))
@@ -91,8 +88,8 @@ namespace BotTest.Game.AI.Brains
             int lp = await CurrentField.GetBotLifePoints();
             int after = lp - lp / 2;
             int theirThrough = await TheirAttackThroughAsync();
-            // User, 2026-11-13: if our whole LP is already within reach, halving it changes nothing, and when we're about to
-            // win it doesn't matter: either way the cost is ignored.
+            // if our whole LP is already within reach, halving it changes nothing, and when we're about to win it
+            // doesn't matter: either way the cost is ignored.
             var ourMonsters = await GetBotMonsterCardsAsync();
             bool winNow = context.Header.CurrentPlayer == 0 &&
                 BoardAssessment.TurnsToWin(ourMonsters.Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked).Select(EffectiveAttack).ToList(),
@@ -148,8 +145,8 @@ namespace BotTest.Game.AI.Brains
                 var wings = (await GetBotMonsterCardsAsync()).Where(card => card.ID > 0 && (card.Race & (int)CardRace.WingedBeast) != 0).ToList();
                 if (wings.Count == 0)
                     return (false, "Icarus Attack: no Winged Beast of ours to tribute");
-                // A Winged Beast that's about to be destroyed anyway costs nothing to tribute (user, 2026-11-18: "the cheapest winged beast to
-                // tribute is a doomed winged-beast"): its worth times the chance it survives.
+                // A Winged Beast that's about to be destroyed anyway costs nothing to tribute: its worth times the
+                // chance it survives.
                 var doomed = await DoomedMonstersAsync(context.Header);
                 var costs = new List<(DynamicCard Card, double Worth)>();
                 foreach (var wing in wings)
@@ -170,8 +167,8 @@ namespace BotTest.Game.AI.Brains
                 return (false, "Raigeki Break: no card in hand to discard");
             var discards = new List<(DynamicCard Card, double Worth)>();
             foreach (var card in hand)
-                // A card that works from the graveyard costs less to discard (user, 2026-11-18: "prefer discarding cards with graveyard effects"):
-                // its worth in hand less its worth in the graveyard.
+                // A card that works from the graveyard costs less to discard: its worth in hand less its worth in
+                // the graveyard.
                 discards.Add((card, (await EffectEvaluator.ScoreAsync(card.ID, ourGrave)).Score - (await EffectEvaluator.ScoreInGraveAsync(card.ID, ourGrave)).Score));
             var discard = discards.OrderBy(d => d.Worth).First();
             string raigekiSums = $"Raigeki Break is free (it's being removed): destroying {targetsText} against discarding {CardNames.Get(discard.Card.ID)} ({discard.Worth:0.#})";
@@ -207,18 +204,15 @@ namespace BotTest.Game.AI.Brains
             @"(destroy|banish|return|send)\b[^.]{0,40}?(?:up to |)(\d|one|two|three|all)\s+(?:face-up |face-down |attack position |)monsters?",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// Round-robin 19: our monsters the chain link being resolved is likely to remove, with the chance for each. A target
-        /// reported on one of ours is certain; otherwise the link (ActivatedNowAsync) is read from text: how many cards or
-        /// monsters it can remove against how many of ours it could pick from (seen 2026-11-12: Gyzarus's summon effect, "destroy
-        /// up to 2 cards", took Bora and our Jar of Greed while Icarus Attack, which could have tributed Bora, was passed).
+        /// <summary> Round-robin 19: our monsters the chain link being resolved is likely to remove, with the
+        /// chance for each. A target reported on one of ours is certain; otherwise the link (ActivatedNowAsync) is
+        /// read from text: how many cards or monsters it can remove against how many of ours it could pick from.
         /// Our turn, or no link of theirs: empty.
         /// </summary>
         protected async Task<List<(DynamicCard Card, double Chance, string How)>> DoomedMonstersAsync(BotStateHeader header)
         {
             var result = new List<(DynamicCard, double, string)>();
-            // Their attack declared at a monster of ours that loses the battle: doomed too (user, 2026-11-18: "would blizzard have been marked as
-            // doomed if an attack was declared at it? it should have been").
+            // Their attack declared at a monster of ours that loses the battle: doomed too.
             var phase = (DuelPhase)header.CurrentPhase;
             if (!IsOwnTurn(header) && phase is DuelPhase.BattleStart or DuelPhase.BattleStep or DuelPhase.Damage or DuelPhase.DamageCal or DuelPhase.Battle)
             {

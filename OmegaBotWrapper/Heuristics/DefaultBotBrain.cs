@@ -17,11 +17,12 @@ namespace OmegaBotWrapper.Heuristics
         public DefaultBotBrain(
             ICardEvaluator? cardEvaluator = null,
             IBoardEvaluator? boardEvaluator = null,
-            IActionScorer? actionScorer = null)
+            IActionScorer? actionScorer = null,
+            Func<DefaultActionScorer.Weight, int>? actionWeight = null)
         {
             _cardEvaluator = cardEvaluator ?? new DefaultCardEvaluator();
             _boardEvaluator = boardEvaluator ?? new DefaultBoardEvaluator();
-            _actionScorer = actionScorer ?? new DefaultActionScorer(_cardEvaluator, _boardEvaluator);
+            _actionScorer = actionScorer ?? new DefaultActionScorer(_cardEvaluator, _boardEvaluator, actionWeight);
         }
 
         public virtual Task<BattleCmdResponse> OnBattleCmdAsync(DecisionContext<BattleCmdData> context, CancellationToken ct = default)

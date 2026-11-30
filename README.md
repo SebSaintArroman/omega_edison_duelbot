@@ -75,12 +75,7 @@ Every duel is written to `BotTest/duel-logs/`: a readable `.log`, and a `.jsonl`
 
 ## Tuning
 
-Every number the bot weighs its decisions with lives in plain text files that you can edit:
-
-- `BotTest/bot-tuning.txt`: shared values and the search's settings
-- `BotTest/bot-tuning-<Deck>.txt`: each deck's own values and rules
-
-Each line has a short explanation. Restart the bot after editing.
+Edit [the scoring table](BotTest/scoring-table.csv) and restart the bot. Each deck and strategic state has its own column. See the [tuning guide](BotTest/README.md#scoring-table) for examples.
 
 ## DuelSim (bot against bot, offline)
 
@@ -94,11 +89,12 @@ Each line has a short explanation. Restart the bot after editing.
 
 ## Project layout
 
-- `OmegaBotWrapper/`: the connection to YGO Omega's custom-AI API, the duel logger, and the wrapper the decks build on
-- `BotTest/`: the bot itself: the deck brains, the search, the AI Room page and its server
-- `DuelSim/`: the offline simulator, and the rules engine, card database and card scripts the search uses
-- `Packaging/`: the installer, the shareable package and its scripts
-- `Launch-DuelBot.ps1`: the launcher
+- [OmegaBotWrapper](OmegaBotWrapper/README.md) connects to Omega's custom-AI API and records decisions.
+- [BotTest](BotTest/README.md) contains the deck brains, play search, and AI Room.
+- [DuelSim](DuelSim/README.md) runs offline duels and supplies the native rules engine used by search.
+- [Packaging](Packaging/README.md) builds the Windows release and installer.
+- [Technical documentation](docs/README.md) covers the architecture, rules, protocol, and build process.
+- `Launch-DuelBot.ps1` starts the live bot and opens the AI Room.
 
 ## Known limits of Omega's bot API
 

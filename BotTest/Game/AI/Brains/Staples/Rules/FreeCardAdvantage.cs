@@ -19,9 +19,8 @@ namespace BotTest.Game.AI.Brains
         protected async Task<IdleCmdResponse?> TryFreeCardAdvantageAsync(DecisionContext<IdleCmdData> context, IdleCmdData state)
         {
             IdleCmdResponse response;
-            // Upstart Goblin gives them 1000 LP: when this turn's damage could be lethal, it waits for Main Phase 2 (user,
-            // 2026-11-13, round-robin 38: "great rule. don't hold it indefinitely, but hold it for mp2 if you think you can kill
-            // them that turn"; seen: Upstart first, then Swap Frog's hit left them at exactly 1000).
+            // Upstart Goblin gives them 1000 LP: when this turn's damage could be lethal, it waits for Main Phase
+            // 2.
             if (TryGetActivable(state, UpstartGoblin, out _) && await UpstartWaitsForLethalAsync(context) is string upstartWait &&
                 Rule(DeckRules.UpstartWaitsForLethal))
             {
@@ -29,8 +28,8 @@ namespace BotTest.Game.AI.Brains
                 Hold(UpstartGoblin, MainAction.Activate, DeckRules.UpstartWaitsForLethal);
             }
             else if (TryActivateStaple(context, state, UpstartGoblin, "draw a card", out response, DeckRules.UpstartGoblin)) return response;
-            // Round-robin 31 (user, 2026-11-13: "yes, but only as a last resort"): when we lose next turn anyway, the gamble draws
-            // go: a set Jar of Greed now, and Allure of Darkness with no DARK once nothing else is left in hand.
+            // when we lose next turn anyway, the gamble draws go: a set Jar of Greed now, and Allure of Darkness
+            // with no DARK once nothing else is left in hand.
             if (await WeLoseNextTurnAsync())
             {
                 if ((state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(JarOfGreed)) && Rule(DeckRules.GambleWhenLosing) &&
@@ -45,9 +44,7 @@ namespace BotTest.Game.AI.Brains
             if (TryGetActivable(state, ReinforcementOfTheArmy, out _) &&
                 await ReinforcementAllowedAsync(context) &&
                 TryActivateStaple(context, state, ReinforcementOfTheArmy, "search a Warrior", out response, DeckRules.ReinforcementOfTheArmy)) return response;
-            // Allure of Darkness: draw 2, then banish a DARK from the hand (the whole hand without one): only with a DARK we
-            // can spare already in hand. Shared since 2026-11-10 (the Machina brain held it all game). A brain with its own
-            // Allure rule (Blackwing) reaches it here first; its banish pick stays its own.
+            // Prefer Allure when the hand already contains a DARK to banish.
             int darks = _ownHandIds.Count(IsDarkMonsterId);
             if (darks > 0 && TryActivateStaple(context, state, AllureOfDarkness,
                     $"draw 2, then banish a spare DARK ({darks} in hand)", out response, DeckRules.AllureOfDarkness))

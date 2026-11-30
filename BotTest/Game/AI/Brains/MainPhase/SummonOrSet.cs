@@ -14,8 +14,8 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        // A summon trigger a Normal Summon sets off: "When this card is (Normal) Summoned", "... Normal or Special Summoned"; not
-        // one only a Special Summon starts (Gladiator Beast Murmillo's, seen 2026-11-13 summoned "for its effect").
+        // A summon trigger a Normal Summon sets off: "When this card is (Normal) Summoned", "... Normal or Special
+        // Summoned"; not one only a Special Summon starts (Gladiator Beast Murmillo's).
         private static readonly System.Text.RegularExpressions.Regex NormalSummonTriggerText = new(
             @"\b(when|if) this card is (normal |tribute )?summoned|\b(when|if) this card is normal (or special )?summoned",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -83,7 +83,7 @@ namespace BotTest.Game.AI.Brains
             @"when this card is tribute summoned[^.]*(place|return)[^.]*top of[^.]*deck",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>Their lethal chance next turn from which a last-resort blocker is set (round-robin 5; user: "50% sounds a little high", to tune).</summary>
+        /// <summary>Their lethal chance next turn from which a last-resort blocker is set.</summary>
         [Tunable("Their lethal chance next turn from which a last-resort blocker is set (round-robin 5; user: \"50% sounds a little high\", to tune).")]
         public double LastResortLethalChance { get; set; } = 0.5;
         /// <summary>How much a last-resort blocker must cut their lethal chance to be set.</summary>
@@ -179,14 +179,15 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
-        /// The monsters we may summon and set. Flip monsters (Ryko) are never summoned face-up (they only do anything set and
-        /// flipped). Level 5+ only without tributes (Sirocco on an empty field), never tributing our monsters away, except: a
-        /// Lyla we'd rather use up (spent after her effect, or her mill would deck us out) for a Level 5-6; and (RULE
-        /// deck.tribute-expendable, round-robin 50, user 2026-11-13: "yes absolutely") any cheap tribute (TributeCost: Treeborn,
-        /// a graveyard-effect monster like Vayu, an expendable monster, a small token, a stolen one) when the new monster is
-        /// stronger - or any weaker monster when the new one deals with something we otherwise can't ("sometimes it will be
-        /// correct to tribute a non-expendable monster if the monarch's effect (or atk) gets over something that you otherwise
-        /// can't deal with"). The tributes are planned here. Null: nothing to summon or set.
+        /// The monsters we may summon and set. Flip monsters (Ryko) are never summoned face-up (they only
+        /// do anything set and flipped). Level 5+ only without tributes (Sirocco on an empty field), never
+        /// tributing our monsters away, except: a Lyla we'd rather use up (spent after her effect, or her mill
+        /// would deck us out) for a Level 5-6; and (RULE deck.tribute-expendable) any cheap tribute (TributeCost:
+        /// Treeborn, a graveyard-effect monster like Vayu, an expendable monster, a small token, a stolen one) when
+        /// the new monster is stronger - or any weaker monster when the new one deals with something we otherwise
+        /// can't ("sometimes it will be correct to tribute a non-expendable monster if the monarch's effect (or
+        /// atk) gets over something that you otherwise can't deal with"). The tributes are planned here. Null:
+        /// nothing to summon or set.
         /// </summary>
         private async Task<SummonSituation?> SummonOptionsAsync(DecisionContext<IdleCmdData> context, IdleCmdData state,
             List<DynamicCard> enemyMonsters, List<DynamicCard> botMonsters)

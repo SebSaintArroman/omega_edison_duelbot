@@ -37,9 +37,9 @@ namespace BotTest.Game.AI.Search
                     var choices = SearchActions.Idle(idle);
                     var plays = new List<(SearchActions.Choice<IdleCmdResponse> Choice, double Weight)>();
                     bool canSummon = (idle.SummonableCards?.Length ?? 0) > 0;
-                    // Played sensibly, cheaply (user, 2026-11-25: "make the simulated opponent's turn play out its moves sensibly", without
-                    // slowing decisions): summons that beat the other side's board first, no pointless position changes, summons before battle.
-                    // The other side's board: its strongest face-up attack-position monster and its weakest defender.
+                    // Played sensibly, cheaply: summons that beat the other side's board first, no pointless
+                    // position changes, summons before battle. The other side's board: its strongest face-up
+                    // attack-position monster and its weakest defender.
                     var other = host.Summary(1 - prompt.Player).Monsters;
                     int theirBest = other.Where(m => m.FaceUp && m.AttackPosition).Select(m => m.Attack).DefaultIfEmpty(0).Max();
                     int theirWeakest = other.Count == 0 ? -1
@@ -99,8 +99,7 @@ namespace BotTest.Game.AI.Search
                     {
                         var defending = host.Summary(1 - prompt.Player);
                         var defenders = defending.Monsters.Select(m => new Defender(Strength(m.FaceUp, m.AttackPosition, m.Attack, m.Defense), m.AttackPosition)).ToList();
-                        // Lethal first, always (user, 2026-11-12: "always assume the opponent will go for lethal if possible"):
-                        // a monster to clear goes before the hits that need the field clear.
+                        // Lethal first, always: a monster to clear goes before the hits that need the field clear.
                         if (LethalPlan(attackers.Select(a => a.Attack).ToList(), defenders, defending.LifePoints, fixedFirst: false) is { } plan)
                         {
                             int pick = Enumerable.Range(0, attackers.Count).Where(i => plan[i] >= 0).DefaultIfEmpty(Array.IndexOf(plan, Direct)).First();
@@ -122,8 +121,7 @@ namespace BotTest.Game.AI.Search
                 case SelectChainData chain:
                 {
                     int count = chain.SelectableCards?.Length ?? 0;
-                    // A hand effect during an attack (Honest, Kalut): the reason they hold it, so nearly always (user,
-                    // 2026-11-11: a known Honest must be played around, so the lines must see it used).
+                    // A hand effect during an attack (Honest, Kalut): the reason they hold it, so nearly always.
                     if (host.AttackPending && !chain.Forced && chain.SelectableCards is { } offered &&
                         Array.FindIndex(offered, c => c.CurrentCoordinates.Location == (byte)CardLocation.Hand) is int fromHand and >= 0 &&
                         rng.NextDouble() < 0.9)

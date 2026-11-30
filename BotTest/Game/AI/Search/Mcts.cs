@@ -18,37 +18,35 @@ namespace BotTest.Game.AI.Search
         double Exploration = 0.5,
         /// <summary>Bonus for our brain's own pick at each of our decisions in the tree, fading with visits (progressive bias).</summary>
         double PriorBonus = 0.1,
-        /// <summary>Turns played per line: 2 = the rest of ours and their whole reply (user, 2026-11-11); 3 = also our next turn.</summary>
+        /// <summary>Turns played per line: 2 = the rest of ours and their whole reply; 3 = also our next
+        /// turn.</summary>
         int Horizon = 2,
         /// <summary>Progressive widening for card picks with many answers: at most 1 + Widening x sqrt(visits) children.</summary>
         double Widening = 2,
-        /// <summary>
-        /// Progressive widening at our own main / battle decisions: at most 1 + MainWidening x sqrt(visits) answers open, the
-        /// brain's own first, then the moves it didn't hold back, the held ones last. The tree deepens along lines like the
-        /// brain's before it branches into rule-breaking ones (user, 2026-11-11: "search through similar lines to the brain").
+        /// <summary> Progressive widening at our own main / battle decisions: at most 1 + MainWidening x
+        /// sqrt(visits) answers open, the brain's own first, then the moves it didn't hold back, the held ones
+        /// last. The tree deepens along lines like the brain's before it branches into rule-breaking ones.
         /// </summary>
         double MainWidening = 3,
         /// <summary>Debugging: record the play-by-play of up to TraceLines lines whose first choice is this root key.</summary>
         string? TraceRoot = null,
         int TraceLines = 0,
-        /// <summary>Root moves to send lines to until each has FocusLines, the one with the fewest first (user, 2026-11-16: both sides of a
-        /// replacement need the same lines; the search's own exploration spreads lines over every root move and hardly visits one
-        /// that scores far lower, so a decision took 30-300 s to fill the two that matter).</summary>
+        /// <summary>Root moves to send lines to until each has FocusLines, the one with the fewest first.</summary>
         IReadOnlyList<string>? FocusRoots = null,
         int FocusLines = 0);
 
     /// <param name="Mean">The move's score: its line value (MctsNode.LineValue), 0-1.</param>
-    /// <param name="Average">The plain average of every line through it (what Mean was before 2026-11-16), for the log.</param>
+    /// <param name="Average">The plain average of every line through it, for the log.</param>
     internal sealed record RootStat(string Key, string Label, int Visits, double Mean, double Average = double.NaN, double StdErr = 1,
         double Unexplored = double.NaN);
 
     /// <summary>
-    /// What this search's lines through one root choice ended in, averaged (for the log: user, 2026-11-13, "the log should
-    /// show more"): how often they won or lost outright, LP and board value (card units) on each side, and the cost paid
-    /// for going against the brain's rules.
+    /// What this search's lines through one root choice ended in, averaged (for the log): how often they
+    /// won or lost outright, LP and board value (card units) on each side, and the cost paid for going against the
+    /// brain's rules.
     /// </summary>
-    /// <param name="Parts">The score breakdown, averaged over the lines (card units, against the decision's position; user, 2026-11-20: "a
-    /// complete breakdown of what went into the main decision"). BoardEvaluator.LethalPart is the average lethal exposure, a chance.</param>
+    /// <param name="Parts">The score breakdown, averaged over the lines (card units, against the decision's
+    /// position). BoardEvaluator.LethalPart is the average lethal exposure, a chance.</param>
     internal sealed record RootDetail(int Lines, double WinRate, double LossRate, double OurLp, double TheirLp, double OurBoard, double TheirBoard, double Penalty,
         IReadOnlyDictionary<string, double>? Parts = null)
     {
@@ -95,24 +93,24 @@ namespace BotTest.Game.AI.Search
         IReadOnlyDictionary<string, RootDetail>? Details = null,
         /// <summary>Pairs of root moves whose best lines reach the same position within our turn (transpositions: another order of the same play).</summary>
         IReadOnlyList<(string A, string B)>? Transposed = null,
-        /// <summary>Per root choice (all of them): its best line through the tree, every step with its score and uncertainty (the log's
-        /// breakdown; user, 2026-11-20: "the full best line it's following, with a confidence interval on each score").</summary>
+        /// <summary>Per root choice (all of them): its best line through the tree, every step with its score and
+        /// uncertainty (the log's breakdown).</summary>
         IReadOnlyDictionary<string, List<LineStepStat>>? ScoredLines = null)
     {
         public TimeSpan ReportElapsed { get; init; }
 
-        /// <summary>Real options no line found at the root (a replayed game that differs from the real one): never searched, so the
-        /// other options' scores can't decide (user, 2026-11-24). Set by the replaying searches (MidChain, TurnLog).</summary>
+        /// <summary>Real options no line found at the root (a replayed game that differs from the real one): never
+        /// searched, so the other options' scores can't decide. Set by the replaying searches (MidChain,
+        /// TurnLog).</summary>
         public IReadOnlyList<string> NeverOffered { get; init; } = Array.Empty<string>();
 
         /// <summary>The lines that reached the root, and per move how many of them left it out of their own move list, by why (MctsNode.Missing).</summary>
         public int RootArrivals { get; init; }
         public IReadOnlyDictionary<string, (int Brain, int Rule, int Engine)>? RootMissing { get; init; }
 
-        /// <summary>
-        /// Every prompt type: the lines that reached the root, and per answer how many of them had it in their rule-filtered move list
-        /// (MctsNode.RuleAllowed). The rule gate (DeckBotBrain.RuleGate) reads it: an answer the rules leave out at the real prompt is
-        /// never sent (user, 2026-11-26).
+        /// <summary> Every prompt type: the lines that reached the root, and per answer how many of them had it in
+        /// their rule-filtered move list (MctsNode.RuleAllowed). The rule gate (DeckBotBrain.RuleGate) reads it: an
+        /// answer the rules leave out at the real prompt is never sent.
         /// </summary>
         public int RootRuleArrivals { get; init; }
         public IReadOnlyDictionary<string, int>? RootRuleAllowed { get; init; }
@@ -120,8 +118,9 @@ namespace BotTest.Game.AI.Search
         public IReadOnlyDictionary<string, int>? RootEngineOffered { get; init; }
 
         /// <summary>
-        /// Whether the rules allow this answer at the root: on offer after the rule filter in more than half as many lines as the most-offered
-        /// answer (not all lines: a card pick's answers are sampled per line, so none is on offer in most of them; DuelSim 2026-11-26).
+        /// Whether the rules allow this answer at the root: on offer after the rule filter in more than
+        /// half as many lines as the most-offered answer (not all lines: a card pick's answers are sampled per
+        /// line, so none is on offer in most of them).
         /// </summary>
         public bool RuleAllows(string key) =>
             RootRuleArrivals > 0 && RootRuleAllowed is { Count: > 0 } allowed && allowed.TryGetValue(key, out int n) && 2 * n > allowed.Values.Max();
@@ -157,18 +156,18 @@ namespace BotTest.Game.AI.Search
         public readonly long LockOrder = Interlocked.Increment(ref _nextLockOrder);
         public readonly Dictionary<string, MctsNode> Children = new();
         public string Label = "";
-        /// <summary>Each child's move as named at this node (its own Label can belong to another parent after a transposition merge: seen
-        /// 2026-11-18, "change position of Bora" logged as "set Reinforcement of the Army", the move the merged node was first reached by).</summary>
+        /// <summary>Each child's move as named at this node (its own Label can belong to another parent after a
+        /// transposition merge).</summary>
         public Dictionary<string, string>? ChildLabels;
 
         /// <summary>At a search's root: every option key a line found offered there (call under this node's lock). A real option missing
         /// from it was never searched at all (SearchAtDecisions.NeverOffered).</summary>
         public HashSet<string>? Offered;
 
-        /// <summary>
-        /// At a search's root (our main phase and chain decisions): the lines that reached it, and per move the lines whose own move list
-        /// left it out, by why (call under this node's lock): the brain twin blocked it, a search rule filtered it, or the line's engine
-        /// didn't offer it at all. A move short of lines that most lines leave out can't get its lines by focus (user, 2026-11-25).
+        /// <summary> At a search's root (our main phase and chain decisions): the lines that reached it, and per
+        /// move the lines whose own move list left it out, by why (call under this node's lock): the brain twin
+        /// blocked it, a search rule filtered it, or the line's engine didn't offer it at all. A move short of
+        /// lines that most lines leave out can't get its lines by focus.
         /// </summary>
         public int RootArrivals;
         public Dictionary<string, (int Brain, int Rule, int Engine)>? Missing;
@@ -208,22 +207,21 @@ namespace BotTest.Game.AI.Search
         /// <summary>Steps into the line (tree nodes above it) when this node was filed as a position, or -1: a transposition only merges
         /// nodes at the same depth.</summary>
         public int Depth = -1;
-        /// <summary>The search start (root decision) whose lines first reached this node: transpositions only merge nodes of one start, so a
-        /// continued tree never mixes in lines from before the real game moved on (2026-11-17: after Charge resolved, an old "Charge, then
-        /// change position" node was merged under the new root, and its stale score and label stood in for the brain's Gorz summon).</summary>
+        /// <summary>The search start (root decision) whose lines first reached this node: transpositions only merge
+        /// nodes of one start, so a continued tree never mixes in lines from before the real game moved
+        /// on.</summary>
         public MctsNode? Origin;
         /// <summary>Its parent's visits when it was created: Available over the parent's visits since then is how often its answer was on offer.</summary>
         public int ParentVisitsAtCreation;
-        /// <summary>Our moves after this node to the end of our turn, as the first line that created it played them outside the tree (the
-        /// rollout): the log's best line goes on with them where the tree ends (user, 2026-11-20: "show the full line to end of turn").</summary>
+        /// <summary>Our moves after this node to the end of our turn, as the first line that created it played them
+        /// outside the tree (the rollout): the log's best line goes on with them where the tree ends.</summary>
         public List<string>? RolloutTail;
         public double Mean => Visits == 0 ? 0 : Total / Visits;
 
-        /// <summary>
-        /// Forgets the line counts and scores of this node and everything below it, keeping the moves, the brain's priors and holds. A kept
-        /// node's lines were played from an earlier decision: their values carry that line's costs from above this node (rule breaks, order
-        /// penalties) and that search's turn record, so they don't compare with this decision's own lines (user, 2026-11-24: "end the turn"
-        /// won on 1903 kept lines with no fresh one, and a lethal attack lost to MST on our own Torrential). Used when a decision searches.
+        /// <summary> Forgets the line counts and scores of this node and everything below it, keeping the moves,
+        /// the brain's priors and holds. A kept node's lines were played from an earlier decision: their values
+        /// carry that line's costs from above this node (rule breaks, order penalties) and that search's turn
+        /// record, so they don't compare with this decision's own lines. Used when a decision searches.
         /// </summary>
         public void ClearLines()
         {
@@ -254,19 +252,17 @@ namespace BotTest.Game.AI.Search
         public double StdErr => Visits < 2 ? 1 : Math.Sqrt(Math.Max(0, SumSq / Visits - Mean * Mean) / Visits);
 
         /// <summary>
-        /// What a line through this node reaches when we play it well: at our own decisions, the best well-explored answer's value (at
-        /// least <paramref name="minVisits"/> lines behind it), recursively; at theirs and where nothing is explored enough, the plain
-        /// average. The plain average punished every move with choices after it (manual games 2026-11-16: "end the turn", with
-        /// nothing to decide, scored exactly; "summon Bora" averaged every pick, chain and attack its lines tried, good and bad, so
-        /// a line worth 90 read as 76 and the bot ended turn after turn with a full hand).
+        /// What a line through this node reaches when we play it well: at our own decisions, the best
+        /// well-explored answer's value (at least <paramref name="minVisits"/> lines behind it), recursively; at
+        /// theirs and where nothing is explored enough, the plain average. The plain average punished every move
+        /// with choices after it.
         /// </summary>
         public double LineValue(int minVisits) => LineValue(minVisits, new Dictionary<MctsNode, double>(ReferenceEqualityComparer.Instance));
 
         /// <summary>
         /// While none of our follow-up choices here has its LineValueVisits yet (so the score is still the plain average over all of them,
         /// bad branches included): the best follow-up's mean among those with a few lines (UnexploredMinVisits). NaN once one has its
-        /// lines, or with no choice of ours to make. Seen 2026-11-19: "go to the Battle Phase" 1.3 below "end the turn" on 116 lines,
-        /// its "make no attack" branches in the average; "end the turn" has no follow-ups, so it settled at once and the search stopped.
+        /// lines, or with no choice of ours to make.
         /// </summary>
         public double UnexploredBest(int lineValueVisits)
         {
@@ -279,9 +275,9 @@ namespace BotTest.Game.AI.Search
             }
         }
 
-        // Memoised: transpositions make the tree a graph (two orders of the same play share a subtree), so an unmemoised walk
-        // revisits shared subtrees once per path, which blew up on a board with four set cards (seen 2026-11-16: the bot stopped
-        // answering after Jar of Greed). A node met again while its own value is being worked out answers its mean.
+        // Memoised: transpositions make the tree a graph (two orders of the same play share a subtree), so an
+        // unmemoised walk revisits shared subtrees once per path, which blew up on a board with four set cards. A
+        // node met again while its own value is being worked out answers its mean.
         private double LineValue(int minVisits, Dictionary<MctsNode, double> memo)
         {
             if (memo.TryGetValue(this, out double known))
@@ -292,18 +288,17 @@ namespace BotTest.Game.AI.Search
             {
                 if (ChildPlayer != 0 || Children.Count == 0)
                     return Mean;
-                // Only answers on offer nearly every time a line got here (LineValueAvailableShare): one that exists only after a lucky draw
-                // (Jar of Greed drawing Future Fusion) isn't ours to choose, and taking the best of those read every draw as the best one
-                // (seen 2026-11-19: Jar of Greed 62, setting Ryko 70 in another run, end the turn 41, by which draws came up).
+                // Only answers on offer nearly every time a line got here (LineValueAvailableShare): one that
+                // exists only after a lucky draw (Jar of Greed drawing Future Fusion) isn't ours to choose, and
+                // taking the best of those read every draw as the best one.
                 explored = Children.Values.Where(c => c.Visits >= minVisits &&
                     c.Available >= Mcts.LineValueAvailableShare * Math.Max(1, Visits - c.ParentVisitsAtCreation)).ToList();
             }
             if (explored.Count == 0)
             {
-                // None has its lines yet: the plain average would count every stupid branch our side of the lines tried deep down
-                // (user, 2026-11-19: "I don't want decisions penalised because the lines they draw play stupidly deep down the line";
-                // seen: every attack line went on into a Main Phase 2 Plaguespreader + Goyo, -2.5 each). Read it through the best
-                // follow-up with a few lines instead, one standard error down for its luck, never below the average.
+                // None has its lines yet: the plain average would count every stupid branch our side of the lines
+                // tried deep down. Read it through the best follow-up with a few lines instead, one standard error
+                // down for its luck, never below the average.
                 List<MctsNode> tried;
                 lock (Lock)
                     tried = Children.Values.Where(c => c.Visits >= Mcts.UnexploredMinVisits &&
@@ -318,9 +313,8 @@ namespace BotTest.Game.AI.Search
                 memo[this] = floor;
                 return floor;
             }
-            // Each follow-up one standard error down for its luck before taking the best, as with the unexplored ones above, never below the
-            // average: the best of many thin follow-ups is mostly the luckiest one (user, 2026-11-24, Dark Grepher's ~16 picks of 45-150 lines
-            // beat Armageddon Knight's few thick ones: the same play scored +3.43 over 1828 lines and +3.85 over 273 by when it was activated).
+            // Each follow-up one standard error down for its luck before taking the best, as with the unexplored
+            // ones above, never below the average: the best of many thin follow-ups is mostly the luckiest one.
             double best = double.NegativeInfinity;
             foreach (var child in explored)
                 best = Math.Max(best, child.LineValue(minVisits, memo) - Mcts.UnexploredErrors * child.StdErr);
@@ -350,11 +344,8 @@ namespace BotTest.Game.AI.Search
         public string Label { get; init; } = "";
 
         /// <summary>
-        /// The position every search of this tree measures its lines from: the first search's root, kept for the later decisions that
-        /// continue the tree. Each search used to measure from its own root, so a kept node mixed lines measured from two positions
-        /// (live 2026-11-24, Machina turn 3: "end the turn" kept +0.84 from the search before Gearframe's search added Machina Force,
-        /// which its lines counted as a gain; the next decision's lines, measured with Force already in hand, couldn't match it, and the
-        /// bot ended its turn without attacking). Set once (Mcts.CaptureLineStart).
+        /// The first search's root provides a common scoring baseline for all lines in the reused tree.
+        /// CaptureLineStart sets it once.
         /// </summary>
         internal Mcts.TreeBaseline? Baseline;
 
@@ -373,10 +364,9 @@ namespace BotTest.Game.AI.Search
             key.LastIndexOf('#') is int hash and >= 0 ? key[(hash + 1)..].Split(';').ToHashSet(StringComparer.Ordinal) : new HashSet<string>();
 
         /// <summary>
-        /// The decision with this key; else one on the same board whose lines were offered every answer the real game offers and more
-        /// (the engine and Omega disagree on an option now and then: seen 2026-11-17, a union's unequip offered in the lines right after
-        /// it equipped, never by Omega, and the next decision found no node: a DESYNC). The extra answers are never played: only the
-        /// real game's options are legal. The best-explored such node.
+        /// The decision with this key; else one on the same board whose lines were offered every answer
+        /// the real game offers and more (the engine and Omega disagree on an option now and then). The extra
+        /// answers are never played: only the real game's options are legal. The best-explored such node.
         /// </summary>
         /// <summary>
         /// For a DESYNC report: the filed decision closest to this key (the most key parts equal, the same kind of prompt), and which
@@ -434,11 +424,10 @@ namespace BotTest.Game.AI.Search
         public MctsNode? FindPosition(string strictKey) => _positions.TryGetValue(strictKey, out var node) ? node : null;
 
         /// <summary>
-        /// The way from an earlier decision of ours (<paramref name="from"/>) down to the decision with this key: whether the tree
-        /// reaches it, and on the way the first pick of theirs among more than one genuinely different card (its count), or 0
-        /// when every pick of theirs on the way had a single distinct answer (the plan accounted for it). User, 2026-11-13: "if
-        /// they target any card ... with an effect that had more than one valid target, this should also trigger a rebuild. If
-        /// they only have one valid target though, the planner should have accounted for that target ... and then continue."
+        /// The way from an earlier decision of ours (<paramref name="from"/>) down to the decision with
+        /// this key: whether the tree reaches it, and on the way the first pick of theirs among more than one
+        /// genuinely different card (its count), or 0 when every pick of theirs on the way had a single distinct
+        /// answer (the plan accounted for it).
         /// </summary>
         public (bool Reached, int OpenChoice) TheirChoicesOnTheWay(MctsNode from, string key)
         {
@@ -473,11 +462,9 @@ namespace BotTest.Game.AI.Search
         public int Decisions => _decisions.Count;
     }
 
-    /// <summary>
-    /// Conventional Monte Carlo tree search over our turn and their whole reply (user, 2026-11-11: "a conventional mcts",
-    /// long combos the brain can't see, "scored by the brain's rules about what cards are good"). Each iteration deals a
-    /// fresh guess at the hidden cards (our deck order and draws, their hand, sets and deck from the deck read: information-set
-    /// MCTS), rebuilds the position in the engine, then:
+    /// <summary> Conventional Monte Carlo tree search over our turn and their whole reply. Each iteration deals a
+    /// fresh guess at the hidden cards (our deck order and draws, their hand, sets and deck from the deck read:
+    /// information-set MCTS), rebuilds the position in the engine, then:
     ///  1. selects down the tree by UCB, at every decision of the horizon (ours maximise the score, theirs minimise it),
     ///     our brain's own pick getting a fading bonus (progressive bias), card picks with many answers widening slowly;
     ///  2. expands one new node;
@@ -498,8 +485,8 @@ namespace BotTest.Game.AI.Search
         /// <summary>The engine turn the root's decision is in: our turn, or theirs for a root in their turn.</summary>
         private int RootTurn => FromTurnStart?.RebuiltTurn ?? SearchTurn;
 
-        /// <summary>Lines stop when this turn begins: after their reply to our turn (Horizon), or, for a root in their turn, after our next
-        /// turn (user, 2026-11-18: "it should check until the end of its own turn").</summary>
+        /// <summary>Lines stop when this turn begins: after their reply to our turn (Horizon), or, for a root in
+        /// their turn, after our next turn.</summary>
         private int StopTurn => FromTurnStart is { Ours: false } ? SearchTurn + 1 : SearchTurn + _settings.Horizon;
 
         /// <summary>
@@ -511,11 +498,10 @@ namespace BotTest.Game.AI.Search
         /// <summary>The root decision's key (DecisionKey with its options) for a search from the turn's start.</summary>
         public string? RootKey { get; init; }
 
-        /// <summary>
-        /// The real decision's option keys, for a search that replays to it (Replay, FromTurnStart). The replayed game can put a card in
-        /// another zone than the real one, and a field card's key holds its zone: at the root such an option is filed under the real key
-        /// (SearchActions.ToLiveKeys), or it gets no lines and loses by default (user, 2026-11-24: Brain Control's Card Trooper in M4 never
-        /// searched as a tribute, Machina Fortress tributed instead).
+        /// <summary> The real decision's option keys, for a search that replays to it (Replay, FromTurnStart). The
+        /// replayed game can put a card in another zone than the real one, and a field card's key holds its zone:
+        /// at the root such an option is filed under the real key (SearchActions.ToLiveKeys), or it gets no lines
+        /// and loses by default.
         /// </summary>
         public IReadOnlyCollection<string>? LiveRootKeys { get; init; }
 
@@ -544,10 +530,8 @@ namespace BotTest.Game.AI.Search
             return min >= cards.Length ? 1 : distinct;
         }
 
-        /// <summary>
-        /// How many genuinely different answers a card pick has: each pick by its card(s) alone, without where they are, so two
-        /// copies of the same card count once (user, 2026-11-13: Jinzo - Returner with two Jinzo in the graveyard "has to bring
-        /// back one, but it makes no difference which"). A "cancel" isn't a card.
+        /// <summary> How many genuinely different answers a card pick has: each pick by its card(s) alone, without
+        /// where they are, so two copies of the same card count once. A "cancel" isn't a card.
         /// </summary>
         private static int DistinctTargets(IEnumerable<string> keys) =>
             keys.Where(k => k.StartsWith("card:") || k.StartsWith("cards:"))
@@ -561,7 +545,7 @@ namespace BotTest.Game.AI.Search
         public static long HoldsCharged;
         /// <summary>Held moves that matched an answer on offer at a tree node (for the bench).</summary>
         public static long HoldsMatched;
-        // (CSV S5's clear-the-way bonus was dropped, user 2026-11-16: the exposure already rewards clearing their set cards first.)
+
 
         /// <summary>Lines that met a position another order of moves had reached (transpositions), for the bench and the log.</summary>
         public static long Transpositions;
@@ -622,17 +606,14 @@ namespace BotTest.Game.AI.Search
         /// <summary>The deck's strong suggestions: a cost (card units) when the step at this index goes against one.</summary>
         public Func<IReadOnlyList<PlanStep>, int, IReadOnlyList<string>, SideSummary, double>? Suggestions { get; init; }
 
-        /// <summary>
-        /// A routine the brain's move starts (user, 2026-11-13: "score routines on the engine. *everything* should be tested and
-        /// scored in-engine"): lines through <c>RootKey</c> follow its remaining main / battle steps while they're on offer
-        /// (then the brain), so that move's score is the routine's outcome and it's weighed against every other move as usual.
+        /// <summary> A routine the brain's move starts: lines through <c>RootKey</c> follow its remaining main /
+        /// battle steps while they're on offer (then the brain), so that move's score is the routine's outcome and
+        /// it's weighed against every other move as usual.
         /// </summary>
         public (string RootKey, IReadOnlyList<PlanStep> Steps, Func<PlanStep, IReadOnlyCollection<string>, string?> Match)? Routine { get; init; }
 
-        /// <summary>
-        /// Whether a root move is settled (its lines, score, lines average and error, 0-1): it gets no more lines while another move isn't
-        /// (user, 2026-11-24: set Icarus Attack took 1485 lines on a score settled long before, while Reinforcement of the Army, the
-        /// right play, got 174). Null: no move is set aside (the bench).
+        /// <summary> Whether a root move is settled (its lines, score, lines average and error, 0-1): it gets no
+        /// more lines while another move isn't. Null: no move is set aside (the bench).
         /// </summary>
         public Func<int, double, double, double, bool>? RootSettled { get; init; }
 
@@ -645,11 +626,10 @@ namespace BotTest.Game.AI.Search
         /// <summary>Most set plans offered under the set window (every combination of the settable spells/traps fits well below it).</summary>
         private const int MaxSetPlans = 128;
 
-        /// <summary>
-        /// The set plans under the set window: every combination of the spell/trap sets on offer (copies of a card counted), at least
-        /// one card, no more than the free zones, with every always-set card in it (user, 2026-11-24: "it should choose all the sets it
-        /// wants to make ... then execute them in a random order"). Each plan is one move; its risk (Heavy Storm on the turn's sets,
-        /// single removal, Icarus Attack) is scored by the lines.
+        /// <summary> The set plans under the set window: every combination of the spell/trap sets on offer (copies
+        /// of a card counted), at least one card, no more than the free zones, with every always-set card in it.
+        /// Each plan is one move; its risk (Heavy Storm on the turn's sets, single removal, Icarus Attack) is
+        /// scored by the lines.
         /// </summary>
         private static List<Option> SetPlans(IdleCmdData idle, List<Option> spellSets, int room)
         {
@@ -659,14 +639,14 @@ namespace BotTest.Game.AI.Search
             {
                 string key = $"{(int)MainAction.SetSpell}:{SearchActions.CardKey(card)}";
                 if (byKey.ContainsKey(key) && card.ActionIndex != null && card.ActionIndex.Length > (int)MainAction.SetSpell)
-                    copies[key] = copies.GetValueOrDefault(key) + 1;
+                    copies[key] = SearchHost.Is(card.ID, CardId.IcarusAttack) ? 1 : copies.GetValueOrDefault(key) + 1;
             }
             foreach (var option in spellSets)
                 copies.TryAdd(option.Key, 1);
             var keys = copies.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
             var mandatory = spellSets.Where(o => o.MandatoryReason != null).Select(o => o.Key).ToHashSet();
-            // Every copy of an always-set card is in the plan (2026-11-24: one of two Jars of Greed was set, the other kept in hand);
-            // with more copies than free zones, the plan fills the zones with always-set cards only.
+            // Every copy of an always-set card is in the plan; with more copies than free zones, the plan fills the
+            // zones with always-set cards only.
             int mandatoryCopies = mandatory.Sum(m => copies.GetValueOrDefault(m));
             var plans = new List<Option>();
             var chosen = new List<string>();
@@ -703,10 +683,9 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         public ReplayScript? Replay { get; init; }
 
-        /// <summary>
-        /// Our field effects already used this turn, as "official id:effect description" (the rebuilt cards forgot their once-per-turn
-        /// counts): not offered again at our main decisions and chain windows. By effect, not by card (seen 2026-11-15: Gearframe's
-        /// summon trigger used hid its equip effect). Null: the older per-card list (usedThisTurn).
+        /// <summary> Our field effects already used this turn, as "official id:effect description" (the rebuilt
+        /// cards forgot their once-per-turn counts): not offered again at our main decisions and chain windows. By
+        /// effect, not by card. Null: the older per-card list (usedThisTurn).
         /// </summary>
         public IReadOnlyCollection<string>? UsedEffects { get; init; }
 
@@ -901,8 +880,8 @@ namespace BotTest.Game.AI.Search
                 }
             }
 
-            // Dedicated threads, not the thread pool: live, the pool is busy with the bot's own blocking server calls and hands
-            // out workers slowly (seen 2026-11-10: about 6 lines in 2-4 s instead of hundreds in 1 s).
+            // Dedicated threads, not the thread pool: live, the pool is busy with the bot's own blocking server
+            // calls and hands out workers slowly.
             var workers = Enumerable.Range(0, threads).Select(t => new Thread(() =>
             {
                 try { Work(t); }
@@ -915,8 +894,8 @@ namespace BotTest.Game.AI.Search
             }) { IsBackground = true, Name = $"mcts {t}", Priority = priority }).ToList();
             foreach (var worker in workers)
                 worker.Start();
-            // Watchdog (2026-11-17: bots went silent mid-decision until the server gave up): a thread still busy WatchdogGraceMs past the
-            // budget is stuck in one line; it's reported (where its line was) and left behind, and the search returns what it has.
+            // Watchdog: a thread still busy WatchdogGraceMs past the budget is stuck in one line; it's reported
+            // (where its line was) and left behind, and the search returns what it has.
             var grace = TimeSpan.FromMilliseconds(WatchdogGraceMs);
             var hardStop = _settings.BudgetMs > 0 ? deadline + grace : TimeSpan.MaxValue;
             var cancellationStop = TimeSpan.MaxValue;
@@ -1171,9 +1150,9 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         private List<LineStepStat> ScoredLine(string firstKey)
         {
-            // To the end of our turn (user, 2026-11-20: "show the full line to end of turn ... they get very uncertain but that's fine"):
-            // every tree step with lines behind it (the settled pick where one has MinPlanVisits, else the most-visited answer), then,
-            // where the tree ends, the brain's own play to the turn's end in the line that made the last tree step (its RolloutTail).
+            // To the end of our turn: every tree step with lines behind it (the settled pick where one has
+            // MinPlanVisits, else the most-visited answer), then, where the tree ends, the brain's own play to the
+            // turn's end in the line that made the last tree step (its RolloutTail).
             var steps = new List<LineStepStat>();
             var seen = new HashSet<MctsNode>(ReferenceEqualityComparer.Instance);
             var node = _start;
@@ -1312,7 +1291,7 @@ namespace BotTest.Game.AI.Search
             var steps = new List<PlanStep>();
             double penalty = 0;
             int previousBattles = host.SurvivingAttackers.Count;
-            // The score breakdown of this line (card units, by name; user, 2026-11-20): Cost records a named part of penalty (a cost
+            // The score breakdown of this line (card units, by name): Cost records a named part of penalty (a cost
             // positive, a bonus negative); what penalty holds beyond them shows as one "other" part.
             var lineParts = new Dictionary<string, double>();
             double namedPenalty = 0;
@@ -1403,14 +1382,15 @@ namespace BotTest.Game.AI.Search
                     penalty += tally.OnOurPick(destroyPick, packet, note);
             }
 
-            // Overexposure along the line (user, 2026-11-15: part of the score): Torrential at each of our summons, Mirror Force at
-            // each of our attacks (the worst point of each: they spring it then), Heavy Storm on our sets as the turn ends.
-            // Peaks start below any value: an exposure is negative when we threaten lethal and the trap they must spend costs them more than
-            // it takes (BoardEvaluator.Floor); a line that never met one counts 0 (Peak below).
+            // Overexposure along the line: Torrential at each of our summons, Mirror Force at each of our attacks
+            // (the worst point of each: they spring it then), Heavy Storm on our sets as the turn ends. Peaks start
+            // below any value: an exposure is negative when we threaten lethal and the trap they must spend costs
+            // them more than it takes (BoardEvaluator.Floor); a line that never met one counts 0 (Peak below).
             double peakTorrential = double.NegativeInfinity, peakMirror = double.NegativeInfinity, heavyExposure = 0,
                 peakSpot = double.NegativeInfinity, peakIcarus = double.NegativeInfinity;
-            // The same peaks without monsters of theirs we control (C1, user 2026-11-16): used when those all went back (or died) by the end
-            // of our turn, i.e. borrowed ones (Brain Control). One still ours as the turn ends (Goyo's) counts.
+            // The same peaks without monsters of theirs we control (C1): used when those all went back (or died) by
+            // the end of our turn, i.e. borrowed ones (Brain Control). One still ours as the turn ends (Goyo's)
+            // counts.
             double ownTorrential = double.NegativeInfinity, ownMirror = double.NegativeInfinity, ownSpot = double.NegativeInfinity, ownIcarus = double.NegativeInfinity;
             bool sawForeign = false;
             SideSummary Own(SideSummary o)
@@ -1432,7 +1412,7 @@ namespace BotTest.Game.AI.Search
             int ourMonsters = -1, ourSpells = -1, drawsAtRoot = 0;
             int OurCards() => host.Summary(0).HandCodes.Count(code => code != SearchView.InertCard) +
                 host.CountIn(0, SearchPosition.LocMZone) + host.CountIn(0, SearchPosition.LocSZone);
-            int ourCardsAtRoot = -1; // CSV S15: a won line's cards spent
+            int ourCardsAtRoot = -1; // a won line's cards spent
             var main2Codes = new List<int>(_view.Main2Summoned); // our Main Phase 2 summons (the real turn's, then the line's)
             IReadOnlyCollection<int> activatedInTurn = Array.Empty<int>(); // as our turn ended: the cards we activated in it
             bool lylaEffectUsed = false; // as our turn ended: Lyla's Main Phase destroy used in it (the line's, or the real turn's before a direct rebuild)
@@ -1463,11 +1443,9 @@ namespace BotTest.Game.AI.Search
                 // Our monsters that turned up in our Main Phase 2: out of our clock (SearchView.Main2Summoned).
                 if (host.Turn == SearchTurn)
                 {
-                    var codesNow = host.MonsterCodes(0); // not the whole side summary (its hand, graveyard and deck reads): line-time audit 2026-11-25
-                    // (The duel's first turn counts as Main Phase 2: no battle possible; user, 2026-11-18.)
-                    // (A direct rebuild of a decision after our Battle Phase plays our Main Phase 2 as a Main Phase 1 with the Battle Phase
-                    // blocked: SearchMoveRules.RealPhase. Live 2026-11-27, Blackwing Hybrid #025: the line's Vayu synchro in Main Phase 2
-                    // kept its full board value.)
+                    var codesNow = host.MonsterCodes(0); // not the whole side summary (its hand, graveyard and deck reads): line-time audit
+                    // Track post-battle additions using the real phase, including rebuilt Main Phase 2 positions.
+                    // The duel's first turn counts too because it has no Battle Phase.
                     if ((MoveRules.RealPhase(host) == (int)DuelPhase.Main2 || _view.FirstTurnOfDuel && host.Phase == (int)DuelPhase.Main1) && lastOwnCodes != null)
                     {
                         var before = lastOwnCodes.ToList();
@@ -1644,9 +1622,9 @@ namespace BotTest.Game.AI.Search
                                         Answer(host, prompt, replayed);
                                         continue;
                                     }
-                                    // A pick Omega asked one card at a time (select / unselect) and the engine all at once (a sum: Machina Fortress's
-                                    // discard; seen 2026-11-18 live, "pick Machina Fortress, SelectUnselectCard, not on offer at SelectSum"): the run
-                                    // of one-card answers as the sum's cards.
+                                    // A pick Omega asked one card at a time (select / unselect) and the engine all
+                                    // at once (a sum: Machina Fortress's discard): the run of one-card answers as
+                                    // the sum's cards.
                                     if (prompt.Data is SelectSumData sum && step.State == BotState.SelectUnselectCard &&
                                         ReplayKeys.SumPacket(sum, replay.Ours.Skip(replayNext).ToList(), out int sumSteps) is { } summed)
                                     {
@@ -1790,9 +1768,9 @@ namespace BotTest.Game.AI.Search
                          // A yes/no a rule answers (one answer in the lines) is still the root when it's the live decision: its lines count.
                          node == _start && YesNoLegalKeys(prompt) != null)))
                     {
-                        // One kind of prompt per node (seen 2026-11-18: a Main Phase search continued from a node that also held the "yes" / "no"
-                        // of Armageddon Knight's trigger, and listed "no" among its moves): a line meeting another kind of prompt (or the other
-                        // player's) at a node that already has answers goes on in a sub-node for that kind ("@" key, never a move).
+                        // One kind of prompt per node: a line meeting another kind of prompt (or the other
+                        // player's) at a node that already has answers goes on in a sub-node for that kind ("@"
+                        // key, never a move).
                         MctsNode? kindNode = null;
                         lock (node.Lock)
                             if (node != _start && node.Children.Count > 0 && (node.ChildState != prompt.State || node.ChildPlayer != prompt.Player))
@@ -1819,10 +1797,10 @@ namespace BotTest.Game.AI.Search
                                 ? SearchActions.IdleOptionKeys(idle)
                                 : options.Select(o => o.Key);
                             string decision = DecisionKey.Of(prompt.State, host.Summary(0), host.Summary(1), legalKeys);
-                            // A transposition (user, 2026-11-15: "the same moves in a different order"): this board and these answers were
-                            // reached by another order of moves this turn. The line carries on in that node, so both orders share what
-                            // follows (one position, one score below the meeting point). Each line's own costs (order penalties, broken
-                            // holds) stay with the moves it made above it.
+                            // A transposition: this board and these answers were reached by another order of moves
+                            // this turn. The line carries on in that node, so both orders share what follows (one
+                            // position, one score below the meeting point). Each line's own costs (order penalties,
+                            // broken holds) stay with the moves it made above it.
 
                             // The same legal prompt can have different search choices after entering the set window.
                             string strictPosition = decision + "#" + host.Fingerprint() + "#" + (setWindowChosen ? "set" : "") + (PlanDone() ? "plan" : "") + (positionWindowPhase == host.Turn * 0x10000 + host.Phase ? "pos" : "");
@@ -1849,8 +1827,9 @@ namespace BotTest.Game.AI.Search
                                             same.Visits += node.Visits;
                                             same.Total += node.Total;
                                             same.SumSq += node.SumSq;
-                                            // Moved, not copied: a node with more than one parent (merged into before) was merged again from
-                                            // the next parent, and its lines counted twice each time (seen 2026-11-16: a node's score of 10^20).
+                                            // Moved, not copied: a node with more than one parent (merged into
+                                            // before) was merged again from the next parent, and its lines counted
+                                            // twice each time.
                                             node.Visits = 0;
                                             node.Total = 0;
                                             node.SumSq = 0;
@@ -1871,8 +1850,8 @@ namespace BotTest.Game.AI.Search
                                 _tree.RegisterPosition(strictPosition, node);
                             }
                         }
-                        // From the turn's start, our other decisions (chain windows, picks, yes/no, positions) are filed too: the next real
-                        // prompt of the turn continues the search from its node (user, 2026-11-18: reuse the replayed turn across decisions).
+                        // From the turn's start, our other decisions (chain windows, picks, yes/no, positions) are
+                        // filed too: the next real prompt of the turn continues the search from its node.
                         else if (ours && FromTurnStart != null)
                         {
                             node.Origin ??= _start;
@@ -2023,9 +2002,8 @@ namespace BotTest.Game.AI.Search
                         Answer(host, prompt, selectedOption.Packet);
                         continue;
                     }
-                    // Before our decision the rebuilt turn only replays phases the real turn has already had (Draw, Standby):
-                    // nobody uses anything optional there, or the position would change before we decide (seen 2026-11-10: our
-                    // set Jar of Greed and their traps fired in the replayed Standby Phase).
+                    // Before our decision the rebuilt turn only replays phases the real turn has already had (Draw,
+                    // Standby): nobody uses anything optional there, or the position would change before we decide.
                     if (!rootReached && Passive(prompt) is { } pass)
                     {
                         Answer(host, prompt, pass);
@@ -2146,12 +2124,12 @@ namespace BotTest.Game.AI.Search
                 (peakTorrential, peakMirror, peakSpot, peakIcarus) = (ownTorrential, ownMirror, ownSpot, ownIcarus);
             static double Peak(double p) => double.IsNegativeInfinity(p) ? 0 : p;
             (peakTorrential, peakMirror, peakSpot, peakIcarus) = (Peak(peakTorrential), Peak(peakMirror), Peak(peakSpot), Peak(peakIcarus));
-            // How much each exposure is feared in this strategic state (StateTuning; Desperate: none, user 2026-11-24: "It should however
-            // remove the fear of heavy storm and traps"). The sitting duck (their next attacker) stays.
+            // How much each exposure is feared in this strategic state (StateTuning; Desperate: none). The sitting
+            // duck (their next attacker) stays.
             (peakTorrential, peakMirror, heavyExposure, peakSpot, peakIcarus) = (peakTorrential * TorrentialFear, peakMirror * MirrorForceFear,
                 heavyExposure * HeavyStormFear, peakSpot * SingleRemovalFear, peakIcarus * IcarusFear);
-            // A monster we took from them (Goyo Guardian, Brain Control) cost us nothing: no sitting duck for it, as exposures are net of what
-            // they cost us (user, 2026-11-27: Goyo's take of Mist Wurm scored ~0.9 below declining it, all from its sitting duck).
+            // A monster we took from them (Goyo Guardian, Brain Control) cost us nothing: no sitting duck for it,
+            // as exposures are net of what they cost us.
             double sittingDuck = turnEnd is { } atEnd ? _evaluator.SittingDuckExposure(ownedAtTurnEnd ?? atEnd.Ours, atEnd.Theirs, lylaEffectUsed) : 0;
             double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck;
             if (Math.Abs(exposure) > 0.05)
@@ -2215,6 +2193,18 @@ namespace BotTest.Game.AI.Search
                 }
                 parts[BoardEvaluator.OurAdvantageDelta] = ourAdvantage;
                 parts[BoardEvaluator.TheirAdvantageDelta] = theirAdvantage;
+                void CardAdvantage(string parent, SideSummary before, SideSummary after, int player, double sign)
+                {
+                    string prefix = parent + BoardEvaluator.SubPart + "By card" + BoardEvaluator.SubPart;
+                    _evaluator.AdvantageByCard(before, player, start.Pressuring, (label, value) => Add(prefix + label, -sign * value * weight));
+                    _evaluator.AdvantageByCard(after, player, start.Pressuring, (label, value) => Add(prefix + label, sign * value * weight));
+                }
+                CardAdvantage(BoardEvaluator.OurAdvantageDelta, start.Ours, endOurs, 0, 1);
+                CardAdvantage(BoardEvaluator.TheirAdvantageDelta, start.Theirs, endTheirs, 1, -1);
+                for (int i = start.OpponentNormalDraws; i < normalDraws.Count; i++)
+                    Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "By card" + BoardEvaluator.SubPart +
+                        "Normal draws excluded" + BoardEvaluator.SubPart + OmegaBotWrapper.Logging.CardNames.GetWithId(normalDraws[i]),
+                        _evaluator.HandCardValue(normalDraws[i], 1) * weight);
                 Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Hand count", ourHand * weight);
                 Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Hand value adjustment", ourHandAdjustment * weight);
                 Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Non-token monsters", BoardEvaluator.MonsterCardValue * ourMonstersDelta * weight);
@@ -2353,8 +2343,9 @@ namespace BotTest.Game.AI.Search
                             (focused, focusOption) = (child, option);
                     best = focusOption;
                 }
-                // Our brain's own answer gets its LineValueVisits first, so a move with many follow-up choices (Armageddon Knight's
-                // send) is read through a good follow-up instead of the average of every pick tried (user, 2026-11-24).
+                // Our brain's own answer gets its LineValueVisits first, so a move with many follow-up choices
+                // (Armageddon Knight's send) is read through a good follow-up instead of the average of every pick
+                // tried.
                 if (best == null && player == 0 && node.PriorKey != null &&
                     node.Children.TryGetValue(node.PriorKey, out var priorChild) && priorChild.Visits < LineValueVisits &&
                     options.FirstOrDefault(o => o.Key == node.PriorKey) is { } priorOption)
@@ -2387,12 +2378,11 @@ namespace BotTest.Game.AI.Search
             return (chosen, chosenKey, false, loss);
         }
 
-        /// <summary>
-        /// The root moves' scores (LineValue, as the verdict reads them), for choosing which root move the next line tries: by its lines
-        /// average a move with many follow-ups looks as bad as its unexplored ones and gets starved (user, 2026-11-24: Reinforcement of
-        /// the Army, lines average -1.14 against set Icarus Attack's +0.12, score -0.15 against +0.12). Each is worked out again once its
-        /// lines have grown by a tenth (at least ScoreRefreshLines), outside every lock (the walk locks each node it visits). And the
-        /// settled moves (RootSettled), set aside while any other move on offer isn't settled; null when none is set aside.
+        /// <summary> The root moves' scores (LineValue, as the verdict reads them), for choosing which root move
+        /// the next line tries: by its lines average a move with many follow-ups looks as bad as its unexplored
+        /// ones and gets starved. Each is worked out again once its lines have grown by a tenth (at least
+        /// ScoreRefreshLines), outside every lock (the walk locks each node it visits). And the settled moves
+        /// (RootSettled), set aside while any other move on offer isn't settled; null when none is set aside.
         /// </summary>
         private (Dictionary<string, double>? Scores, HashSet<string>? Settled) RootScores(List<Option> options)
         {
@@ -2434,11 +2424,10 @@ namespace BotTest.Game.AI.Search
         /// <summary>How many refused answers the rollout takes out and asks our brain again about before it falls back.</summary>
         private const int MaxBrainRetries = 8;
 
-        /// <summary>
-        /// Our brain's answer among the search's moves. A refused answer is taken out of the brain's options and it's asked again (user,
-        /// 2026-11-24: "refused moves shouldn't go straight into fallback, they should just remove that option and try again"); seen: the
-        /// brain's "Substitoad to defence", refused by the position-change timing rule, fell back to "end the turn" and Caius never attacked.
-        /// Returns the matched move (null: the caller falls back), the brain's last answer and the refused ones (hex, for the trace).
+        /// <summary> Our brain's answer among the search's moves. A refused answer is taken out of the brain's
+        /// options and it's asked again; seen: the brain's "Substitoad to defence", refused by the position-change
+        /// timing rule, fell back to "end the turn" and Caius never attacked. Returns the matched move (null: the
+        /// caller falls back), the brain's last answer and the refused ones (hex, for the trace).
         /// </summary>
         private static (Option? Proposed, byte[] Packet, List<string> Refused) AskAgainIfRefused(SearchBrain brain, Prompt prompt, List<Option> legal, byte[] packet)
         {
@@ -2457,8 +2446,9 @@ namespace BotTest.Game.AI.Search
             return (proposed, packet, refused);
         }
 
-        /// <summary>A face-up monster's position change in a Main Phase: it opens the position window (SearchMoveRules.Allowed). So does
-        /// Sirocco's boost in Main Phase 1: the last step before the battle (user, 2026-11-25).</summary>
+        /// <summary>A face-up monster's position change in a Main Phase: it opens the position window
+        /// (SearchMoveRules.Allowed). So does Sirocco's boost in Main Phase 1: the last step before the
+        /// battle.</summary>
         private static bool OpensPositionWindow(Prompt prompt, byte[] packet, DuelHost host)
         {
             if (prompt.Player != 0 || prompt.Data is not IdleCmdData idle || host.Phase is not ((int)DuelPhase.Main1 or (int)DuelPhase.Main2) || packet.Length < 4)
@@ -2584,10 +2574,8 @@ namespace BotTest.Game.AI.Search
 
         // ---------------------------------------------------------------- reporting
 
-        /// <summary>
-        /// Fewest lines behind a step of a line (a pick, or a later move in the logged line): the same bar as the move the search
-        /// plays (DeckBotBrain.MinPlayLines). Fewer: the line stops there (user, 2026-11-13: "so that we never go through
-        /// lower-confidence sections"; a 3-line "end the turn" after Lyla's summon skipped her effect).
+        /// <summary> Fewest lines behind a step of a line (a pick, or a later move in the logged line): the same
+        /// bar as the move the search plays (DeckBotBrain.MinPlayLines). Fewer: the line stops there.
         /// </summary>
         [Tunable("Fewest lines behind a step of a line (a pick, or a later move in the logged line): the same bar as the move the search plays (DeckBotBrain.MinPlayLines). Fewer: the line stops there (user, 2026-11-13: \"so that we never go through lower-confidence sections\"; a 3-line \"end the turn\" after Lyla's summon skipped her effect).", Section = "Search")]
         private static readonly Tuned<int> MinPlanVisits = new(20);
@@ -2609,10 +2597,8 @@ namespace BotTest.Game.AI.Search
             return sumForPick ? WithoutCancel(mine) == WithoutCancel(key) : mine == key || WithoutGraveOrder(mine) == WithoutGraveOrder(key);
         }
 
-        /// <summary>
-        /// A decision key with its answers' graveyard places dropped ("card:7391468@1.16.10" to "card:7391468@1.16") and the answers sorted: a
-        /// line's graveyard fills in its own order (live 2026-11-25, Machina #116: D.D. Crow's banish pick from their graveyard never matched
-        /// the live one, the same 11 cards at other places, so no line reached it and the brain answered: "no recorded answer").
+        /// <summary> A decision key with its answers' graveyard places dropped ("card:7391468@1.16.10" to
+        /// "card:7391468@1.16") and the answers sorted: a line's graveyard fills in its own order.
         /// </summary>
         private static string WithoutGraveOrder(string key)
         {
@@ -2630,16 +2616,14 @@ namespace BotTest.Game.AI.Search
 
         private IEnumerable<string> ReplayOptionKeys(Prompt prompt, DuelHost host, Random rng) =>
             prompt.Data is SelectChainData chain ? SearchActions.ChainOptionKeys(chain)
-                // Main phase and battle: every legal move, as the live root key lists them (the rule gate keys them so), not the lines'
-                // rule-filtered ones (DuelSim 2026-11-26: the gate's checks at main-phase prompts never reached the root, "no recorded answer").
+                // Main phase and battle: every legal move, as the live root key lists them (the rule gate keys them
+                // so), not the lines' rule-filtered ones.
                 : prompt.Data is IdleCmdData idle ? SearchActions.IdleOptionKeys(idle)
                 : prompt.Data is BattleCmdData battle ? SearchActions.Battle(battle).Select(c => c.Key)
                 : YesNoLegalKeys(prompt) ?? RawPickKeys(prompt) ?? OptionsFor(prompt, true, rng, host)?.Select(option => option.Key) ?? Enumerable.Empty<string>();
 
-        /// <summary>
-        /// A card pick's every legal answer, as the live root key lists them (DeckBotBrain.TurnStartPickAsync), not the lines' rule-filtered
-        /// ones (live 2026-11-25, Machina #116: D.D. Crow's allowed targets left the lines one card of the eleven on offer live, so the root
-        /// never matched: "no recorded answer").
+        /// <summary> A card pick's every legal answer, as the live root key lists them
+        /// (DeckBotBrain.TurnStartPickAsync), not the lines' rule-filtered ones.
         /// </summary>
         private static IEnumerable<string>? RawPickKeys(Prompt prompt) => prompt.Data switch
         {
@@ -2654,11 +2638,9 @@ namespace BotTest.Game.AI.Search
             _ => null,
         };
 
-        /// <summary>
-        /// A yes/no's legal answers for its decision key: both, even when a rule leaves the lines one (EffectAnswer). The live decision is
-        /// keyed on both (live 2026-11-24: Machina Gearframe's search trigger, forced "yes" in the lines by ActivateOnSummon, never matched
-        /// the live "yes;no", so no line reached it, the replay declined the trigger and missed: a PLAN GAP). Null for other prompts and
-        /// "attack directly?" (one answer, never searched live).
+        /// <summary> A yes/no's legal answers for its decision key: both, even when a rule leaves the lines one
+        /// (EffectAnswer). The live decision is keyed on both. Null for other prompts and "attack directly?" (one
+        /// answer, never searched live).
         /// </summary>
         internal static IEnumerable<string>? YesNoLegalKeys(Prompt prompt) =>
             prompt.Data is SelectEffectYnData || prompt.Data is SelectYesNoData { Description: not 31 } ? YesNoKeys : null;
@@ -2823,9 +2805,7 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary>The "do nothing" answer to an optional prompt (no chain, don't use the effect), or null when it must be answered.</summary>
-        /// <summary>
-        /// The same kind of prompt for a replay: a card pick is one whichever pick prompt asks it (seen 2026-11-17: Substitoad's tribute was a
-        /// SelectCard on Omega and a SelectUnselectCard in the search's engine, and every mid-chain replay after it missed).
+        /// <summary> The same kind of prompt for a replay: a card pick is one whichever pick prompt asks it.
         /// </summary>
         internal static bool SameKind(BotState a, BotState b) =>
             a == b || IsPick(a) && IsPick(b);
@@ -2850,13 +2830,13 @@ namespace BotTest.Game.AI.Search
         /// ended with their LP at 0 within our turn, and the first step that wasn't on offer (with its line count).</summary>
         internal sealed record LineCheck(int Lines, int Completed, int Lethal, string? Broke, int BrokeLines);
 
-        /// <summary>
-        /// Plays a plan out on the engine before it's adopted (user, 2026-11-12: "test it in engine before committing all the
-        /// plays"): from this decision, our main / battle steps in order (the first one included), the picks between them by
-        /// our brain, the rest of our turn by our brain; they pass every chance to respond (whether they can stop it is the
-        /// push roll's question, not this one). Checks that each step is actually on offer when its turn comes (the rules
-        /// engine knows what the brain's arithmetic doesn't: Lyla in defence after her effect can't attack) and, for a lethal
-        /// plan, that their LP really reach 0. <paramref name="match"/> finds a step's live option among the offered keys.
+        /// <summary> Plays a plan out on the engine before it's adopted: from this decision, our main / battle
+        /// steps in order (the first one included), the picks between them by our brain, the rest of our turn by
+        /// our brain; they pass every chance to respond (whether they can stop it is the push roll's question, not
+        /// this one). Checks that each step is actually on offer when its turn comes (the rules engine knows what
+        /// the brain's arithmetic doesn't: Lyla in defence after her effect can't attack) and, for a lethal plan,
+        /// that their LP really reach 0. <paramref name="match"/> finds a step's live option among the offered
+        /// keys.
         /// </summary>
         public LineCheck CheckLine(IReadOnlyList<PlanStep> steps, Func<PlanStep, IReadOnlyCollection<string>, string?> match, int lines, int seed)
         {
@@ -2989,8 +2969,8 @@ namespace BotTest.Game.AI.Search
         [Tunable("Most answers to one multi-card selection listed at once (the rest are sampled afresh per line).", Section = "Search")]
         private static readonly Tuned<int> MaxPickOptions = new(64);
 
-        /// <summary>Most cards a pick may offer and still be a decision of the tree (was 12; user, 2026-11-15: "this should be unlimited,
-        /// or like 80 or fewer if a limit is truly needed"). Several-card picks are sampled (MaxPickOptions).</summary>
+        /// <summary>Most cards a pick may offer and still be a decision of the tree. Several-card picks are sampled
+        /// (MaxPickOptions).</summary>
         [Tunable("Most cards a pick may offer and still be a decision of the tree (was 12; user, 2026-11-15: \"this should be unlimited, or like 80 or fewer if a limit is truly needed\"). Several-card picks are sampled (MaxPickOptions).", Section = "Search")]
         private static readonly Tuned<int> MaxTreePickCards = new(80);
 
@@ -3043,8 +3023,8 @@ namespace BotTest.Game.AI.Search
                     return SearchActions.Battle(battle)
                         .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, c, host))
                         .Select(c => new Option(c.Key, c.Label, SearchActions.Packet(c.Response))).ToList();
-                // Card picks, single or several (Brionac's discards and targets). No "cancel" for an attack target: whether to
-                // attack is decided at the battle prompt (seen 2026-11-10: "attack, then cancel" cancelled the brain's attacks).
+                // Card picks, single or several (Brionac's discards and targets). No "cancel" for an attack target:
+                // whether to attack is decided at the battle prompt.
                 case SelectCardData select when (select.SelectableCards?.Length ?? 0) is var n && n > 0 && n <= MaxTreePickCards:
                 {
                     if (host != null && MoveRules.ForcedSearchPick(prompt, host) is byte forced)
@@ -3061,8 +3041,7 @@ namespace BotTest.Game.AI.Search
                 case SelectTributeData tribute when (tribute.SelectableCards?.Length ?? 0) is var n && n > 0 && n <= MaxTreePickCards:
                     return Picks(SearchActions.CardPicks(tribute.SelectableCards!, tribute.Minimum, tribute.Maximum, false, rng, MaxPickOptions));
                 case SelectUnselectCardData unselect when (unselect.SelectableCards?.Length ?? 0) is var n && n > 0 && n <= MaxTreePickCards:
-                    // Our own cost pick can't be cancelled in a line (seen 2026-11-18: "special summon Dark Grepher -> cancel" scored as ending the
-                    // turn and was played; Omega offered no cancel, so Sirocco was discarded): "cancel" only where it finishes a selection.
+                    // Our own cost pick can't be cancelled in a line: "cancel" only where it finishes a selection.
                 {
                     var picks = Picks(SearchActions.CardPicks(unselect.SelectableCards!, Math.Min(unselect.Minimum, 1), 1,
                         unselect.Minimum == 0 || unselect.Cancelable && prompt.Player != 0)).Select(ToMove).ToList();
@@ -3070,9 +3049,9 @@ namespace BotTest.Game.AI.Search
                     return SearchMoveRules.DiscardPicks(prompt, unselect.SelectionHint, unselect.SelectableCards!, picks, host)
                         .Select(ToOption).ToList();
                 }
-                // Our sum (Machina Fortress's discard, fusion materials): one option per card, keyed as Omega's one-card-at-a-time prompt keys
-                // it (the live decision is a SelectUnselectCard), answered with a valid sum that includes that card (seen 2026-11-18 live: the
-                // search could never stop at the discard).
+                // Our sum (Machina Fortress's discard, fusion materials): one option per card, keyed as Omega's
+                // one-card-at-a-time prompt keys it (the live decision is a SelectUnselectCard), answered with a
+                // valid sum that includes that card.
                 case SelectSumData sum when prompt.Player == 0 && (sum.SelectableCards?.Length ?? 0) > 0:
                 {
                     var cards = sum.SelectableCards!;
@@ -3175,9 +3154,9 @@ namespace BotTest.Game.AI.Search
                 theirs.SpellCodes.Where(s => s.FaceUp).Select(s => s.Code), theirs.SpellCodes.Count(s => !s.FaceUp),
                 theirs.GraveCodes, options);
 
-        /// <summary>
-        /// A decision of a line as a position for transpositions: the decision key plus what it leaves out (every monster's current
-        /// ATK/DEF, both sides' hand and deck sizes), so only truly identical positions are merged (user, 2026-11-15: cautious).
+        /// <summary> A decision of a line as a position for transpositions: the decision key plus what it leaves
+        /// out (every monster's current ATK/DEF, both sides' hand and deck sizes), so only truly identical
+        /// positions are merged.
         /// </summary>
         public static string Strict(BotState state, SideSummary ours, SideSummary theirs, IEnumerable<string> options)
         {

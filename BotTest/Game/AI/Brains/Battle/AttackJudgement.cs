@@ -20,9 +20,8 @@ namespace BotTest.Game.AI.Brains
         /// save them): a Level 4 or lower main-deck monster under 2000 ATK has usually done its job (Armageddon Knight,
         /// Dark Grepher) and is easy to replace; tokens likewise. Losing one to a trap even helps: the trap is spent.
         /// Deck brains add their own (e.g. a synchro that is material from the graveyard).
-        /// </summary>
-        /// (Tokens like any other small monster: under StrongMonsterAttack. How expendable is tapered in TributeCost: user,
-        /// 2026-11-13, "tokens aren't inherently expendable ... tapered".)
+        /// </summary> (Tokens like any other small monster: under StrongMonsterAttack. How expendable is tapered in
+        /// TributeCost)
         protected virtual bool IsExpendable(DynamicCard card) =>
             IsTemporaryMonster(card) || // leaves soon whatever we do (Returner's Jinzo, Darius' revived monster): never protected
             card.HasType(CardType.Token) && EffectiveAttack(card) < StrongMonsterAttack || IsSpentFlipMonster(card) || LylaToUseUp(card) ||
@@ -70,7 +69,7 @@ namespace BotTest.Game.AI.Brains
             a.CurrentCoordinates.Sequence == b.CurrentCoordinates.Sequence;
 
         /// <summary>Effect points (EffectEvaluator score without its ATK part) of opponent monsters seen, by card id.</summary>
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, double> EffectPointsCache = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Card, TuningProfile? Profile, TagRules.BotStrategicState State), double> EffectPointsCache = new();
 
         /// <summary>ATK-equivalent of one effect point in TargetThreat: effects and ATK balanced.</summary>
         [Tunable("ATK-equivalent of one effect point in TargetThreat: effects and ATK balanced.")]
@@ -106,11 +105,10 @@ namespace BotTest.Game.AI.Brains
             card.HasType(CardType.Xyz) || card.HasType(CardType.Link) ? 100
             : card.Level >= 5 ? 2 : 1;
 
-        /// <summary>
-        /// Whether a winning attack is worth making. Recruiters and floaters (Giant Rat, Card Trooper, Kittytail...) are
-        /// still worth destroying when we win the battle: floating never makes a monster not worth destroying (user rule,
-        /// 2026-11-09). What we don't do is crash into them (see IsGoodTrade). Not into a bouncer that would cost us a
-        /// token / Extra Deck monster, unless that wins the game.
+        /// <summary> Whether a winning attack is worth making. Recruiters and floaters (Giant Rat, Card Trooper,
+        /// Kittytail...) are still worth destroying when we win the battle: floating never makes a monster not
+        /// worth destroying. What we don't do is crash into them (see IsGoodTrade). Not into a bouncer that would
+        /// cost us a token / Extra Deck monster, unless that wins the game.
         /// </summary>
         protected bool IsWorthAttacking(DynamicCard attacker, DynamicCard target)
         {
@@ -129,11 +127,9 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Attack-score units (TargetThreat) for a hand card spent on a battle boost (Kalut). Tune from logs.")]
         public int HandBoostCardThreat { get; set; } = 1000;
 
-        /// <summary>
-        /// Whether taking this recruiter is worth it (user, 2026-11-17: "if I had this monster, on the field able to attack next turn, would
-        /// that speed up my opponent's clock?" and "only ... if you have a way of protecting that recruiter from being attacked. it's risky to
-        /// take opponents recruiters so this should only be done very rarely"): with it attacking next turn alongside our face-up attack-position
-        /// monsters, their life points fall in fewer of our turns, and a set card of ours can protect it.
+        /// <summary> Whether taking this recruiter is worth it: with it attacking next turn alongside our face-up
+        /// attack-position monsters, their life points fall in fewer of our turns, and a set card of ours can
+        /// protect it.
         /// </summary>
         private bool StealSpeedsUpClock(DynamicCard attacker, DynamicCard target)
         {
@@ -199,21 +195,57 @@ namespace BotTest.Game.AI.Brains
             return 0;
         }
 
+        [Tunable("Base heuristic score for destroying a target.")]
+        public static readonly Tuned<int> WinningAttackBase = new(10000);
+
+        [Tunable("Divisor for damage in the attack ranking.")]
+        public static readonly Tuned<int> BattleDamageDivisor = new(4);
+
+        [Tunable("Threat multiplier for a target destroyed by an attack.")]
+        public static readonly Tuned<int> WinTargetWeight = new(2);
+
+        [Tunable("Divisor for the target threat in a trade against a hand boost.")]
+        public static readonly Tuned<int> HonestTradeThreatDivisor = new(4);
+
+        [Tunable("Base attack score for spending a once-per-turn battle protection.")]
+        public static readonly Tuned<int> BattleProtectionProbeBase = new(10000);
+
+        [Tunable("Divisor for the target threat when spending battle protection.")]
+        public static readonly Tuned<int> BattleProtectionProbeDivisor = new(4);
+
+        [Tunable("Attack bonus for destroying a target whose protection has been spent.")]
+        public static readonly Tuned<int> FinishProtectedMonsterBonus = new(1000);
+
+        [Tunable("Base attack score for damage through a battle-proof monster.")]
+        public static readonly Tuned<int> BattleProofDamageBase = new(10000);
+
+        [Tunable("Attack penalty multiplier when the target removes the attacker.")]
+        public static readonly Tuned<int> RemovedAttackerWeight = new(2);
+
+        [Tunable("Attack penalty multiplier for a card spent on a hand boost.")]
+        public static readonly Tuned<int> DamageStepCardWeight = new(2);
+
+        [Tunable("Threat bonus for an effect monster with no cached effect score.")]
+        public static readonly Tuned<int> UnscoredEffectThreat = new(500);
+
+        [Tunable("Threat bonus for an Extra Deck monster.")]
+        public static readonly Tuned<int> ExtraDeckThreat = new(500);
+
         protected int GetAttackScore(DynamicCard attacker, DynamicCard defender)
         {
             int attackerPower = attacker.Attack;
             int defenderPower = defender.GetRealPower();
-            // A boost from our hand in the damage step (Kalut's +1400) counts when it turns a lost or tied battle into a win: the
-            // brain plans its attacks with it (user, 2026-11-10), and the chain rules then use it at the battle.
+            // A boost from our hand in the damage step (Kalut's +1400) counts when it turns a lost or tied battle
+            // into a win: the brain plans its attacks with it, and the chain rules then use it at the battle.
             if (attackerPower <= defenderPower && HandBattleBoost(attacker) is int boost and > 0 && attackerPower + boost > defenderPower)
                 attackerPower += boost;
-            // ...and theirs, when we know it's in their hand (user, 2026-11-11: the known Honest): it wins their monster the battle.
-            // An attack that wins without it still goes, as a trade: our attacker for their Honest, which has to be got past
-            // some time (user, 2026-11-11: "it still should've attacked"). Below any real kill.
+            // ...and theirs, when we know it's in their hand: it wins their monster the battle. An attack that wins
+            // without it still goes, as a trade: our attacker for their Honest, which has to be got past some time.
+            // Below any real kill.
             int handBoost = EnemyHandBattleBoost(defender, attacker);
             if (handBoost > 0 && attackerPower > defenderPower && attackerPower <= defenderPower + handBoost &&
                 !DestroysByEffectInBattle(defender, attacker))
-                return HonestTradeScore + TargetThreat(defender) / 4;
+                return HonestTradeScore + TargetThreat(defender) / Math.Max(1, (int)HonestTradeThreatDivisor);
             defenderPower += handBoost;
 
             // Their Catastor-type monster destroys ours by its effect when they battle (whatever the ATK, and not by battle,
@@ -229,7 +261,7 @@ namespace BotTest.Game.AI.Brains
             // Blackwing Armor Master: "you take no battle damage"). Both checks say no when its effects are negated.
             if (IsBattleProof(defender) && !effectKill)
                 return defender.IsFaceup() && defender.IsAttack() && !StopsBattleDamage(defender)
-                    ? 10_000 + (attackerPower - defenderPower) / 4
+                    ? BattleProofDamageBase + (attackerPower - defenderPower) / Math.Max(1, (int)BattleDamageDivisor)
                     : 0;
 
             // "Once per turn, cannot be destroyed by battle" (Gemini Soldier): the first attack this turn only uses up
@@ -237,30 +269,29 @@ namespace BotTest.Game.AI.Brains
             // its protection is gone, so a second attack destroys it, worth its full threat plus a bonus for finishing it.
             if (_oncePerTurnBattleProtected.Contains(defender.ID))
             {
-                bool battled = _battledThisTurn.Contains((CurrentHeader.CurrentTurn, defender.CurrentCoordinates.Sequence, defender.ID));
+                bool battled = _battle.BattledThisTurn.Contains((CurrentHeader.CurrentTurn, defender.CurrentCoordinates.Sequence, defender.ID));
                 if (!battled)
-                    return 10_000 + TargetThreat(defender) / 4;
-                return 10_000 + 2 * TargetThreat(defender) + 1_000;
+                    return BattleProtectionProbeBase + TargetThreat(defender) / Math.Max(1, (int)BattleProtectionProbeDivisor);
+                return WinningAttackBase + WinTargetWeight * TargetThreat(defender) + FinishProtectedMonsterBonus;
             }
             if (effectKill && attackerPower <= defenderPower)
-                return 10_000 + 2 * TargetThreat(defender); // destroyed before damage: no battle damage either way
+                return WinningAttackBase + WinTargetWeight * TargetThreat(defender); // destroyed before damage: no battle damage either way
 
             // Killing the bigger threat matters far more than the battle damage (life points matter little), so the
             // target's threat counts double and damage only a quarter. E.g. Brionac (2300) over Moja (100) even though
             // hitting Moja deals more damage, and Muka Muka (2000/1400 in DEF) over a 1400/1400 token.
-            int score = 10_000 + 2 * TargetThreat(defender);
+            int score = WinningAttackBase + WinTargetWeight * TargetThreat(defender);
 
             if (defender.IsFaceup() && defender.IsAttack())
-                score += (attackerPower - defenderPower) / 4;
-            // What the attack costs us (user, 2026-11-13: Vayu + Kalut into a face-up D.D. Warrior Lady, banishing Vayu, when
-            // Card Trooper was there for Vayu alone: "why not just attack into card trooper?"):
+                score += (attackerPower - defenderPower) / Math.Max(1, (int)BattleDamageDivisor);
+            // What the attack costs us:
             //  - a target that banishes / returns what battles it (not Grand Mole: its own rules) takes our attacker too, and
             //    a graveyard piece (Vayu) loses its graveyard value with it;
             //  - a win that needs a boost from our hand (Kalut) spends that card.
             if (defender.IsFaceup() && _targetRemovesAttacker.Contains(defender.ID) && !BouncesAttacker(defender))
-                score -= 2 * (TargetThreat(attacker) + (HasGraveyardEffect(attacker) ? GraveyardPieceThreat : 0));
+                score -= RemovedAttackerWeight * (TargetThreat(attacker) + (HasGraveyardEffect(attacker) ? GraveyardPieceThreat : 0));
             if (attacker.Attack <= defender.GetRealPower() && attackerPower > defender.GetRealPower())
-                score -= 2 * HandBoostCardThreat;
+                score -= DamageStepCardWeight * HandBoostCardThreat;
             return score;
         }
 
@@ -276,19 +307,18 @@ namespace BotTest.Game.AI.Brains
             // it into one is a good trade.
             if (IsEffectNegated(defender))
                 return threat;
-            // A flip monster face-up has used its effect (a flipped Ryko): it's just its stats too (user, 2026-11-13: "because all
-            // of their effects have been used, the only thing that mattered there should've been their stats").
+            // A flip monster face-up has used its effect (a flipped Ryko): it's just its stats too.
             if (IsSpentFlipMonster(defender))
                 return threat;
             // Effects balanced against ATK: about 500 per effect point (a strong effect of 4-6 points is worth a 2000-3000
             // swing), read from the effect scores cached when we read their monsters; a flat 500 if not scored yet.
-            if (EffectPointsCache.TryGetValue(defender.ID, out double points))
+            if (EffectPointsCache.TryGetValue((defender.ID, TuningProfile.Current, StateTuning.Current), out double points))
                 threat += (int)(points * EffectPointValue);
             else if (defender.HasType(CardType.Effect))
-                threat += 500;
+                threat += UnscoredEffectThreat;
             if (defender.HasType(CardType.Synchro) || defender.HasType(CardType.Fusion) ||
                 defender.HasType(CardType.Xyz) || defender.HasType(CardType.Link))
-                threat += 500;
+                threat += ExtraDeckThreat;
             return threat;
         }
     }

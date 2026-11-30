@@ -5,12 +5,11 @@ using DuelSim.Native;
 
 namespace DuelSim.Match;
 
-/// <summary>
-/// One duel's share of the position dataset (user, 2026-11-25: "build up a database over thousands of games to see how well they predict
-/// the winner before we start training"): at every turn start, the engine's real position (both players: life points, deck sizes, every
-/// card's count by zone; never shown to the bots) and each seat's own scores (DeckBotBrain.RecordPosition, from what that seat can see),
-/// written to dataset/positions.db with the result when the duel ends (PositionStore: the sim_* tables). The database lives outside out/,
-/// so superseding runs never moves it; each duel names its run, brain versions and tuning files, so stale rows can be filtered.
+/// <summary> One duel's share of the position dataset: at every turn start, the engine's real position (both
+/// players: life points, deck sizes, every card's count by zone; never shown to the bots) and each seat's own
+/// scores (DeckBotBrain.RecordPosition, from what that seat can see), written to dataset/positions.db with the
+/// result when the duel ends (PositionStore: the sim_* tables). The database lives outside out/, so superseding
+/// runs never moves it; each duel names its run, brain versions and tuning files, so stale rows can be filtered.
 /// </summary>
 internal sealed class PositionDataset
 {

@@ -13,11 +13,10 @@ namespace DuelSim.Engine;
 /// </summary>
 internal sealed partial class DuelHost
 {
-    /// <summary>
-    /// Puzzle duel flags: Omega's (Edison) rules, and the first (rebuilt) turn may attack. Without DUEL_1ST_TURN_DRAW: the
-    /// rebuilt position starts on engine turn 1, and with that flag the engine drew a card there, so every line played with one
-    /// card more than the real hand and no tree node was ever found again (CSV S1, 2026-11-15). A projected next turn deals
-    /// its own draw (SearchView.DrawsAtStart).
+    /// <summary> Puzzle duel flags: Omega's (Edison) rules, and the first (rebuilt) turn may attack. Without
+    /// DUEL_1ST_TURN_DRAW: the rebuilt position starts on engine turn 1, and with that flag the engine drew a card
+    /// there, so every line played with one card more than the real hand and no tree node was ever found again. A
+    /// projected next turn deals its own draw (SearchView.DrawsAtStart).
     /// </summary>
     public const ulong PuzzleFlags = (Ocg.DuelModeEdison & ~Ocg.Duel1stTurnDraw) | 0x02 /* DUEL_ATTACK_FIRST_TURN */;
 
@@ -47,12 +46,12 @@ internal sealed partial class DuelHost
 /// </summary>
 internal sealed class PuzzleEngine : IDisposable
 {
-    /// <remarks>2000 since 2026-11-10 (no leak seen from wipes); the warm-up rebuilds engines past half of it in idle time.</remarks>
+    /// <remarks>Idle warm-up proactively rebuilds engines that are more than halfway to this limit.</remarks>
     public const int RebuildEvery = 2000;
 
-    // Re-arms the card scripts' once-per-duel setup (s.global_check, see aux.GlobalCheck in utility.lua): each line is a new epoch, and the
-    // helper runs a script's setup once per epoch. The old re-arm walked every global table each line (2026-11-19 profile: loading a line's
-    // position was 14% of the search).
+    // Re-arms the card scripts' once-per-duel setup (s.global_check, see aux.GlobalCheck in utility.lua): each line
+    // is a new epoch, and the helper runs a script's setup once per epoch. The old re-arm walked every global table
+    // each line.
     private static readonly string RearmSetup =
         "_st_epoch=1\n" +
         "function Auxiliary.GlobalCheck(s,func) if s.global_check~=_st_epoch then s.global_check=_st_epoch func() end end\n" +
@@ -196,8 +195,7 @@ internal sealed partial class DuelHost
 
     private int _searchNormalSummonOrSetTurn = -1;
     internal bool SearchNormalSummonOrSetUsed => _searchNormalSummonOrSetTurn == Turn;
-    // Per player (0 us, 1 them): the turn of their last Normal Summon or Set (user, 2026-11-25: "record it": whether a card in their hand
-    // can still be Tribute Summoned this turn, CardRuleRegistry.TributableHandCorrection).
+    // Per player (0 us, 1 them): the turn of their last Normal Summon or Set.
     private readonly int[] _normalSummonTurn = { -1, -1 };
 
     /// <summary>Whether this player has used their Normal Summon / Set this turn.</summary>
@@ -258,8 +256,8 @@ internal sealed partial class DuelHost
         const uint flags = Ocg.QueryCode | Ocg.QueryPosition | Ocg.QueryType | Ocg.QueryLevel | Ocg.QueryRank | Ocg.QueryAttribute | Ocg.QueryRace |
                            Ocg.QueryAttack | Ocg.QueryDefense | Ocg.QueryBaseAttack | Ocg.QueryBaseDefense | Ocg.QueryEquipCard | Ocg.QueryTargetCard |
                            Ocg.QueryOverlayCard | Ocg.QueryCounters | Ocg.QueryOwner | Ocg.QueryStatus;
-        // Plain loops (line-time audit 2026-11-25: the LINQ version was ~2% of a line); the text is the same as before.
-        // field[p * 2 + 0] = monster zones, [p * 2 + 1] = spell/trap zones.
+        // Plain loops; the text is the same as before. field[p * 2 + 0] = monster zones, [p * 2 + 1] = spell/trap
+        // zones.
         var field = new List<CardQuery?>[4];
         for (int p = 0; p < 2; p++)
         {
@@ -409,9 +407,9 @@ internal sealed partial class DuelHost
         InvalidateSearchViews();
     }
 
-    // The stale-board check (user, 2026-11-25: flag it in the logs and raise it at comment reviews): a sample of the board versions
-    // records the board as it was read; a later prompt on the same version must still see that board. A difference means the engine
-    // changed the board without a message the host counts, so cached reads were stale (SearchTimings.StaleBoards).
+    // The stale-board check: a sample of the board versions records the board as it was read; a later prompt on the
+    // same version must still see that board. A difference means the engine changed the board without a message the
+    // host counts, so cached reads were stale (SearchTimings.StaleBoards).
     private const int StaleCheckEvery = 32; // ~1% of a line at 1 in 8 (two engine reads of the whole board per check)
     private long _checkedVersion = -1;
     private string? _checkedBoard;

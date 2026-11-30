@@ -83,9 +83,8 @@ namespace BotTest.Game.AI.Brains
                 _monsterZones.Remove(zone);
         }
 
-        /// <summary>
-        /// Per monster zone, the DEF their face-down monster likely has: the deck read's likely sets weighted by chance (user, 2026-11-16:
-        /// "weigh by likely sets only from deck read ... for anything involving face down monsters"). Set by the brain each decision.
+        /// <summary> Per monster zone, the DEF their face-down monster likely has: the deck read's likely sets
+        /// weighted by chance. Set by the brain each decision.
         /// </summary>
         public Dictionary<int, int> ExpectedSetDefense { get; } = new();
 

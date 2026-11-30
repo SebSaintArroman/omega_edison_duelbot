@@ -21,7 +21,6 @@ function s.target(e,tp,eg,ep,ev,re,r,rp,chk,chkc)
 	if chk==0 then return true end
 	e:SetCategory(CATEGORY_DECKDES)
 	--As Omega asks it: no yes/no, just a forced "select 1-1 for DESTROY" when there is any card on the field
-	--(seen in a real Omega log, 2026-11-06_180537_Vayu.log #067).
 	if Duel.IsExistingTarget(nil,tp,LOCATION_ONFIELD,LOCATION_ONFIELD,1,nil) then
 		Duel.Hint(HINT_SELECTMSG,tp,HINTMSG_DESTROY)
 		local g=Duel.SelectTarget(tp,nil,tp,LOCATION_ONFIELD,LOCATION_ONFIELD,1,1,nil)

@@ -89,9 +89,10 @@ namespace BotTest.Game.AI.Brains
         {
             var monsters = enemyMonsters.Where(card => card.ID > 0 || card.Position != 0).ToList();
             memory?.Observe(monsters);
-            // A known Honest in their hand (user, 2026-11-11) wins one battle for their LIGHT monster: the strongest face-up
-            // attack-position LIGHT one is marked. Its power stays real: attacking into it still forces Honest out (a 1-for-1, and
-            // it has to be got past some time: user, 2026-11-11); what it stops is spending more on a push (see JustifySpendAsync).
+            // A known Honest in their hand wins one battle for their LIGHT monster: the strongest face-up
+            // attack-position LIGHT one is marked. Its power stays real: attacking into it still forces Honest out
+            // (a 1-for-1, and it has to be got past some time); what it stops is spending more on a push (see
+            // JustifySpendAsync).
             var honestBacked = memory is { KnownHonest: > 0 }
                 ? monsters.Where(card => card.IsFaceup() && card.IsAttack() && (card.Attribute & 0x10) != 0)
                     .OrderByDescending(card => card.GetRealPower()).Take(memory.KnownHonest)
@@ -204,16 +205,14 @@ namespace BotTest.Game.AI.Brains
         // ------------------------------------------------------------------ the clock as part of the board (the play search's scoring)
 
         [Tunable("A side's clock on the other, as part of the board (card units), by its length: entry 1 for a 1-turn clock, 2 for 2 turns, and so on; the last entry for that many turns or more (no clock = 0). The turns are the brain's own clock (TurnsToWin). User, 2026-11-18: 1.5 / 1 / 0.5 / 0.25 (4-5) / 0.1 (6-7) / 0.1 (8+, its own bracket).")]
-        public static double[] ClockByTurns = { 1.5, 1, 0.5, 0.25, 0.25, 0.1, 0.1, 0.1 };
+        private static readonly TunedSeries ClockByTurns = new(new double[] { 1.5, 1, 0.5, 0.25, 0.25, 0.1, 0.1, 0.1 });
         [Tunable("Their clock on us counts this share of ClockByTurns against a line (ours on them counts in full). User, 2026-11-18: \"tone down the penalty for being on a clock ... leave the bonus for the bot putting me on a clock as is\".")]
         public static readonly Tuned<double> TheirClockShare = new(0.5);
 
-        /// <summary>
-        /// A player's clock as part of the board (user, 2026-11-17: "make a player's clock a part of the board state evaluation, following the
-        /// existing clock rules that the brain uses ... give it a bonus the lower the clock is at the end"): the brain's clock
-        /// (TurnsToWin, the same function its push / hold / spend rules use) for this side's face-up attack-position monsters
-        /// against the other side's monsters and life points, as ClockByTurns by its length. Attacking lowers their life points, more monsters and
-        /// monsters kept alive add ATK: all of them shorten it.
+        /// <summary> A player's clock as part of the board: the brain's clock (TurnsToWin, the same function its
+        /// push / hold / spend rules use) for this side's face-up attack-position monsters against the other side's
+        /// monsters and life points, as ClockByTurns by its length. Attacking lowers their life points, more
+        /// monsters and monsters kept alive add ATK: all of them shorten it.
         /// </summary>
         internal static double ClockValue(DuelSim.Engine.SideSummary attacker, DuelSim.Engine.SideSummary defender, int extraAttack = 0)
         {
@@ -224,8 +223,9 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
-        /// The brain's clock (turns to win) of this side on the other, from a search position: every face-up monster of the attacker (one in
-        /// defence can switch to attack next turn; user, 2026-11-18), plus <paramref name="extraAttack"/> (their next summon, TheirNextAttack).
+        /// The brain's clock (turns to win) of this side on the other, from a search position: every
+        /// face-up monster of the attacker (one in defence can switch to attack next turn), plus <paramref
+        /// name="extraAttack"/> (their next summon, TheirNextAttack).
         /// </summary>
         internal static int ClockTurns(DuelSim.Engine.SideSummary attacker, DuelSim.Engine.SideSummary defender, int extraAttack = 0) =>
             TurnsToWin(

@@ -8,10 +8,9 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Dark Armed Dragon as a shared staple (user, 2026-11-13: "allure rules can be moved to staples, along with DAD"): the DARK
-    /// count in our graveyard and what can be spared. Its rules are in Staples/DarkArmedDragon/Rules (the trim to exactly 3
-    /// DARKs, and when its effect is worth a DARK); its targets are in DeckBotBrain.Targeting; its summon stays with each deck.
+    /// <summary> Dark Armed Dragon as a shared staple: the DARK count in our graveyard and what can be spared. Its
+    /// rules are in Staples/DarkArmedDragon/Rules (the trim to exactly 3 DARKs, and when its effect is worth a
+    /// DARK); its targets are in DeckBotBrain.Targeting; its summon stays with each deck.
     /// </summary>
     public abstract partial class DeckBotBrain
     {

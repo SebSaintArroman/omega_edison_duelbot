@@ -14,10 +14,11 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>
-        /// Dark Armed Dragon in hand but more than 3 DARKs in the graveyard: trim it to exactly 3 with banishing costs — Vayu's
-        /// synchro (Vayu + a partner, -2), Plaguespreader leaving the graveyard (-1, its cost returns another hand card, never
-        /// DAD), Chaos Sorcerer's cost (-1). The whole trim is planned first; only with a plan landing on 3 is the spend
-        /// weighed (a spend justified as lethal commits an all-out attack: seen 2026-11-13, "stuck" yet "committed" every turn).
+        /// Dark Armed Dragon in hand but more than 3 DARKs in the graveyard: trim it to exactly 3 with
+        /// banishing costs — Vayu's synchro (Vayu + a partner, -2), Plaguespreader leaving the graveyard (-1, its
+        /// cost returns another hand card, never DAD), Chaos Sorcerer's cost (-1). The whole trim is planned first;
+        /// only with a plan landing on 3 is the spend weighed (a spend justified as lethal commits an all-out
+        /// attack).
         /// </summary>
         protected async Task<IdleCmdResponse?> TryDadTrimAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> hand)
         {

@@ -2,11 +2,9 @@ using OmegaBotWrapper.Struct;
 
 namespace OmegaBotWrapper
 {
-    /// <summary>
-    /// Rebuilds each activable card's ActionActivateIndex from the prompt's positional data: ActivableCards[i] is action
-    /// i, with description ActivableDescriptions[i]. The per-card list Omega sends can carry a stray entry from another
-    /// card (seen 2026-11-11: Vayu's list began {desc 0, index 0}, Heavy Storm's slot, so activating Vayu activated Heavy
-    /// Storm instead).
+    /// <summary> Rebuilds each activable card's ActionActivateIndex from the prompt's positional data:
+    /// ActivableCards[i] is action i, with description ActivableDescriptions[i]. The per-card list Omega sends can
+    /// carry a stray entry from another card.
     /// </summary>
     internal static class ActivationIndexRepair
     {

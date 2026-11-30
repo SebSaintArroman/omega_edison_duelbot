@@ -45,10 +45,8 @@ namespace BotTest.Game.AI.Brains
             List<DynamicCard> enemyMonsters,
             IncomingAttack? incoming) => Task.FromResult<int?>(null);
 
-        /// <summary>
-        /// A deck's own card chained during an attack (Blackwing's Icarus Attack destroying the attacker) answers that attack:
-        /// the shared answers (D-Prison, Mirror Force) don't add a second card for it (seen 2026-11-12: Icarus destroyed Nova
-        /// Summoner and Shining Angel, then D-Prison was chained on Nova too).
+        /// <summary> A deck's own card chained during an attack (Blackwing's Icarus Attack destroying the attacker)
+        /// answers that attack: the shared answers (D-Prison, Mirror Force) don't add a second card for it.
         /// </summary>
         protected async Task MarkAttackAnsweredAsync<T>(DecisionContext<T> context)
         {
@@ -99,8 +97,7 @@ namespace BotTest.Game.AI.Brains
                 _promptsSinceAnswer++;
                 // Our answer already removed the attacker (D-Prison banished it, Mirror Force destroyed it): the prompts
                 // right after it resolves are still the same attack, even if the server now points at a copy of the
-                // attacker (another X-Saber Airbellum) or the card where it went. Seen 2026-11-06: D-Prison + Necro Gardna
-                // on one attack.
+                // attacker (another X-Saber Airbellum) or the card where it went.
                 var enemyField = await GetEnemyMonsterCardsAsync();
                 bool answeredGone = !enemyField.Any(card => card.CurrentCoordinates.Sequence == _respondedAttackKey.Zone && card.ID == _respondedAttackKey.Id);
                 bool attackerOffField = attackerNow.ID <= 0 || attackerNow.CurrentCoordinates.Location != (byte)CardLocation.MonsterZone;
@@ -308,14 +305,11 @@ namespace BotTest.Game.AI.Brains
             var currentTarget = await CurrentField.GetBotBattlingMonster(isOwnSide: true);
             var hand = await GetBotHandCardsAsync();
             var (attackerCost, attackerCostWhy) = await AttackCostAsync(attacker, currentTarget.ID > 0 ? currentTarget : null, botMonsters, hand);
-            // Only let this attack through if it costs us next to nothing (a small hit): holding when it destroys one of
-            // our monsters or hits hard lost games (2,000-duel analysis, 2026-11-08).
-            // Fewer answers than attackers: they go on the biggest threats, so an attack that only costs us an expendable monster
-            // (Plaguespreader) doesn't force the answer out (user, 2026-11-13: "why use dprison on freed. you should've saved it
-            // for krystia - if you have fewer answers than they have threats, you should focus your answers on their biggest
-            // threats").
-            // Counted through the card rules (AnswersAnyThreat), so their exceptions apply: Mirror Force isn't an answer while
-            // Stardust Dragon is face-up (user, 2026-11-24: D-Prison was the only answer to Stardust, yet Mirror Force counted).
+            // Only let this attack through if it costs us next to nothing (a small hit): holding when it destroys
+            // one of our monsters or hits hard lost games (2,000-duel analysis). Fewer answers than attackers: they
+            // go on the biggest threats, so an attack that only costs us an expendable monster (Plaguespreader)
+            // doesn't force the answer out. Counted through the card rules (AnswersAnyThreat), so their exceptions
+            // apply: Mirror Force isn't an answer while Stardust Dragon is face-up.
             var ruleContext = new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, await CurrentField.GetBotLifePoints(), 0, false,
                 ThreatCardId: attacker.ID,
                 OpponentHasStardustDragon: enemyMonsters.Any(card => card.IsFaceup() && card.IsCode(StardustDragon)));
@@ -323,9 +317,8 @@ namespace BotTest.Game.AI.Brains
                 card.IsCode(DimensionalPrison, MirrorForce, CompulsoryEvacuationDevice) &&
                 (CardRuleRegistry.TagsFor(card.ID, ruleContext) & TagRules.Tag.AnswersAnyThreat) != 0);
             bool scarce = answers < 1 + stillToAttack.Count;
-            // Their attacks are all direct and together lethal: a single answer goes on an attacker whose removal keeps us
-            // alive (user, 2026-11-24: D-Prison on Emmersblade's 1300 still let 6500 through our 6000 LP; on Faultroll we'd
-            // have lived at 600). Among those, the biggest threat.
+            // Their attacks are all direct and together lethal: a single answer goes on an attacker whose removal
+            // keeps us alive. Among those, the biggest threat.
             if (answers <= 1 && currentTarget.ID <= 0 && !botMonsters.Any(card => card.ID > 0))
             {
                 int lpNow = await CurrentField.GetBotLifePoints();

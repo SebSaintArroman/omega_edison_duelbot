@@ -31,13 +31,13 @@ namespace BotTest.Game.AI.Brains
         {
             if (IsStolen(card))
                 return 0;
-            // Lyla whose End Phase mill would deck us out: she has to go, at any cost (user, 2026-11-12).
+            // Lyla whose End Phase mill would deck us out: she has to go, at any cost.
             if (card.IsCode(LylaLightswornSorceress) && DeckTooSmallForLyla)
                 return 0;
-            // The order (user, 2026-11-13, round-robin 50): Treeborn Frog is always the most expendable (it comes back); then a
-            // monster with a graveyard effect (Vayu: it wants to be there); then expendable monsters, smallest first; tokens after
-            // them (a token is always less expendable than an expendable monster with lower stats), totally expendable under
-            // 1500 ATK and creeping up above; then everything else by ATK.
+            // The order: Treeborn Frog is always the most expendable (it comes back); then a monster with a
+            // graveyard effect (Vayu: it wants to be there); then expendable monsters, smallest first; tokens after
+            // them (a token is always less expendable than an expendable monster with lower stats), totally
+            // expendable under 1500 ATK and creeping up above; then everything else by ATK.
             if (card.IsCode(TreebornFrog))
                 return TributeTreeborn;
             if (LylaSpent(card))
@@ -53,9 +53,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The turn we last used Lyla's effect (it switches her to defence).</summary>
         protected int LylaEffectTurn { get; set; } = -10;
 
-        /// <summary>
-        /// Lyla after her effect: face-up in defence, and she can't switch back to attack before our next turn. Until then
-        /// she's semi-expendable: a great tribute or synchro material, not worth protecting (user, 2026-11-12).
+        /// <summary> Lyla after her effect: face-up in defence, and she can't switch back to attack before our next
+        /// turn. Until then she's semi-expendable: a great tribute or synchro material, not worth protecting.
         /// </summary>
         protected bool LylaSpent(DynamicCard card) =>
             card.IsCode(LylaLightswornSorceress) && card.IsFaceup() && !card.IsAttack() &&
@@ -112,8 +111,7 @@ namespace BotTest.Game.AI.Brains
             if ((DHint)state.SelectionHint != DHint.RELEASE || cards.Length == 0 || !cards.All(card => card.CurrentCoordinates.Controller == 0))
                 return null;
             int need = Math.Max(1, state.Minimum);
-            // The planned tributes first, as for a tribute prompt (seen 2026-11-10: Substitoad's cost comes as a card selection,
-            // the plan "tribute Substitoad itself for the second Dupe Frog" was ignored, and the cheapest, the first Dupe, went).
+            // The planned tributes first, as for a tribute prompt.
             var picks = new List<int>();
             if (_tributePlan is { } plan && plan.Turn == context.Header.CurrentTurn)
             {

@@ -7,8 +7,8 @@ using OmegaBotWrapper.States;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// Where DuelSim takes each turn start's position record (its position dataset; user, 2026-11-25). Null outside DuelSim: live games
-    /// go to the live tables instead (PositionStore.AddLive).
+    /// Where DuelSim takes each turn start's position record (its position dataset). Null outside
+    /// DuelSim: live games go to the live tables instead (PositionStore.AddLive).
     /// </summary>
     public static class PositionSink
     {

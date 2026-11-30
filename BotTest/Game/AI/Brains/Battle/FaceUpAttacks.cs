@@ -74,14 +74,11 @@ namespace BotTest.Game.AI.Brains
         private string? TreebornWhy(BattleSituation battle, DynamicCard attacker, DynamicCard target) =>
             TreebornAttackPointless(attacker, target, battle.Targets, battle.Attackers.Select(card => card.Attack).ToList(), battle.TheirSpellTraps);
 
-        /// <summary>
-        /// Weigh the kill, the trade and the crash instead of taking the first that qualifies (user, 2026-11-12, round-robin 1:
-        /// Fortress came out to crash into Dark Armed Dragon, then the free kill of Lyla came first in the step order and DAD
-        /// survived). Each option's value, in TargetThreat units (ATK plus effect points): a free kill is their monster; a
-        /// trade their monster less ours; a crash what the death gains less our monster and the damage (in full when it leaves
-        /// us under CrashDangerLp, a share above: LP matter little up there). Plus the best kill the other attackers still have
-        /// afterwards. A trade or a crash is made only for a gain (round-robin 23: Treeborn Frog crashed into Raiza at 3000 LP
-        /// for nothing: it comes back anyway, so the 2300 damage bought nothing); a free kill always is one.
+        /// <summary> Weigh the kill, the trade and the crash instead of taking the first that qualifies. Each
+        /// option's value, in TargetThreat units (ATK plus effect points): a free kill is their monster; a trade
+        /// their monster less ours; a crash what the death gains less our monster and the damage (in full when it
+        /// leaves us under CrashDangerLp, a share above: LP matter little up there). Plus the best kill the other
+        /// attackers still have afterwards. A trade or a crash is made only for a gain; a free kill always is one.
         /// </summary>
         private BattleCmdResponse? WeighAttacks(BattleSituation battle, AttackOption? kill, AttackPair? trade,
             (DynamicCard Attacker, DynamicCard Target, string? Why) payoff)

@@ -4,13 +4,11 @@ using OmegaBotWrapper.Enum;
 
 namespace BotTest.Game.AI.Search
 {
-    /// <summary>
-    /// The MCTS in dead time (user, 2026-11-10: "it may as well always be planning while there's dead time"; 2026-11-11: one
-    /// conventional MCTS). A background thread that keeps growing one tree whenever the bot isn't deciding: during their
-    /// turn, our next turn (the draw dealt in each line unless we know it); during ours, the decision we're at. Each decision
-    /// on the clock finds its node in that tree again (MctsTree.Find) and carries on from there, so nothing is thrown away
-    /// while the game follows a line the tree has explored. Paused while the bot searches on the clock (the decision has the
-    /// cores).
+    /// <summary> The MCTS in dead time. A background thread that keeps growing one tree whenever the bot isn't
+    /// deciding: during their turn, our next turn (the draw dealt in each line unless we know it); during ours, the
+    /// decision we're at. Each decision on the clock finds its node in that tree again (MctsTree.Find) and carries
+    /// on from there, so nothing is thrown away while the game follows a line the tree has explored. Paused while
+    /// the bot searches on the clock (the decision has the cores).
     /// </summary>
     internal sealed class MctsSession : IDisposable
     {

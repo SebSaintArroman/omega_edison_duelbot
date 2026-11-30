@@ -1,4 +1,4 @@
-﻿using BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts;
+using BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts;
 using BotTest.Game.AI.Bots.MasterDuel.HeroFrog;
 using BotTest.Game.AI.Bots.MasterDuel.Machina;
 using OmegaBotWrapper.Enum;
@@ -10,6 +10,15 @@ namespace BotTest.Game.AI.Brains
     /// <summary>Per-card rules. Shared keyword behavior is defined in TagRules.cs.</summary>
     internal static partial class CardRules
     {
+        [Tunable("Hand effect-score correction for Gorz.")]
+        private static readonly Tuned<double> GorzHandBonus = new(3);
+        [Tunable("General effect-score correction for Grand Mole.")]
+        private static readonly Tuned<double> GrandMoleBonus = new(4);
+        [Tunable("Hand effect-score correction for Tytannial when it cannot be Tribute Summoned.")]
+        private static readonly Tuned<double> TytannialHandPenalty = new(-8);
+        [Tunable("General effect-score correction for Archlord Kristya.")]
+        private static readonly Tuned<double> KristyaBonus = new(5);
+
         internal static readonly CardRuleRegistry.Rule[] Definitions =
         {
             // Ryko, Lightsworn Hunter
@@ -64,18 +73,16 @@ namespace BotTest.Game.AI.Brains
             // Lyla's optional effect is declined only in her summon window.
             new(new[] { CardId.LylaLightswornSorceress, CardId.LylaLightswornSorceressPreErrata }, TagRules.Tag.DeclineEffectOnSummon),
     
-            // Skill Successor
-            // AlwaysSet while a Gladiator Beast of ours is face-up in attack position (user, 2026-11-26: set this turn, it's live for the
-            // next; the lines end before it pays, so ending the turn with it in hand looked as good).
-            // GoodDiscard: it works from the GY (user, 2026-11-26). AlwaysSet off while it's Raigeki Break's only discard.
+            // Skill Successor AlwaysSet while a Gladiator Beast of ours is face-up in attack position. GoodDiscard:
+            // it works from the GY. AlwaysSet off while it's Raigeki Break's only discard.
             new(new[] { CardId.SkillSuccessor }, TagRules.Tag.StatChangeEffect | TagRules.Tag.DoNotActivate | TagRules.Tag.AlwaysSet | TagRules.Tag.GoodDiscard,
                 TagsToDisableWhen: context =>
                     (context.IsDoomed || context.InDamageStep ? TagRules.Tag.DoNotActivate : TagRules.Tag.None) |
                     (context.OwnFaceUpAttackers?.Any(monster => IsGladiatorBeast(monster.Id)) == true && !KeptForRaigeki(context, CardId.SkillSuccessor)
                         ? TagRules.Tag.None : TagRules.Tag.AlwaysSet)),
 
-            // Gladiator Beast War Chariot
-            // AlwaysSet while a Gladiator Beast of ours is face-up, either position (its negate needs one; user, 2026-11-26).
+            // Gladiator Beast War Chariot AlwaysSet while a Gladiator Beast of ours is face-up, either position
+            // (its negate needs one).
             new(new[] { CardId.GladiatorBeastWarChariot }, TagRules.Tag.AlwaysSet,
                 TagsToDisableWhen: context =>
                     context.OwnFaceUpMonsterIds?.Any(IsGladiatorBeast) == true && !KeptForRaigeki(context, CardId.GladiatorBeastWarChariot)
@@ -108,59 +115,49 @@ namespace BotTest.Game.AI.Brains
             new(new[] { CardId.BattleFader }, TagRules.Tag.DoNotSummon),
 
             // D.D. Crow: DoNotActivate is lifted only while one of its reasons holds (CrowMayActivate). TagsToDisableWhen returns the
-            // tags to REMOVE: until 2026-11-24 this was inverted, so Crow was free with no reason and blocked when it had one.
+            // tags to remove for the current context.
             new(new[] { CardId.DDCrow }, TagRules.Tag.DoNotSummon | TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => CrowMayActivate(context)
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None,
                 AllowedTargets: CrowTargets),
 
-            // Gorz the Emissary of Darkness
-            // Card-specific exceptions disable the complete DoNotSummon rule below 1500 of our LP,
-            // or when no other available summon answers an opponent's threat.
-            // Correction: in hand it answers a direct attack with Gorz plus a token, far more than its text scores (user,
-            // 2026-11-13: "id have defo taken gorz" over Freed with Trap Dustshoot; "Gorz should be a hand-only bonus").
+            // Gorz the Emissary of Darkness Card-specific exceptions disable the complete DoNotSummon rule below
+            // 1500 of our LP, or when no other available summon answers an opponent's threat. Correction: in hand
+            // it answers a direct attack with Gorz plus a token, far more than its text scores.
             new(new[] { GorzTheEmissaryOfDarkness }, TagRules.Tag.DoNotSummon,
                 TagsToDisableWhen: context => context.OwnLifePoints < 1500 || context.NoOtherAnswer
                     ? TagRules.Tag.DoNotSummon
                     : TagRules.Tag.None,
-                Correction: new(Hand: 3)),
+                Correction: new(Hand: GorzHandBonus)),
 
-            // Neo-Spacian Grand Mole
-            // Correction: returns what battles it (and itself), stalling attacks and bouncing synchros; replaces the old
-            // removal-only bouncer bonus (user, 2026-11-13: "mole should be a general bonus").
-            new(new[] { NeoSpacianGrandMole }, TagRules.Tag.None, Correction: new(General: 4)),
+            // Neo-Spacian Grand Mole Correction: returns what battles it (and itself), stalling attacks and
+            // bouncing synchros; replaces the old removal-only bouncer bonus.
+            new(new[] { NeoSpacianGrandMole }, TagRules.Tag.None, Correction: new(General: GrandMoleBonus)),
 
-            // Tytannial, Princess of Camellias
-            // Correction: in hand only, a large negative one: a Level 8 that needs two tributes is a weak card to hold, so Trap Dustshoot
-            // doesn't return it (user, 2026-11-25: "give tytannial a large negative modifier when in hand only, so that it doesn't get
-            // returned in trap dustshoot picks"). Its revealed-hand score was 10.1 against 7.7 for the next card (Debris Dragon).
-            // Not while its holder can Tribute Summon it (normal summon available, two monsters to tribute): then it keeps its full value
-            // (user, 2026-11-25).
-            new(new[] { TytannialPrincessOfCamellias }, TagRules.Tag.None, Correction: new(Hand: -8, HandUnlessTributable: true)),
+            // Tytannial, Princess of Camellias Correction: in hand only, a large negative one: a Level 8 that needs
+            // two tributes is a weak card to hold, so Trap Dustshoot doesn't return it. Its revealed-hand score was
+            // 10.1 against 7.7 for the next card (Debris Dragon). Not while its holder can Tribute Summon it
+            // (normal summon available, two monsters to tribute): then it keeps its full value.
+            new(new[] { TytannialPrincessOfCamellias }, TagRules.Tag.None, Correction: new(Hand: TytannialHandPenalty, HandUnlessTributable: true)),
 
-            // Archlord Kristya
-            // Correction: stops every Special Summon (ours included) on top of a 2800 body (user, 2026-11-13: "increase the
-            // threat rating of archlord krystia by something huge - maybe 5"; Solemn should have stopped it on its summon).
-            // Threat: always a threat, whatever its ATK against ours (user, 2026-11-24).
-            new(new[] { ArchlordKristya }, TagRules.Tag.Threat, Correction: new(General: 5)),
+            // Archlord Kristya Correction: stops every Special Summon (ours included) on top of a 2800 body.
+            // Threat: always a threat, whatever its ATK against ours.
+            new(new[] { ArchlordKristya }, TagRules.Tag.Threat, Correction: new(General: KristyaBonus)),
 
-            // Jar of Greed and Legacy of Yata-Garasu
-            // About to be removed anyway: DoNotActivate lifts, and the doomed-card logic uses it.
-            // AlwaysSet: every copy in hand is set in the set window (user, 2026-11-24: "jar and yata should have always set tag";
-            // seen live: the set plan set one Jar of Greed and ended the turn with the other in hand).
+            // Jar of Greed and Legacy of Yata-Garasu About to be removed anyway: DoNotActivate lifts, and the
+            // doomed-card logic uses it. AlwaysSet: every copy in hand is set in the set window.
             new(new[] { JarOfGreed, LegacyOfYataGarasu }, TagRules.Tag.Bait | TagRules.Tag.DoNotActivate | TagRules.Tag.AlwaysSet,
                 TagsToDisableWhen: context => context.IsDoomed || context.DrawTrapException
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 
-            // Mystical Space Typhoon and Dust Tornado
-            // Not activated with no spell/trap of theirs worth removing: it could only destroy our own card (DuelSim 2026-11-24: lines
-            // fired it at our own set cards, so setting looked worse than ending the turn; once for real, on our Torrential mid-battle).
-            // It never targets our own cards, even when it's about to be removed anyway (user, 2026-11-24); the one exception is our own
-            // Future Fusion in the Draw Phase (Machina Jinzo). Also lifted when the caller can't count their spells/traps (-1).
-            // Fired in their End Phase (ActivateAtFirstOpportunity) when they have exactly one set spell/trap, set that turn, and we have a
-            // threat in hand or on the field: the Threat tag, an Extra Deck monster, or 2000+ ATK (user, 2026-11-26).
+            // Mystical Space Typhoon and Dust Tornado Not activated with no spell/trap of theirs worth removing: it
+            // could only destroy our own card. It never targets our own cards, even when it's about to be removed
+            // anyway; the one exception is our own Future Fusion in the Draw Phase (Machina Jinzo). Also lifted
+            // when the caller can't count their spells/traps (-1). Fired in their End Phase
+            // (ActivateAtFirstOpportunity) when they have exactly one set spell/trap, set that turn, and we have a
+            // threat in hand or on the field: the Threat tag, an Extra Deck monster, or 2000+ ATK.
             new(new[] { MysticalSpaceTyphoon, CardId.DustTornado }, TagRules.Tag.Bait | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity,
                 TagsToDisableWhen: context =>
                 {
@@ -175,10 +172,7 @@ namespace BotTest.Game.AI.Brains
                     return disabled | (theirFreshSet && ourThreat ? TagRules.Tag.None : TagRules.Tag.ActivateAtFirstOpportunity);
                 }),
 
-            // Return from the Different Dimension
-            // Never in Main Phase 2, a hard rule (user, 2026-11-27, Blackwing Hybrid #030: "return from a different dimension should
-            // never ever be activated in mp2. give that a hard card rule"; it paid 2600 LP to bring back Vayu and Sirocco, banished
-            // again in the End Phase).
+            // Return from the Different Dimension Never in Main Phase 2, a hard rule.
             new(new[] { ReturnFromTheDifferentDimension }, TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.Phase == (int)DuelPhase.Main2 ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
 
@@ -195,12 +189,11 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 
-            // Blackwing - Sirocco the Dawn
-            // Never without another Blackwing of ours on the field. Never onto their empty field, unless the boost makes one lethal attack;
-            // a one-attack lethal (CardRuleHelpers/SiroccoHelper.cs: no set cards, no Necro Gardna / Honest / Kalut, through or piercing a
-            // monster) always, right before the Battle Phase (user, 2026-11-25: "don't use sirocco onto an empty board unless it gives you a
-            // lethal attack in which case always do"; "only do this right before battle, in the atk position change window").
-            // Its target: our Bora when the boost is that lethal (user, 2026-11-25).
+            // Blackwing - Sirocco the Dawn Never without another Blackwing of ours on the field. Never onto their
+            // empty field, unless the boost makes one lethal attack; a one-attack lethal
+            // (CardRuleHelpers/SiroccoHelper.cs: no set cards, no Necro Gardna / Honest / Kalut, through or
+            // piercing a monster) always, right before the Battle Phase. Its target: our Bora when the boost is
+            // that lethal.
             new(new[] { BlackwingSiroccoTheDawn }, TagRules.Tag.DoNotSet | TagRules.Tag.GoodDiscard | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateBeforeBattle,
                 TagsToDisableWhen: SiroccoTagsToDisable, AllowedTargets: SiroccoTargets),
 
@@ -210,8 +203,7 @@ namespace BotTest.Game.AI.Brains
             // Blackwing - Elphin the Raven
             new(new[] { BlackwingElphinTheRaven }, TagRules.Tag.GoodDiscard),
 
-            // Machina Fortress
-            // Threat: always a threat on their side, whatever its ATK against ours (user, 2026-11-24).
+            // Machina Fortress Threat: always a threat on their side, whatever its ATK against ours.
             new(new[] { CardId.MachinaFortress }, TagRules.Tag.GoodDiscard | TagRules.Tag.AnswersAnyThreat | TagRules.Tag.NeverSummonInDefence | TagRules.Tag.Threat,
                 TagsToDisableWhen: context => !context.ThreatAttackPosition
                     ? TagRules.Tag.AnswersAnyThreat
@@ -223,12 +215,11 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 
-            // The engine only offers Returner's graveyard trigger and legal Jinzo targets.
-            // GoodDiscard: in the GY it revives a Jinzo (user, 2026-11-26: Armageddon Knight may send it).
+            // The engine only offers Returner's graveyard trigger and legal Jinzo targets. GoodDiscard: in the GY
+            // it revives a Jinzo.
             new(new[] { CardId.JinzoReturner }, TagRules.Tag.ActivateAtFirstOpportunity | TagRules.Tag.GoodDiscard),
 
-            // Jinzo
-            // GoodDiscard: in the GY it's Jinzo - Returner's revive target (user, 2026-11-26: Armageddon Knight may send it).
+            // Jinzo GoodDiscard: in the GY it's Jinzo - Returner's revive target.
             new(new[] { CardId.Jinzo }, TagRules.Tag.GoodDiscard),
 
             // Plaguespreader Zombie: revive for a Synchro that answers a threat or goes for game,
@@ -238,10 +229,8 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 
-            // Dark Armed Dragon
-            // Its effect never while Stardust Dragon is on their field (it negates the destroy): no on-summon activation either. Still
-            // summoned, it can attack Stardust (user, 2026-11-25: "it shouldn't use its effect at all while stardust is on the field
-            // (that's not to say don't summon it though - it can attack stardust). add this all as hard card rules").
+            // Dark Armed Dragon Its effect never while Stardust Dragon is on their field (it negates the destroy):
+            // no on-summon activation either. Still summoned, it can attack Stardust.
             new(new[] { DarkArmedDragon }, TagRules.Tag.AnswersAnyThreat | TagRules.Tag.ActivateOnSummon | TagRules.Tag.NeverSummonInDefence | TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.StardustUp ? TagRules.Tag.ActivateOnSummon : TagRules.Tag.DoNotActivate,
                 TargetPriority: (summonWindow, hint, card) => summonWindow && hint == DHint.DESTROY &&
@@ -259,17 +248,14 @@ namespace BotTest.Game.AI.Brains
             // Chaos Sorcerer
             new(new[] { ChaosSorcerer }, TagRules.Tag.AnswersAnyThreat),
 
-            // Icarus Attack
-            // Never while Stardust Dragon is on their field: it negates the destroy, and the tribute is lost with it (user, 2026-11-25:
-            // Icarus went off into Stardust, which negated it, Vayu tributed for nothing).
+            // Icarus Attack Never while Stardust Dragon is on their field: it negates the destroy, and the tribute
+            // is lost with it.
             new(new[] { IcarusAttack }, TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.StardustUp ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
 
-            // Dimensional Prison
-            // This tag does not apply to Thought Ruler Archfiend.
-            // SaveForBiggerAttacker: with fewer answers than attackers and their attacks together not lethal, a direct hit
-            // doesn't force it out: it's weighed against the attackers still to come (user, 2026-11-24: D-Prison went on
-            // Gardestrike's 2100 with Faultroll and Stardust behind it, 7000 total into our 7400 LP).
+            // Dimensional Prison This tag does not apply to Thought Ruler Archfiend. SaveForBiggerAttacker: with
+            // fewer answers than attackers and their attacks together not lethal, a direct hit doesn't force it
+            // out: it's weighed against the attackers still to come.
             new(new[] { DimensionalPrison }, TagRules.Tag.AnswersAnyThreat | TagRules.Tag.ProtectsMonsters | TagRules.Tag.SaveForBiggerAttacker,
                 TagsToDisableWhen: context =>
                     (Search.SearchHost.Is(context.ThreatCardId, CardId.ThoughtRulerArchfiend) ? TagRules.Tag.AnswersAnyThreat : TagRules.Tag.None) |
@@ -296,9 +282,8 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.AnswersAnyThreat
                     : TagRules.Tag.None),
 
-            // Compulsory Evacuation Device
-            // It does not answer a monster whose effect triggers on Normal Summon.
-            // SaveForBiggerAttacker: as Dimensional Prison (user, 2026-11-24).
+            // Compulsory Evacuation Device It does not answer a monster whose effect triggers on Normal Summon.
+            // SaveForBiggerAttacker: as Dimensional Prison.
             new(new[] { CardId.CompulsoryEvacuationDevice }, TagRules.Tag.AnswersAnyThreat | TagRules.Tag.ProtectsMonsters | TagRules.Tag.SaveForBiggerAttacker,
                 TagsToDisableWhen: context =>
                     (context.ThreatTriggersWhenNormalSummoned ? TagRules.Tag.AnswersAnyThreat : TagRules.Tag.None) |
@@ -321,7 +306,7 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.None
                     : TagRules.Tag.ActivateAtFirstOpportunity),
 
-            // Pot of Greed: activated at the first chance, always (a fixed rule, user 2026-11-12).
+            // Pot of Greed: activated at the first chance, always (a fixed rule).
             new(new[] { PotOfGreed }, TagRules.Tag.ActivateAtFirstOpportunity),
 
             // Upstart Goblin: leave it available when the existing board clock says lethal is possible this turn.

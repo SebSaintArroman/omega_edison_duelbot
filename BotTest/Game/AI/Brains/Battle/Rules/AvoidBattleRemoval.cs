@@ -12,12 +12,10 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.avoid-battle-removal
-        /// A face-down that likely banishes (or bounces) what battles it (D.D. Warrior Lady, e.g. set after Reinforcement of
-        /// the Army): a valuable attacker isn't worth the trade (user, 2026-11-13: "expected to violate the 'dont banish
-        /// fortress' rule (can be fine sometimes...)"). Weighed: the face-down destroyed (1 card) when it isn't, against our
-        /// strongest attacker lost when it is. Leaves the Battle Phase when the loss outweighs it.
+        /// <summary> RULE deck.avoid-battle-removal A face-down that likely banishes (or bounces) what battles it
+        /// (D.D. Warrior Lady, e.g. set after Reinforcement of the Army): a valuable attacker isn't worth the
+        /// trade. Weighed: the face-down destroyed (1 card) when it isn't, against our strongest attacker lost when
+        /// it is. Leaves the Battle Phase when the loss outweighs it.
         /// </summary>
         private async Task<BattleCmdResponse?> AvoidBattleRemovalAsync(BattleSituation battle, DynamicCard faceDown)
         {

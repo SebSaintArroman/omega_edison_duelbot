@@ -1,11 +1,10 @@
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// DeckRules rules, by name (generated from the Rule(...) gates in the code). Each gate fires with the probability tuning
-    /// gives it (default 1: as written). See RuleGates and DuelSim's evolve.
-    /// Every rule that rejects a move also registers a hold (DeckBotBrain.Hold) where it does so, and the play search pays the
-    /// rule's cost for lines that make the move anyway: declare the cost on the constant with [HoldCost(HoldCosts.Strong)]
-    /// when a rule matters more than the Standard 1.5 cards (user, 2026-11-11: all deck rules work through the hold system).
+    /// <summary> DeckRules rules, by name (generated from the Rule(...) gates in the code). Each gate fires with
+    /// the probability tuning gives it (default 1: as written). See RuleGates and DuelSim's evolve. Every rule that
+    /// rejects a move also registers a hold (DeckBotBrain.Hold) where it does so, and the play search pays the
+    /// rule's cost for lines that make the move anyway: declare the cost on the constant with
+    /// [HoldCost(HoldCosts.Strong)] when a rule matters more than the Standard 1.5 cards.
     /// </summary>
     [RuleSet(typeof(DeckBotBrain))]
     public static class DeckRules
@@ -14,25 +13,27 @@ namespace BotTest.Game.AI.Brains
         public const string BottomlessOverTorrential = "deck.bottomless-over-torrential";
         public const string BottomlessTrapHole = "deck.bottomless-trap-hole";
         public const string ChainBait = "deck.chain-bait";
-        /// <summary>Burial from a Different Dimension isn't set while none of our monsters are banished: nothing to return, so it's neither
-        /// a play nor bait (user, 2026-11-15). With banished monsters: bait while they're not needed yet, activated when they are.</summary>
+        /// <summary>Burial from a Different Dimension isn't set while none of our monsters are banished: nothing to
+        /// return, so it's neither a play nor bait. With banished monsters: bait while they're not needed yet,
+        /// activated when they are.</summary>
         public const string NoEmptyBurialSet = "deck.no-empty-burial-set";
-        /// <summary>Torrential suspected and more than one monster we could summon: the less important one goes first when it puts on
-        /// pressure (it can attack this turn), the more important one waits; if they Torrential it, the better one comes anyway, if not,
-        /// it isn't needed yet (user, 2026-11-15: "test for torrential").</summary>
-        [HoldCost(HoldCosts.Light)] // not very important for now (user, 2026-11-15: "i dont want it doing anything unexpected")
+        /// <summary>Torrential suspected and more than one monster we could summon: the less important one goes
+        /// first when it puts on pressure (it can attack this turn), the more important one waits; if they
+        /// Torrential it, the better one comes anyway, if not, it isn't needed yet.</summary>
+        [HoldCost(HoldCosts.Light)] // not very important for now
         [TrapFear]
         public const string TestForTorrential = "deck.test-for-torrential";
-        /// <summary>A card that only changes ATK/DEF (Skill Successor, Rush Recklessly...) waits for the damage step, unless doomed
-        /// (user, 2026-11-15: "skill successor should only be used when in the damage step or when doomed").</summary>
+        /// <summary>A card that only changes ATK/DEF (Skill Successor, Rush Recklessly...) waits for the damage
+        /// step, unless doomed.</summary>
         [HoldCost(HoldCosts.Strong)]
         public const string StatBoostInDamageStep = "deck.stat-boost-in-damage-step";
-        /// <summary>Waboku in our own turn only when the brain chose it: a Gladiator Beast kept alive attacking into something bigger so it
-        /// can tag out (and deal with it after), or a doomed Waboku (CSV S8).</summary>
+        /// <summary>Waboku in our own turn only when the brain chose it: a Gladiator Beast kept alive attacking
+        /// into something bigger so it can tag out (and deal with it after), or a doomed Waboku.</summary>
         [HoldCost(HoldCosts.Strong)]
         public const string WabokuOwnTurn = "deck.waboku-own-turn";
-        /// <summary>Our spell/trap removal (MST, Dust Tornado, Heavy Storm) only in our Main Phase 1 before a summon or an attack, to clear the
-        /// way for our monsters (user, 2026-11-26); not when doomed or at a face-up card of theirs that matters.</summary>
+        /// <summary>Our spell/trap removal (MST, Dust Tornado, Heavy Storm) only in our Main Phase 1 before a
+        /// summon or an attack, to clear the way for our monsters; not when doomed or at a face-up card of theirs
+        /// that matters.</summary>
         [HoldCost(HoldCosts.Standard)]
         public const string BackrowRemovalProtects = "deck.backrow-removal-protects";
         public const string ChargeOfTheLightBrigade = "deck.charge-of-the-light-brigade";
@@ -40,34 +41,38 @@ namespace BotTest.Game.AI.Brains
         public const string CheapestIntoBouncer = "deck.cheapest-into-bouncer";
         public const string ChimeratechSafetyFuse = "deck.chimeratech-safety-fuse";
         public const string CompulsorySavesOwn = "deck.compulsory-saves-own";
-        /// <summary>On their turn, Compulsory Evacuation Device prefers to wait for the attack, unless doomed: a small hold, there are lots of
-        /// reasons to use it early (user, 2026-11-25). Held in the earlier windows (CompulsoryWaitsForAttack.cs).</summary>
+        /// <summary>On their turn, Compulsory Evacuation Device prefers to wait for the attack, unless doomed: a
+        /// small hold, there are lots of reasons to use it early. Held in the earlier windows
+        /// (CompulsoryWaitsForAttack.cs).</summary>
         [HoldCost(HoldCosts.Light)]
         public const string CompulsoryOnAttack = "deck.compulsory-on-attack";
-        /// <summary>Bouncing a monster of theirs that Special Summons itself from the hand (Fortress, Faultroll) outside an attack: a large hold
-        /// (user, 2026-11-25). Selection/Rules/BounceSelfSummoner.cs.</summary>
+        /// <summary>Bouncing a monster of theirs that Special Summons itself from the hand (Fortress, Faultroll)
+        /// outside an attack: a large hold. Selection/Rules/BounceSelfSummoner.cs.</summary>
         [HoldCost(HoldCosts.Strong)]
         public const string BounceSelfSummoner = "deck.bounce-self-summoner";
         public const string CrashForBattlePayoff = "deck.crash-for-battle-payoff";
-        /// <summary>A free kill on a monster that doesn't replace itself before one on a recruiter (XX-Saber Emmersblade): damage and a cleared
-        /// monster over a kill that gets them a monster from the deck (user, 2026-11-25).</summary>
+        /// <summary>A free kill on a monster that doesn't replace itself before one on a recruiter (XX-Saber
+        /// Emmersblade): damage and a cleared monster over a kill that gets them a monster from the deck.</summary>
         [HoldCost(HoldCosts.Light)] // user, 2026-11-25: 0.75
         public const string KillBeforeRecruiter = "deck.kill-before-recruiter";
-        /// <summary>Attacking a monster whose destruction rewards them (recruit, draw) with no plain kill on offer: discouraged, not prevented
-        /// (user, 2026-11-25). Battle/Rules/KillBeforeRecruiter.cs.</summary>
-        [HoldCost(0.1)] // user, 2026-11-25: barely there, so the bot never skips an attack over it; a lever for tuning later
+        /// <summary>Attacking a monster whose destruction rewards them (recruit, draw) with no plain kill on offer:
+        /// discouraged, not prevented. Battle/Rules/KillBeforeRecruiter.cs.</summary>
+        [HoldCost(0.1)] // barely there, so the bot never skips an attack over it; a lever for tuning later
         public const string AttackIntoBattleReward = "deck.attack-into-battle-reward";
         public const string CrashTrades = "deck.crash-trades";
         public const string DDCrowChain = "deck.dd-crow-chain";
-        /// <summary>Banishing from their graveyard without a planned target: a card with a graveyard effect first, then a Fairy, then other monsters (user, 2026-11-14 / 2026-11-17).</summary>
+        /// <summary>Banishing from their graveyard without a planned target: a card with a graveyard effect first,
+        /// then a Fairy, then other monsters.</summary>
         [HoldCost(HoldCosts.Light)]
         public const string GraveBanishTarget = "deck.grave-banish-target";
-        /// <summary>Reviving our own monster whose effect works from the graveyard (Call of the Haunted on Shield Warrior; user, 2026-11-16).</summary>
+        /// <summary>Reviving our own monster whose effect works from the graveyard (Call of the Haunted on Shield
+        /// Warrior).</summary>
         public const string NoReviveGraveEffect = "deck.no-revive-grave-effect";
-        /// <summary>Goyo Guardian (any monster that takes what it destroys by battle) into a battle recruiter, unless it takes a turn off our clock (user, 2026-11-17).</summary>
+        /// <summary>Goyo Guardian (any monster that takes what it destroys by battle) into a battle recruiter,
+        /// unless it takes a turn off our clock.</summary>
         [HoldCost(HoldCosts.Strong)] // "this should only be done very rarely"
         public const string NoStealRecruiter = "deck.no-steal-recruiter";
-        /// <summary>A monster whose effect works from the hand (Battle Fader, Honest, Kalut) isn't set (user, 2026-11-18: "NEVER").</summary>
+        /// <summary>A monster whose effect works from the hand (Battle Fader, Honest, Kalut) isn't set.</summary>
         [HoldCost(HoldCosts.Critical)]
         public const string NoHandTrapSet = "deck.no-hand-trap-set";
         /// <summary>On their turn, a monster we summon goes to defence when one of their attackers can still beat it.</summary>
@@ -108,8 +113,8 @@ namespace BotTest.Game.AI.Brains
         [TrapFear]
         public const string HoldWhenAlreadyLethal = "deck.hold-when-already-lethal";
         public const string KeepGorzLive = "deck.keep-gorz-live";
-        /// <summary>An attack the brain committed to (a lethal push, a monster summoned to battle): leaving the Battle Phase
-        /// instead breaks the plan (user, 2026-11-13, the 12:30 Gorz duel: the search dropped a push the brain had reasons for).</summary>
+        /// <summary>An attack the brain committed to (a lethal push, a monster summoned to battle): leaving the
+        /// Battle Phase instead breaks the plan.</summary>
         [HoldCost(HoldCosts.Strong)]
         public const string KeepCommittedAttack = "deck.keep-committed-attack";        /// <summary>No valuable attacker into a face-down that likely banishes / bounces what battles it (D.D. Warrior Lady).</summary>
         public const string AvoidBattleRemoval = "deck.avoid-battle-removal";
@@ -168,7 +173,6 @@ namespace BotTest.Game.AI.Brains
         /// <summary>A set card of ours about to be removed by their effect is activated if it helps, including Torrential when the wipe is favorable.</summary>
         public const string DoomedCardUsed = "deck.doomed-card-used";
         public const string BrionacBounce = "deck.brionac-bounce";
-        public const string TurnPlannerCombo = "deck.turn-planner-combo";
         public const string FieldTunerSynchro = "deck.field-tuner-synchro";
         /// <summary>Plaguespreader Zombie is Normal Summoned only for a synchro straight after (a routine); otherwise it's set.</summary>
         public const string PlagueSummonForSynchro = "deck.plague-summon-for-synchro";
@@ -186,7 +190,8 @@ namespace BotTest.Game.AI.Brains
         public const string SummonTrooper = "deck.summon-trooper";
         public const string TorrentialTribute = "deck.torrential-tribute";
         public const string TrapDustshoot = "deck.trap-dustshoot";
-        /// <summary>Trap Dustshoot is set when their hand has 3+ cards: ending the turn with it in hand is held (user, 2026-11-18).</summary>
+        /// <summary>Trap Dustshoot is set when their hand has 3+ cards: ending the turn with it in hand is
+        /// held.</summary>
         [HoldCost(HoldCosts.Strong)]
         public const string SetTrapDustshoot = "deck.set-trap-dustshoot";
         public const string TrooperDeckGuard = "deck.trooper-deck-guard";
@@ -203,40 +208,43 @@ namespace BotTest.Game.AI.Brains
         public const string NoBlockers = "deck.no-blockers";
         /// <summary>No attack when no attack gains anything (no kill, no safe damage, no payoff).</summary>
         public const string NoAttackWithoutGain = "deck.no-attack-without-gain";
-        /// <summary>A free extra body the attack doesn't need waits while they have unknown set cards (round-robin 33; risk tolerance).</summary>
+        /// <summary>A free extra body the attack doesn't need waits while they have unknown set cards.</summary>
         public const string SpareBodyWaits = "deck.spare-body-waits";
-        /// <summary>Spare attackers go to defence before battle against a likely Mirror Force (round-robin 43).</summary>
+        /// <summary>Spare attackers go to defence before battle against a likely Mirror Force.</summary>
         [TrapFear]
         public const string ShelterSparesFromMirror = "deck.shelter-spares-from-mirror";
-        /// <summary>Only the answers we expect to need next turn are set (round-robin 4).</summary>
+        /// <summary>Only the answers we expect to need next turn are set.</summary>
         public const string OnlyNeededAnswers = "deck.only-needed-answers";
-        /// <summary>At low LP a monster isn't left (or summoned) in attack position where their attacker kills us through it (round-robin 3).</summary>
+        /// <summary>At low LP a monster isn't left (or summoned) in attack position where their attacker kills us
+        /// through it.</summary>
         public const string LowLpNoExposure = "deck.low-lp-no-exposure";
-        /// <summary>Last resort: a blocker is set when it (with our other answers) stops their lethal next turn (round-robin 5).</summary>
+        /// <summary>Last resort: a blocker is set when it (with our other answers) stops their lethal next
+        /// turn.</summary>
         public const string LastResortBlocker = "deck.last-resort-blocker";
-        /// <summary>Brain Control as a staple: take their monster for a kill, a tribute / synchro, or lethal (round-robin 36).</summary>
+        /// <summary>Brain Control as a staple: take their monster for a kill, a tribute / synchro, or
+        /// lethal.</summary>
         public const string BrainControl = "deck.brain-control";
-        /// <summary>Smashing Ground on a monster we can't attack over (round-robin 47).</summary>
+        /// <summary>Smashing Ground on a monster we can't attack over.</summary>
         public const string SmashingGround = "deck.smashing-ground";
-        /// <summary>A monster that destroys one of theirs in battle this turn is summoned (round-robin 34a).</summary>
+        /// <summary>A monster that destroys one of theirs in battle this turn is summoned.</summary>
         public const string SummonToTrade = "deck.summon-to-trade";
-        /// <summary>A monster whose summon effect is worth a card is summoned for it (round-robin 34b).</summary>
+        /// <summary>A monster whose summon effect is worth a card is summoned for it.</summary>
         public const string SummonForEffect = "deck.summon-for-effect";
-        /// <summary>Damage on an empty field two turns running: develop the best monster (round-robin 34c).</summary>
+        /// <summary>Damage on an empty field two turns running: develop the best monster.</summary>
         public const string DevelopWhenBleeding = "deck.develop-when-bleeding";
-        /// <summary>Upstart Goblin waits while their LP are within this turn's reach (round-robin 38).</summary>
+        /// <summary>Upstart Goblin waits while their LP are within this turn's reach.</summary>
         public const string UpstartWaitsForLethal = "deck.upstart-waits-for-lethal";
-        /// <summary>Gamble draws (Allure without a DARK, Upstart, Jar) when we lose next turn anyway (round-robin 31).</summary>
+        /// <summary>Gamble draws (Allure without a DARK, Upstart, Jar) when we lose next turn anyway.</summary>
         public const string GambleWhenLosing = "deck.gamble-when-losing";
-        /// <summary>A tribute summon off an expendable monster (round-robin 50).</summary>
+        /// <summary>A tribute summon off an expendable monster.</summary>
         public const string TributeExpendable = "deck.tribute-expendable";
-        /// <summary>Set MST fired at a fresh set card before a key monster attacks (round-robin 9).</summary>
+        /// <summary>Set MST fired at a fresh set card before a key monster attacks.</summary>
         public const string MstBeforeKeyAttack = "deck.mst-before-key-attack";
-        /// <summary>A synchro made in Main Phase 1 when it hits harder than its materials (round-robin 30).</summary>
+        /// <summary>A synchro made in Main Phase 1 when it hits harder than its materials.</summary>
         public const string SynchroBeforeBattle = "deck.synchro-before-battle";
-        /// <summary>A non-expendable summon into a likely Ryko waits for next turn (round-robin 11; medium weight).</summary>
+        /// <summary>A non-expendable summon into a likely Ryko waits for next turn.</summary>
         public const string RykoHoldsBigSummon = "deck.ryko-holds-big-summon";
-        /// <summary>D.D. Crow banishes a DARK first when exactly 3 would let their DAD out (round-robin 14a).</summary>
+        /// <summary>D.D. Crow banishes a DARK first when exactly 3 would let their DAD out.</summary>
         public const string CrowStopsDad = "deck.crow-stops-dad";
         /// <summary>Dark Armed Dragon: trim the graveyard to exactly 3 DARKs (shared staple).</summary>
         public const string DadTrim = "deck.dad-trim";
@@ -244,9 +252,8 @@ namespace BotTest.Game.AI.Brains
         public const string DadEffect = "deck.dad-effect";
         /// <summary>DAD's effect held when only graveyard play pieces are left to banish.</summary>
         public const string HoldDadEffectForPieces = "deck.hold-dad-effect-for-pieces";
-        /// <summary>D.D. Crow banishes a self-reviving monster (Fortress) when we have no set answer to it (round-robin 14a).</summary>
+        /// <summary>D.D. Crow banishes a self-reviving monster (Fortress) when we have no set answer to
+        /// it.</summary>
         public const string CrowStopsReviver = "deck.crow-stops-reviver";
-        /// <summary>A doomed monster of ours is used as a cost / material in response (round-robin 19).</summary>
-        public const string DoomedMonsterUsed = "deck.doomed-monster-used";
     }
 }

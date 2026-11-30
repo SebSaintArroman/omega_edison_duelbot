@@ -68,9 +68,8 @@ namespace BotTest.Game.AI.Brains
             if (attackingSoon && setCards > 0 && MirrorForceChance >= DadClearBackrowMirrorChance)
                 return $"we attack with Dark Armed Dragon this turn and they have {setCards} set card(s) (Mirror Force chance {MirrorForceChance:P0}): " +
                        "clear one first, even though the cost is a graveyard piece";
-            // Destroying their blocker makes our board lethal this turn: worth a graveyard piece (user, 2026-11-13: "banishing
-            // gardna for dad isn't something you should really do, [but] in this case you would have lethal"). Not into a
-            // known Gorz: with their field emptied, the first direct hit brings it instead of the win.
+            // Destroying their blocker makes our board lethal this turn: worth a graveyard piece. Not into a known
+            // Gorz: with their field emptied, the first direct hit brings it instead of the win.
             if (attackingSoon && enemyMonsters.Count > 0 && await DadMakesLethalAsync(enemyMonsters, enemySpells.Count) is string lethalWhy)
                 return lethalWhy;
             foreach (var enemy in enemyMonsters.Where(card => card.IsFaceup()))

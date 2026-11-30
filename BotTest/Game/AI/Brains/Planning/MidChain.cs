@@ -9,15 +9,11 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Mid-chain planning in our turn (user, 2026-11-15: "mid-chain planning is very important, as you can see its been my answer
-    /// to several of these things"; "search every time a new card is revealed in the chain window before deciding whether to
-    /// chain anything"). The search can't load an open chain, so at a chain window of ours each line rebuilds the last searched
-    /// decision of the turn (the anchor), plays the real game's answers since then with the cards revealed since then where they
-    /// really were (Card Trooper's milled cards on top of our deck, the trap they flipped in its zone, the card they played from
-    /// their hand), checks that it reached this very window, and searches from there through the rest of the turn and their reply.
-    /// Their turn comes later (user: "later i will want to do mid-chain planning for every decision where new information is
-    /// revealed").
+    /// <summary> Mid-chain planning in our turn. The search can't load an open chain, so at a chain window of ours
+    /// each line rebuilds the last searched decision of the turn (the anchor), plays the real game's answers since
+    /// then with the cards revealed since then where they really were (Card Trooper's milled cards on top of our
+    /// deck, the trap they flipped in its zone, the card they played from their hand), checks that it reached this
+    /// very window, and searches from there through the rest of the turn and their reply. Their turn comes later.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -72,13 +68,12 @@ namespace BotTest.Game.AI.Brains
                 target.SelectableCards is { } targets && response[1] < targets.Length)
             {
                 var defender = targets[response[1]];
-                _battledThisTurn.Add((_currentHeader.CurrentTurn, defender.CurrentCoordinates.Sequence, defender.ID));
+                _battle.BattledThisTurn.Add((_currentHeader.CurrentTurn, defender.CurrentCoordinates.Sequence, defender.ID));
             }
             var step = ReplayKeys.Of(state, data, response);
             if (step != null)
                 _sinceAnchor.Add(step);
-            // Our own pick from our deck (a search): we know what it is, so it isn't new information (user, 2026-11-15: "it knows what
-            // card was added because that's the one it picked").
+            // Our own pick from our deck (a search): we know what it is, so it isn't new information.
             if (step != null && step.Key.StartsWith("pick:"))
                 _deckPickedSinceSearch += step.Key[5..].Split('+').Count(k => k.EndsWith(".deck"));
         }
@@ -109,8 +104,9 @@ namespace BotTest.Game.AI.Brains
             Zones(enemy.SpellZones, anchor.View.EnemySpells, monster: false);
             Zones(enemy.MonsterZones, anchor.View.EnemyMonsters, monster: true);
 
-            // A face-down spell/trap of theirs destroyed before it was ever face-up (our MST on their set Waboku, 2026-11-16): its zone is
-            // empty now and a new spell/trap is in their graveyard - that's what it was, so the replay places it there.
+            // A face-down spell/trap of theirs destroyed before it was ever face-up (our MST on their set Waboku):
+            // its zone is empty now and a new spell/trap is in their graveyard - that's what it was, so the replay
+            // places it there.
             var spellZones = enemy.SpellZones ?? Array.Empty<CardArray>();
             var vanished = anchor.View.EnemySpells
                 .Where(c => c.Code <= 0 && c.Sequence < spellZones.Length && !(spellZones[c.Sequence].Cards ?? Array.Empty<int>()).Any(id => id != 0) &&
@@ -209,8 +205,7 @@ namespace BotTest.Game.AI.Brains
 
             if (await ApplySharedChainRulesAsync(context, answerIn) is int sharedAnswer)
             {
-                // Logged when it changes the answer (seen 2026-11-24: the shared attack-boost rule silently turned the Blackwing brain's
-                // Kalut into a pass; the search had passed Mirror Force counting on that Kalut, and Shura died).
+                // Logged when it changes the answer.
                 if (sharedAnswer != answerIn && !IsSearchTwin)
                     context.Bot.LogNote(lineStep != null
                         ? $"search: COMMITMENT BROKEN: the shared chain rules changed the line's {Describe(answerIn)} to {Describe(sharedAnswer)}"
@@ -230,7 +225,8 @@ namespace BotTest.Game.AI.Brains
             // The holds for this window, after the deck brain's answer (real bot and search twin alike).
             try { await RecordChainHoldsAsync(context, brainIndex); }
             catch { /* holds are guidance only */ }
-            // Trap Stun (CSV S8): the last chance for our traps, nothing after it resolves, ours chained to their first push-stopper.
+            // Trap Stun: the last chance for our traps, nothing after it resolves, ours chained to their first
+            // push-stopper.
             try
             {
                 if (await TrapStunAnswerAsync(context, brainIndex) is int stunAnswer)
@@ -294,11 +290,10 @@ namespace BotTest.Game.AI.Brains
                     return carriedIndex;
                 }
 
-                // Nothing new revealed (user, 2026-11-15: "no new information should have been revealed by that point"): no replan. The
-                // plan already holds this window: the tree of the last searched decision, walked along the real moves to its node
-                // here, keeps being searched (its lines so far still count). Something new: a fresh node, on what we know now.
-                // Nothing new: the plan's own step here is played, no new search (user, 2026-11-15: "chains should be known about in
-                // advance if they're only using your own cards").
+                // Nothing new revealed: no replan. The plan already holds this window: the tree of the last
+                // searched decision, walked along the real moves to its node here, keeps being searched (its lines
+                // so far still count). Something new: a fresh node, on what we know now. Nothing new: the plan's
+                // own step here is played, no new search.
                 (MctsTree Tree, MctsNode Node)? planned = news.Count == 0 ? PlannedNode(BotState.SelectChain) : null;
                 var planStep = planned is { } p ? PlanNodeStep(p.Node, options) : null;
                 if (planStep is { } sure && sure.Visits >= StartLines)
@@ -308,9 +303,8 @@ namespace BotTest.Game.AI.Brains
                                         $"(score {BoardEvaluator.CuPm(planStep2.Mean, planStep2.StdErr)} over {planStep2.Visits} lines)");
                     if (ChainIndexOf(chain, planStep2.Key) is not (var planIndex and >= -1))
                         return null;
-                    // The plan's node is matched by prompt type only, so it can be a later window of the same kind (user, 2026-11-26:
-                    // Indomitable chained at the attack declaration into a face-down: the lines skipped that window, their boost-only
-                    // pass, and the node was the damage step's, after the flip). The shared chain rules check the step here.
+                    // The plan's node is matched by prompt type only, so it can be a later window of the same kind.
+                    // The shared chain rules check the step here.
                     if (await ApplySharedChainRulesAsync(context, planIndex) is int checkedIndex && checkedIndex != planIndex)
                     {
                         context.Bot.LogNote($"search: PLAN STEP REJECTED: the shared chain rules changed the plan's {DescribeChainKey(chain, planStep2.Key)} " +
@@ -319,8 +313,8 @@ namespace BotTest.Game.AI.Brains
                     }
                     return planIndex;
                 }
-                // The plan's node is thin (its best answer on fewer than MinPlayLines lines: seen 2026-11-15, Skill Successor on Bestiari
-                // at the end of the Battle Phase on 8 lines): the search carries on from that node (same tree, same information).
+                // The plan's node is thin (its best answer on fewer than MinPlayLines lines): the search carries on
+                // from that node (same tree, same information).
                 if (news.Count == 0 && planned is { } thin)
                     context.Bot.LogNote($"search: chain window: nothing new revealed, but the plan's node is thin ({planStep?.Visits ?? 0} lines behind its best answer); searching on from it");
                 else if (news.Count > 0)
@@ -409,17 +403,16 @@ namespace BotTest.Game.AI.Brains
             _revealsSinceAnchor.Count > _revealsSearched ||
             _deckSearched >= 0 && _deckCountNow >= 0 && _deckSearched - _deckCountNow - _deckPickedSinceSearch > 0;
 
-        /// <summary>
-        /// The plan's answer to a choice inside an effect (a search's card, a target, a cost, yes/no, an option) in our turn: the
-        /// step at its node (user, 2026-11-15: "cards searched from reinforcement *are* part of the plan ... the brain shouldn't ever
-        /// be involved"). Null when there's no plan for it: then the brain answers, and the log says why.
+        /// <summary> The plan's answer to a choice inside an effect (a search's card, a target, a cost, yes/no, an
+        /// option) in our turn: the step at its node. Null when there's no plan for it: then the brain answers, and
+        /// the log says why.
         /// </summary>
         private string? PlanAnswer(BotState state, IReadOnlyList<string> offered, string what)
         {
             if (IsSearchTwin || !IsOwnTurn(_currentHeader) || _planStart is not { } start || start.Turn != _currentHeader.CurrentTurn || offered.Count < 2)
                 return null;
-            // Something new since the plan (a pick re-plans first, RefinePickAsync): the original plan's choice still stands while on offer
-            // (user, 2026-11-15: "the backup should be to continue to do the thing that the original plan wanted to do").
+            // Something new since the plan (a pick re-plans first, RefinePickAsync): the original plan's choice
+            // still stands while on offer.
             if (NewsSincePlan())
                 _trackedBot?.LogNote($"search: {what}: something new was revealed since the plan; keeping to the original plan's choice");
             if (PlannedNode(state) is not { } planned || PlanNodeStep(planned.Node, offered) is not { } step)
@@ -476,11 +469,10 @@ namespace BotTest.Game.AI.Brains
             return sure.Count > 0 ? sure[0] : tried.OrderByDescending(t => t.Visits).First();
         }
 
-        /// <summary>
-        /// A pick of ours inside an effect in our turn (a search's card, a target, a cost) when something new was revealed since the plan
-        /// and no chain window came to re-plan in: the replay search runs at the pick itself, before it's submitted (user, 2026-11-15:
-        /// "surely in that point it can do the planning before submitting its selection"). Without a verdict, the original plan's pick
-        /// stands while it's on offer. Null: no re-plan needed here (the plan's own pick, or the brain, answers).
+        /// <summary> A pick of ours inside an effect in our turn (a search's card, a target, a cost) when something
+        /// new was revealed since the plan and no chain window came to re-plan in: the replay search runs at the
+        /// pick itself, before it's submitted. Without a verdict, the original plan's pick stands while it's on
+        /// offer. Null: no re-plan needed here (the plan's own pick, or the brain, answers).
         /// </summary>
         public async Task<IList<byte>?> RefinePickAsync(BotState state, object data, CancellationToken ct = default)
         {
@@ -546,8 +538,7 @@ namespace BotTest.Game.AI.Brains
                 var planNode = PlannedNode(state);
                 var planStep = planNode is { } plan ? PlanNodeStep(plan.Node, options) : null;
                 string? original = planStep?.Key;
-                // Every pick is searched, the plan's node continued (user, 2026-11-18: "I thought every decision got a search? this is a decision.
-                // it should have a search. otherwise we run into thin lines again"): the plan's pick is only the fallback.
+                // Every pick is searched, the plan's node continued: the plan's pick is only the fallback.
                 var view = await BuildSearchViewAsync(bot);
                 bot.LogNote((news ? "search: MID-CHAIN replan at a pick (something new since the plan, no chain window to re-plan in)"
                                   : planNode != null ? $"search: pick: the plan's node is thin ({planStep?.Visits ?? 0} lines behind its best pick); searching on from it"
@@ -562,9 +553,8 @@ namespace BotTest.Game.AI.Brains
                 if (outcome != null && PickNotFullySearched(bot, outcome, picks,
                         original != null ? "the plan's pick kept" : "searching from the turn's start"))
                     best = null;
-                // A re-search that beats the plan's pick only inside the scores' uncertainty keeps the plan's pick, and is flagged for review
-                // (user, 2026-11-19: Plaguespreader's cost re-searched, Sirocco over the plan's Jar of Greed by 0.10 +/-0.6, and the plan's
-                // Grepher discard of Sirocco was lost; "keeping a plan's choice *if* the re-search is within uncertainty ... flagging these as close calls").
+                // A re-search that beats the plan's pick only inside the scores' uncertainty keeps the plan's pick,
+                // and is flagged for review.
                 if (!news && original != null && best != null && best.Key != original && outcome!.Stat(original) is { } planned)
                 {
                     double margin = 2 * Math.Sqrt(best.StdErr * best.StdErr + planned.StdErr * planned.StdErr);
@@ -576,7 +566,7 @@ namespace BotTest.Game.AI.Brains
                                       $"{BoardEvaluator.CardUnits(best.Mean) - BoardEvaluator.CardUnits(planned.Mean):0.00} card units better, " +
                                       $"inside the uncertainty (+/-{BoardEvaluator.CuErr(best.Mean, margin)}): the plan's pick kept";
                         bot.LogNote(note);
-                        // Two copies of the same card (two Fluff Tokens) read the same: nothing to review (user, 2026-11-25: "yes" to not flagging them).
+                        // Two copies of the same card (two Fluff Tokens) read the same: nothing to review.
                         // Face-down cards (id 0) aren't known copies, so they're still flagged.
                         static string? CopyOf(string key) => key.StartsWith("card:") && key.Split('@')[0] is var id && id != "card:0" && !id.Contains('+') ? id : null;
                         if (CopyOf(best.Key) is not { } copy || copy != CopyOf(planned.Key))
@@ -665,9 +655,8 @@ namespace BotTest.Game.AI.Brains
                     fromDeck[id] = deckLeft - 1;
                     view.ForcedDraws.Add(id);
                 }
-                // A draw card that shuffles its own cards in first (Pot of Avarice: five monsters from the graveyard, then two drawn): a card
-                // that was in our graveyard at the anchor (live 2026-11-25, Machina #98: Avarice drew Ryko and Card Trooper out of the five it
-                // returned; the lines drew at random and none reached the window).
+                // A draw card that shuffles its own cards in first (Pot of Avarice: five monsters from the
+                // graveyard, then two drawn): a card that was in our graveyard at the anchor.
                 else if (drewSinceAnchor && graveLeft.TryGetValue(canon, out int inGrave) && inGrave > 0)
                 {
                     graveLeft[canon] = inGrave - 1;
@@ -701,7 +690,7 @@ namespace BotTest.Game.AI.Brains
             var holds = HoldsFor(options);
             await RefreshStopOddsAsync();
             var evaluator = MakeEvaluator(now);
-            var used = _activatedThisTurn.ToArray();
+            var used = _activations.Cards.ToArray();
 
             SearchOutcome? outcome = null;
             int extra = 0;
@@ -718,7 +707,7 @@ namespace BotTest.Game.AI.Brains
                         FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
                     var search = new Mcts(view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), holds)
                     {
-                        MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, Replay = script, UsedEffects = _usedEffects.ToArray(),
+                        MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, Replay = script, UsedEffects = _activations.Effects.ToArray(),
                         LiveRootKeys = options,
                     };
                     int seed = Interlocked.Increment(ref _searchSeed);
@@ -738,9 +727,9 @@ namespace BotTest.Game.AI.Brains
             {
                 string missNote = $"search: REPLAY MISS: {misses} line(s) didn't reach this chain window from the last searched decision " +
                                   $"(first: {firstMiss}){(outcome?.Root.Count == 0 ? "; no line reached it, the brain answers" : "")}";
-                // The replan's input, for DuelSim replay-check (user, 2026-11-25: "yes save mid chain replans too").
+                // The replan's input, for DuelSim replay-check.
                 string? saved = SaveMidChainDump(bot, missNote, anchor.Turn, rootState, options,
-                    ReplayDump.MidChainOf(view, script, used, _usedEffects, brainKey));
+                    ReplayDump.MidChainOf(view, script, used, _activations.Effects, brainKey));
                 FlagReplayIssue(bot, missNote + (saved != null ? $" [replay saved: {saved}]" : ""));
             }
             return outcome is { Root.Count: > 0 } ? outcome with { NeverOffered = NeverOffered(start, options) } : null;
@@ -777,10 +766,11 @@ namespace BotTest.Game.AI.Brains
         private static readonly System.Text.RegularExpressions.Regex NoAttackAfterEffect = new(
             @"cannot attack (during )?the turn (you activate|this effect)|cannot attack this turn", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-        /// <summary>Our monster used its own effect this turn and that effect stops it attacking (Chaos Sorcerer: "This card cannot
-        /// attack the turn you activate this effect"): the rebuilt turn must not let it attack (user, 2026-11-15).</summary>
+        /// <summary>Our monster used its own effect this turn and that effect stops it attacking (Chaos Sorcerer:
+        /// "This card cannot attack the turn you activate this effect"): the rebuilt turn must not let it
+        /// attack.</summary>
         private async Task<bool> CannotAttackAfterOwnEffectAsync(DynamicCard card) =>
-            card.ID > 0 && _activatedThisTurn.Contains(card.ID) && await CardDatabase.GetAsync(card.ID) is DBCardInfo info &&
+            card.ID > 0 && _activations.Cards.Contains(card.ID) && await CardDatabase.GetAsync(card.ID) is DBCardInfo info &&
             NoAttackAfterEffect.IsMatch(info.CardText ?? "");
 
         /// <summary>At the first board read of our turn: our monster and spell/trap zones, for ViewCard.ThisTurn.</summary>
@@ -810,11 +800,11 @@ namespace BotTest.Game.AI.Brains
             if (_ownZonesTurn != _currentHeader.CurrentTurn || !IsOwnTurn(_currentHeader))
                 return false;
             if (!_ownZonesAtTurnStart.TryGetValue((monster, card.CurrentCoordinates.Sequence), out var before) || before.Code != card.ID)
-                // Theirs, borrowed this turn (Brain Control and the like) and still in the position it had on their field: taking control
-                // isn't a summon, so it may change position, and the engine keeps its old turn id (it moves between zones without being added
-                // again). Marked "this turn", the rebuild locked its position (user, 2026-11-26: Brain Control's Lyla and Sirocco, offered by
-                // the real game in no line, held two decisions to the 30 s limit).
-                return !(monster && card.Owner == 1 && _activatedThisTurn.Overlaps(TemporaryControlIds) &&
+                // Theirs, borrowed this turn (Brain Control and the like) and still in the position it had on their
+                // field: taking control isn't a summon, so it may change position, and the engine keeps its old
+                // turn id (it moves between zones without being added again). Marked "this turn", the rebuild
+                // locked its position.
+                return !(monster && card.Owner == 1 && _activations.Cards.Overlaps(TemporaryControlIds) &&
                          _theirMonstersAtTurnStart.Contains((card.ID, card.Position)));
             return monster && before.Position != card.Position;
         }

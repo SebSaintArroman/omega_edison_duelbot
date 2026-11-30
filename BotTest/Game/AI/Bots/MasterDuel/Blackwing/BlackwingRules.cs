@@ -11,10 +11,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
     {
         // The Blackwing deck's own plays (the end of BlackwingBotBrain.cs).
         public const string AggroSummon = "blackwing.aggro-summon";
-        public const string AllureDraw = "blackwing.allure-draw";
-        /// <summary>Allure of Darkness waits for a DARK monster in hand (without one it banishes the whole hand); only a last resort, with the rest of the hand set.</summary>
-        [HoldCost(HoldCosts.Critical)]
-        public const string AllureNeedsDark = "blackwing.allure-needs-dark";
         /// <summary>Shura's summon from the deck takes Vayu first: free, and it works from the graveyard.</summary>
         public const string ShuraTakesVayu = "blackwing.shura-takes-vayu";
         /// <summary>Gale is mostly removal: no free-body summon when they have no face-up monster to shrink.</summary>
@@ -24,8 +20,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         public const string BlizzardRevive = "blackwing.blizzard-revive";
         /// <summary>Icarus Attack is set only with a Winged Beast of ours on the field to tribute, one copy at a time.</summary>
         public const string IcarusSetNeedsWing = "blackwing.icarus-set-needs-wing";
-        /// <summary>Icarus Attack isn't fired in our own Main Phase 2: it waits for their turn (their attack, removal, End Phase). User, 2026-11-11
-        /// (fired at Gorz + token in Main Phase 2); a hold since 2026-11-25 (was a search ban): worth breaking for a 2-for-3 like Vayu over Lyla first.</summary>
+        /// <summary>Hold Icarus Attack in our Main Phase 2. Search can pay the hold cost when firing it now is worthwhile.</summary>
         [HoldCost(HoldCosts.Strong)] // user, 2026-11-25: "make mp2 icarus a heavy hold"
         public const string IcarusWaitsForTheirTurn = "blackwing.icarus-waits-for-their-turn";
         public const string FreeBody = "blackwing.free-body";
@@ -37,25 +32,30 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         public const string IcarusPush = "blackwing.icarus-push";
         public const string KalutBoost = "blackwing.kalut-boost";
         public const string SiroccoBoost = "blackwing.sirocco-boost";
-        /// <summary>Sirocco's boost with nothing to gain: it's the only Blackwing, or their field has no monster and the boost isn't a one-attack lethal (user, 2026-11-16 / 2026-11-17 / 2026-11-25).</summary>
+        /// <summary>Sirocco's boost with nothing to gain: it's the only Blackwing, or their field has no monster
+        /// and the boost isn't a one-attack lethal.</summary>
         [HoldCost(HoldCosts.Strong)]
         public const string SiroccoBoostPointless = "blackwing.sirocco-boost-pointless";
-        /// <summary>Sirocco's boost with Honest suspected in their hand and a LIGHT (or face-down) monster of theirs out (user, 2026-11-17).</summary>
+        /// <summary>Sirocco's boost with Honest suspected in their hand and a LIGHT (or face-down) monster of
+        /// theirs out.</summary>
         public const string SiroccoBoostIntoHonest = "blackwing.sirocco-boost-into-honest";
-        /// <summary>Black Whirlwind stays in hand until a Blackwing Normal Summon follows (user, 2026-11-17). Also: Whirlwind activated this turn with the Normal Summon still to come holds every other move before the summon, so a line
-        /// pays this cost once per move between them (user, 2026-11-24: "increase the whirlwind waits for summon hold by how far apart the
-        /// whirlwind and summon are").</summary>
+        /// <summary>Black Whirlwind stays in hand until a Blackwing Normal Summon follows. Also: Whirlwind
+        /// activated this turn with the Normal Summon still to come holds every other move before the summon, so a
+        /// line pays this cost once per move between them.</summary>
         public const string WhirlwindWaitsForSummon = "blackwing.whirlwind-waits-for-summon";
-        /// <summary>A Blackwing Normal Summoned with Black Whirlwind in hand, also with one face-up (two search twice): its search is lost (user, 2026-11-24).</summary>
+        /// <summary>A Blackwing Normal Summoned with Black Whirlwind in hand, also with one face-up (two search
+        /// twice): its search is lost.</summary>
         [HoldCost(2)]
         public const string SummonWithWhirlwindInHand = "blackwing.summon-with-whirlwind-in-hand";
-        /// <summary>Ending the turn without a Normal Summon while Black Whirlwind is in hand or face-up (user, 2026-11-24).</summary>
+        /// <summary>Ending the turn without a Normal Summon while Black Whirlwind is in hand or face-up.</summary>
         [HoldCost(2)]
         public const string NoSummonWithWhirlwindInHand = "blackwing.no-summon-with-whirlwind-in-hand";
         /// <summary>Bora's free summon only when its attack adds a kill or a direct hit worth making this turn.</summary>
         public const string BodyNeedsPurpose = "blackwing.body-needs-purpose";
         /// <summary>With the Normal Summon still to come, a Blackwing is summoned before Sirocco's boost (it joins the total; after the boost it couldn't attack).</summary>
         public const string SummonBeforeSiroccoBoost = "blackwing.summon-before-sirocco-boost";
+        public const string SaveBrainControlForSirocco = "blackwing.save-brain-control-for-sirocco";
+
         public const string SiroccoFree = "blackwing.sirocco-free";
         public const string ArmedWingSteppingStone = "blackwing.armed-wing-stepping-stone";
         public const string BlackRoseWipe = "blackwing.black-rose-wipe";
@@ -64,13 +64,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         public const string ComboLethal = "blackwing.combo-lethal";
         public const string DadEffect = "blackwing.dad-effect";
         public const string DadSummon = "blackwing.dad-summon";
-        public const string DadTrim = "blackwing.dad-trim";
         public const string EffectSynchro = "blackwing.effect-synchro";
         public const string ExtraDeckSynchro = "blackwing.extra-deck-synchro";
         public const string GrepherEffect = "blackwing.grepher-effect";
         public const string GrepherSpecialForLethal = "blackwing.grepher-special-for-lethal";
         public const string HoldAscendant = "blackwing.hold-ascendant";
-        public const string HoldDadEffectForVayuPieces = "blackwing.hold-dad-effect-for-vayu-pieces";
         public const string HoldGrepherForDad = "blackwing.hold-grepher-for-dad";
         public const string HoldKnightForDad = "blackwing.hold-knight-for-dad";
         public const string NecroForLastMoment = "blackwing.necro-for-last-moment";

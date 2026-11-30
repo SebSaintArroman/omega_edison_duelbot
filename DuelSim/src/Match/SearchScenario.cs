@@ -112,8 +112,8 @@ internal static class SearchScenario
         view.OwnDeck.AddRange(Minus(mine.Main));
         view.OwnExtra.AddRange(Minus(mine.Extra));
 
-        // Their hidden cards: no guessing (as live, 2026-11-11): the hand cards the scenario names are known; the rest are
-        // inert stand-ins and the evaluator's threat term.
+        // Their hidden cards: no guessing: the hand cards the scenario names are known; the rest are inert
+        // stand-ins and the evaluator's threat term.
         view.EnemyKnownHand.AddRange(file.Theirs.Hand);
         var root = view.InBattlePhase ? OmegaBotWrapper.Enum.BotState.SelectBattleCmd : OmegaBotWrapper.Enum.BotState.SelectIdleCmd;
         return new Loaded(view, root, file.Deck, file.Opponent, file.UsedEffects);

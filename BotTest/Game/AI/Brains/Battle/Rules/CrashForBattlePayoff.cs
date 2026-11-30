@@ -48,8 +48,8 @@ namespace BotTest.Game.AI.Brains
         /// (deck brains override both). Default: Lyla better gone (she isn't a loss), else nothing.
         /// </summary>
         protected virtual double BattleDeathGain(DynamicCard card, DynamicCard killer, List<DynamicCard> theirMonsters) =>
-            // Lyla whose End Phase mill would deck us out goes at any cost (user, 2026-11-12): decisive, short of damage that kills
-            // us (the crash candidates already exclude that).
+            // Lyla whose End Phase mill would deck us out goes at any cost: decisive, short of damage that kills us
+            // (the crash candidates already exclude that).
             card.IsCode(LylaLightswornSorceress) && BattleDeathPayoff(card) != null ? TargetThreat(card) + LylaMustGoValue : 0;
 
         /// <summary>Value of getting rid of a Lyla whose mill would deck us out: larger than anything else a battle weighs.</summary>

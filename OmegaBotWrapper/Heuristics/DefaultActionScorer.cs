@@ -9,11 +9,62 @@ namespace OmegaBotWrapper.Heuristics
     /// </summary>
     public class DefaultActionScorer : IActionScorer
     {
+        public enum Weight
+        {
+            Legal,
+            SourceOffenseDivisor,
+            BoardValueDivisor,
+            Attack,
+            LethalAttack,
+            DirectAttack,
+            SafeAttack,
+            MainPhaseTwo,
+            BattleEnd,
+            Summon,
+            SummonOrderStep,
+            ReactiveSummonPenalty,
+            IdleBattle,
+            IdleEnd,
+            ForcedChain,
+            PassChain,
+            OptionalChainPenalty,
+            ForcedChainOrderStep,
+            OrderBias,
+            StableOrderBias
+        }
+
+        public static int DefaultWeight(Weight weight) => weight switch
+        {
+            Weight.Legal => 1000,
+            Weight.SourceOffenseDivisor => 100,
+            Weight.BoardValueDivisor => 1000,
+            Weight.Attack => 200,
+            Weight.LethalAttack => 5000,
+            Weight.DirectAttack => 500,
+            Weight.SafeAttack => 300,
+            Weight.MainPhaseTwo => 25,
+            Weight.BattleEnd => 10,
+            Weight.Summon => 400,
+            Weight.SummonOrderStep => 100,
+            Weight.ReactiveSummonPenalty => 5000,
+            Weight.IdleBattle => 100,
+            Weight.IdleEnd => 10,
+            Weight.ForcedChain => 5000,
+            Weight.PassChain => 200,
+            Weight.OptionalChainPenalty => 100,
+            Weight.ForcedChainOrderStep => 100,
+            Weight.OrderBias => 20,
+            Weight.StableOrderBias => 1000,
+            _ => throw new ArgumentOutOfRangeException(nameof(weight))
+        };
+
+        private readonly Func<Weight, int> _weight;
         private readonly ICardEvaluator _cardEvaluator;
         private readonly IBoardEvaluator _boardEvaluator;
 
-        public DefaultActionScorer(ICardEvaluator cardEvaluator, IBoardEvaluator boardEvaluator)
+        public DefaultActionScorer(ICardEvaluator cardEvaluator, IBoardEvaluator boardEvaluator, Func<Weight, int>? weight = null)
         {
+            _weight = weight ?? DefaultWeight;
             _cardEvaluator = cardEvaluator;
             _boardEvaluator = boardEvaluator;
         }
@@ -29,7 +80,7 @@ namespace OmegaBotWrapper.Heuristics
                 return new ScoredAction { Action = candidate, Score = int.MinValue / 2, Reasons = reasons };
             }
 
-            score += 1000;
+            score += _weight(Weight.Legal);
             reasons.Add("legal");
 
             switch (candidate.State)
@@ -49,7 +100,7 @@ namespace OmegaBotWrapper.Heuristics
 
             if (candidate.SourceCard is DynamicCard source)
             {
-                score += _cardEvaluator.EvaluateOffense(source) / 100;
+                score += _cardEvaluator.EvaluateOffense(source) / Math.Max(1, _weight(Weight.SourceOffenseDivisor));
                 foreach (var tag in _cardEvaluator.GetArchetypeTags(source))
                     reasons.Add($"archetype:{tag}");
                 foreach (var tag in _cardEvaluator.GetComboTags(source))
@@ -60,7 +111,7 @@ namespace OmegaBotWrapper.Heuristics
                     score += ScoreHandTrapWindow(context, candidate, source, reasons);
             }
 
-            score += _boardEvaluator.EvaluateBoardValue(context.Field) / 1000;
+            score += _boardEvaluator.EvaluateBoardValue(context.Field) / Math.Max(1, _weight(Weight.BoardValueDivisor));
             score += GetOrderBias(candidate);
 
             return new ScoredAction
@@ -85,19 +136,19 @@ namespace OmegaBotWrapper.Heuristics
         {
             if (candidate.Kind == CandidateActionKind.Attack)
             {
-                score += 200;
+                score += _weight(Weight.Attack);
                 reasons.Add("prefer-attack");
 
                 if (candidate.SourceCard is DynamicCard attacker)
                 {
                     if (_boardEvaluator.CanDetectLethal(context.Field, attacker))
                     {
-                        score += 5000;
+                        score += _weight(Weight.LethalAttack);
                         reasons.Add("detectable-lethal");
                     }
                     else if (attacker.CanDirectAttack && _boardEvaluator.HasKnownDirectPath(context.Field))
                     {
-                        score += 500;
+                        score += _weight(Weight.DirectAttack);
                         reasons.Add("direct-path");
                     }
                 }
@@ -106,7 +157,7 @@ namespace OmegaBotWrapper.Heuristics
                     candidate.SourceCard is DynamicCard source &&
                     _boardEvaluator.IsSafeAttack(source, defender))
                 {
-                    score += 300;
+                    score += _weight(Weight.SafeAttack);
                     reasons.Add("safe-attack");
                 }
 
@@ -115,14 +166,14 @@ namespace OmegaBotWrapper.Heuristics
 
             if (candidate.Kind == CandidateActionKind.ToMainPhaseTwo)
             {
-                score += 25;
+                score += _weight(Weight.MainPhaseTwo);
                 reasons.Add("preserve-main2");
                 return;
             }
 
             if (candidate.Kind == CandidateActionKind.ToEndPhase)
             {
-                score += 10;
+                score += _weight(Weight.BattleEnd);
                 reasons.Add("fallback-end");
             }
         }
@@ -132,25 +183,25 @@ namespace OmegaBotWrapper.Heuristics
             switch (candidate.Kind)
             {
                 case CandidateActionKind.Summon:
-                    score += 400;
+                    score += _weight(Weight.Summon);
                     reasons.Add("prefer-summon");
-                    score += GetStableOrderBias(candidate, 100);
+                    score += GetStableOrderBias(candidate, _weight(Weight.SummonOrderStep));
                     reasons.Add("preserve-default-summon-order");
                     if (candidate.SourceCard is DynamicCard summon &&
                         _cardEvaluator.ShouldAvoidNormalSummon(summon))
                     {
-                        score -= 5000;
+                        score -= _weight(Weight.ReactiveSummonPenalty);
                         reasons.Add("avoid-normal-summoning-reactive-card");
                     }
                     break;
 
                 case CandidateActionKind.ToBattlePhase:
-                    score += 100;
+                    score += _weight(Weight.IdleBattle);
                     reasons.Add("prefer-battle-when-idle");
                     break;
 
                 case CandidateActionKind.ToEndPhase:
-                    score += 10;
+                    score += _weight(Weight.IdleEnd);
                     reasons.Add("idle-fallback-end");
                     break;
             }
@@ -160,41 +211,41 @@ namespace OmegaBotWrapper.Heuristics
         {
             if (candidate.IsForced)
             {
-                score += 5000;
+                score += _weight(Weight.ForcedChain);
                 reasons.Add("forced-chain");
             }
 
             if (candidate.Kind == CandidateActionKind.PassChain)
             {
-                score += 200;
+                score += _weight(Weight.PassChain);
                 reasons.Add("avoid-optional-chain");
                 return;
             }
 
             if (candidate.Kind == CandidateActionKind.ActivateChain)
             {
-                score -= candidate.IsForced ? 0 : 100;
+                score -= candidate.IsForced ? 0 : _weight(Weight.OptionalChainPenalty);
                 reasons.Add(candidate.IsForced ? "resolve-forced-chain" : "optional-chain-default-low");
                 if (candidate.IsForced)
                 {
-                    score += GetStableOrderBias(candidate, 100);
+                    score += GetStableOrderBias(candidate, _weight(Weight.ForcedChainOrderStep));
                     reasons.Add("preserve-default-chain-order");
                 }
             }
         }
 
-        private static int GetOrderBias(CandidateAction candidate)
+        private int GetOrderBias(CandidateAction candidate)
         {
             if (candidate.Order is not int order)
                 return 0;
-            return Math.Max(0, 20 - order);
+            return Math.Max(0, _weight(Weight.OrderBias) - order);
         }
 
-        private static int GetStableOrderBias(CandidateAction candidate, int multiplier)
+        private int GetStableOrderBias(CandidateAction candidate, int multiplier)
         {
             if (candidate.Order is not int order)
                 return 0;
-            return Math.Max(0, 1000 - (order * multiplier));
+            return Math.Max(0, _weight(Weight.StableOrderBias) - (order * multiplier));
         }
     }
 }

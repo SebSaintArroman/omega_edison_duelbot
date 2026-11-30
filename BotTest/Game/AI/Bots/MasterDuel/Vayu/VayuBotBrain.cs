@@ -23,7 +23,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
     /// </summary>
     public sealed class VayuBotBrain : DeckBotBrain
     {
-        // ------------------------------------------------------------------ tunable numbers (bot-tuning-<deck>.txt, user 2026-11-16)
+        // ------------------------------------------------------------------ tunable numbers
 
         [Tunable("Dark Armed Dragon in hand that is live (or can be made live), in rough card points (discard / Allure choices).")]
         public static readonly Tuned<double> DadLiveHandValue = new(7);
@@ -211,9 +211,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
             IActionScorer? actionScorer = null)
             : base(cardEvaluator, boardEvaluator, actionScorer)
         {
-            // Round 3 (2026-11-09, 1,500 duels, v2) tested at 75% fired vs skipped: dad-trim +4.9, chain-bait +2.6,
-            // plague-synchro -1.3 (neutral), hold-knight-for-dad (too few skips to tell): all fire always again (as designed).
-            // Holding a single set back for Heavy Storm lost in both MachinaControl tests (-3.5, -4.2 points fired vs
+            // Round 3 tested at 75% fired vs skipped: dad-trim +4.9, chain-bait +2.6, plague-synchro -1.3
+            // (neutral), hold-knight-for-dad (too few skips to tell): all fire always again (as designed). Holding
+            // a single set back for Heavy Storm lost in both MachinaControl tests (-3.5, -4.2 points fired vs
             // skipped) and shows the same negative lift here (-4.4): off.
             Rules.Set(DeckRules.HoldSetForStorm, 0);
         }
@@ -258,7 +258,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
             if (await TryBackrowRemovalAsync(context, state, enemySpells.Count,
                     botSpells.Count(card => card.ID > 0 && !card.IsCode(CardId.HeavyStorm))) is IdleCmdResponse backrow)
                 return backrow;
-            // Shared monster staples (Smashing Ground, Brain Control; round-robin 36, 47).
+            // Shared monster staples (Smashing Ground, Brain Control).
             if (await TryMonsterStaplesAsync(context) is IdleCmdResponse monsterStaple)
                 return monsterStaple;
 
@@ -764,7 +764,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
 
         public override async Task<int> OnSelectChainAsync(DecisionContext<SelectChainData> context, CancellationToken ct = default)
         {
-            // Our Goyo Guardian taking the monster it destroyed: always (seen 2026-11-10: Vayu passed on taking Card Trooper).
+            // Our Goyo Guardian taking the monster it destroyed: always.
             if (OwnTakeControlTrigger(context) is int takeControl)
                 return takeControl;
             var state = context.StateData;
@@ -815,9 +815,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
                     return priorityIndex;
             }
 
-            // Bait cards (Jar of Greed, Legacy of Yata-Garasu, MST) set and chained when the opponent's removal would
-            // hit them, and the Jar of Greed / Gorz trick: shared staple rules.
-            // (Any set card of ours: one about to be removed is used if it does any good; user, 2026-11-12.)
+            // Bait cards (Jar of Greed, Legacy of Yata-Garasu, MST) set and chained when the opponent's removal
+            // would hit them, and the Jar of Greed / Gorz trick: shared staple rules. (Any set card of ours: one
+            // about to be removed is used if it does any good)
             if (options.Any(IsOurSetCard))
             {
                 await PrepareContextAsync(context, ct);
@@ -1021,8 +1021,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
         }
 
         // Blackwing synchro Vayu makes for each Level (Vayu L1 + partner), and its ATK (Vayu negates its effects).
-        // The Blackwing synchro Vayu makes at each Level, and its ATK; 0 when none is left in our Extra Deck (user, 2026-11-11:
-        // plans counted on an Armor Master after both were used, and Vayu's cost then only offered Sirocco).
+        // The Blackwing synchro Vayu makes at each Level, and its ATK; 0 when none is left in our Extra Deck.
         private int VayuSynchroAtk(int level) => !_extraVayuLevels.Contains(level) ? 0 : level switch { 6 => 2300, 7 => 2500, 8 => 2800, _ => 0 };
 
         // Levels whose Vayu synchro is still in our Extra Deck (refreshed with the field).
@@ -1202,24 +1201,21 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
         }
 
         // This brain has its own Gorz / Mirror Force / Torrential chain rules (see OnSelectChainAsync).
-        // Version history (DuelSim records it per duel): 1 = 2026-11-09 first versioned build. 2 = rules under test for the
-        // Vayu round. 3 = round 3 results (see the constructor).
-        // 4 = shared fixes from the user's notes: floaters attacked, Ryko's flip not on our own card.
-        public override int BrainVersion => 9; // v9: turn-start searches send their lines to moves short of them; replays draw the real cards (pre-errata ids); borrowed monsters may change position in the lines (shared). v8: synchro with a Tuner already on the field (shared)
+        // Recorded in duel results to identify the strategy version.
+        public override int BrainVersion => 9;
 
         /// <summary>
         /// Play search setup: Dark Armed Dragon in hand comes out with exactly 3 DARK monsters in our graveyard (2 is one
         /// mill away; 4+ shuts it off until one leaves).
         /// </summary>
-        // The MCTS's card values for this deck (user, 2026-11-11: lines "scored by the brain's rules about what cards are
-        // good"): graveyard pieces that make plays.
-        // (No deck graveyard values: Vayu, Plaguespreader and Necro Gardna have their own graveyard readings; user, 2026-11-17.)
+        // The MCTS's card values for this deck: graveyard pieces that make plays. (No deck graveyard values: Vayu,
+        // Plaguespreader and Necro Gardna have their own graveyard readings)
 
         internal override double SearchSetupValue(DuelSim.Engine.SideSummary own)
         {
             double value = 0;
-            // A face-up Card Trooper of ours is a mill engine: every turn it fills the graveyard for Vayu's synchros and Dark
-            // Armed Dragon (user, 2026-11-10: Goyo should take their Trooper rather than kill a Stardust it can't take).
+            // A face-up Card Trooper of ours is a mill engine: every turn it fills the graveyard for Vayu's
+            // synchros and Dark Armed Dragon.
             if (own.Monsters.Any(m => m.FaceUp && Search.SearchHost.Is(m.Code, CardId.CardTrooper)))
                 value += TrooperSetupValue;
             if (own.HandCodes.Any(code => Search.SearchHost.Is(code, CardId.DarkArmedDragon)))
@@ -1227,7 +1223,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
                 int darks = own.GraveCodes.Count(code => (Search.SearchHost.Type(code) & 0x1) != 0 && Search.SearchHost.Attribute(code) == 0x20);
                 value += darks == 3 ? DadLiveSetupValue : darks == 2 ? DadNearSetupValue : 0;
             }
-            // Vayu pairs in the graveyard: each worth a share of the synchro it makes (user, 2026-11-17; replaces the Sirocco-only pair).
+            // Vayu pairs in the graveyard: each worth a share of the synchro it makes.
             return value;
         }
 
@@ -1318,8 +1314,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
                     if (x.Card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor))
                         return vayus < partners ? BurialRankVayuShort : vayus == partners ? BurialRankVayuEven : BurialRankVayuSpare;
                     if (x.Card.IsCode(VayuPartners))
-                        // A partner beyond the Vayus makes no play: below Necro Gardna (user, 2026-11-11: Miracle Dig returned a third
-                        // Armed Wing for two Vayus, when Necro Gardna was the better pick).
+                        // A partner beyond the Vayus makes no play: below Necro Gardna.
                         return (partners < vayus ? BurialRankPartnerShort : partners == vayus ? BurialRankPartnerEven : BurialRankPartnerSpare) + x.Card.Level * 0.01; // higher Level first
                     if (x.Card.IsCode(CardId.PlaguespreaderZombie))
                         return plague ? BurialRankPlagueSecond : BurialRankPlague;
@@ -1735,8 +1730,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
             int graveDarks = grave.Count(card => card.HasType(CardType.Monster) && (card.Attribute & (int)CardAttribute.Dark) != 0);
             if (dadOnField || dad != null)
             {
-                // One use per DARK in the graveyard (user, 2026-11-12, round-robin 7: three DARKs, two uses counted). Each destroys
-                // any card: their monsters first, then their set cards.
+                // One use per DARK in the graveyard. Each destroys any card: their monsters first, then their set
+                // cards.
                 for (int i = 0; i < graveDarks; i++)
                 {
                     plays.Add(new Extension
@@ -1828,10 +1823,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
             if (plays.Count < 2)
                 return null; // a single play is handled by its own lethal check below
 
-            // DAD's uses take targets in the same order as the real targeting (DeckBotBrain.Targeting, user 2026-11-12): the turn's
-            // first use a monster, then monsters bigger than DAD, then their set cards (a set trap is the likeliest thing to
-            // stop the lethal), then the other monsters. So the plan only counts as lethal if it still is after that, and set
-            // cards it leaves standing cost extra (SetCardLeftCost each).
+            // DAD's uses take targets in the same order as the real targeting (DeckBotBrain.Targeting): the turn's
+            // first use a monster, then monsters bigger than DAD, then their set cards (a set trap is the likeliest
+            // thing to stop the lethal), then the other monsters. So the plan only counts as lethal if it still is
+            // after that, and set cards it leaves standing cost extra (SetCardLeftCost each).
             int setCards = (await GetEnemySpellCardsAsync()).Count(card => !card.IsFaceup());
             (int Turns, int SetLeft) Simulate(IEnumerable<Extension> set)
             {
@@ -1885,8 +1880,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
             if (plan == null)
                 return null;
 
-            // DAD uses left over (DARKs to spare) go on their set cards before the attacks: a trap destroyed first can't stop the
-            // lethal (round-robin 7: a third DAD use would have taken the Torrential instead of spending Lyla's effect on it).
+            // DAD uses left over (DARKs to spare) go on their set cards before the attacks: a trap destroyed first
+            // can't stop the lethal.
             int setCardsLeft = Simulate(plan).SetLeft;
             if (setCardsLeft > 0 && (dadOnField || dad != null && plan.Contains(dad)))
             {
@@ -1922,10 +1917,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
                 if (through < 1)
                     planText += $"; {throughWhy}{aheadNote}; rolled to go for it";
             }
-            // The whole sequence is handed over at once and followed (DeckBotBrain.TurnPlan, user 2026-11-12): the first play now,
-            // the rest and the Battle Phase as the turn plan, so no other rule acts in between (round-robin 7: the Lyla rule
-            // used her effect between the plan's steps and broke the lethal). Each later play's own bookkeeping (Vayu's planned
-            // synchro, the Normal Summon used) runs as the plan takes it. The attacks: an all-out push, committed.
+            // The whole sequence is handed over at once and followed (DeckBotBrain.TurnPlan): the first play now,
+            // the rest and the Battle Phase as the turn plan, so no other rule acts in between. Each later play's
+            // own bookkeeping (Vayu's planned synchro, the Normal Summon used) runs as the plan takes it. The
+            // attacks: an all-out push, committed.
             for (int i = 0; i < plan.Count; i++)
             {
                 var response = plan[i].Execute();

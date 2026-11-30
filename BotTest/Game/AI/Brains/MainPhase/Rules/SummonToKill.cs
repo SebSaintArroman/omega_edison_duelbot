@@ -12,12 +12,9 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.summon-to-kill
-        /// A face-up defence-position effect monster of theirs that our summon destroys in battle this turn (user, 2026-11-12: "I
-        /// would've attacked lyla with jinzo returner here a long time ago": Lyla in defence at 200, our 600 kept in hand because it
-        /// didn't beat their 2500). The kill is worth exposing the monster, even next to a bigger attacker. Not a Treeborn Frog that
-        /// would just come back. The attack is committed.
+        /// <summary> RULE deck.summon-to-kill A face-up defence-position effect monster of theirs that our summon
+        /// destroys in battle this turn. The kill is worth exposing the monster, even next to a bigger attacker.
+        /// Not a Treeborn Frog that would just come back. The attack is committed.
         /// </summary>
         private IdleCmdResponse? SummonToKill(SummonSituation s)
         {

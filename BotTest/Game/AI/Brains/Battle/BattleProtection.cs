@@ -9,11 +9,10 @@ using static BotTest.Game.AI.CardId;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// Battle protection (shared staples, user 2026-11-11: "shield warrior and waboku should both be considered when deciding
-    /// when to attack, not just when being attacked (but also then)"): Shield Warrior banished from our graveyard keeps our
-    /// battling monster from being destroyed by that battle; Waboku keeps all of ours alive and stops the battle damage. So a
-    /// monster that gains from battling (a Gladiator Beast tags out after it battled) may attack into one that beats it, and in
-    /// the damage step, on either turn, our battling monster that would die is saved.
+    /// Battle protection (shared staples): Shield Warrior banished from our graveyard keeps our battling
+    /// monster from being destroyed by that battle; Waboku keeps all of ours alive and stops the battle damage. So
+    /// a monster that gains from battling (a Gladiator Beast tags out after it battled) may attack into one that
+    /// beats it, and in the damage step, on either turn, our battling monster that would die is saved.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -47,13 +46,10 @@ namespace BotTest.Game.AI.Brains
             var protection = await BattleProtectionAsync();
             int lp = await CurrentField.GetBotLifePoints();
             static int Power(DynamicCard card) => card.IsAttack() ? card.Attack : card.Defense;
-            // A face-up defence-position monster can't destroy our attacker: battling it is safe without protection, for the
-            // damage (user, 2026-11-13, round-robin 29b: "glads will sometimes want to attack into defence position monsters if
-            // there's no more favourable attack target even if they can't kill that monster (eg a retiari attacking into a face
-            // up hamster if the only other monster is a set ryko), just so that they can tag out"). The damage keeps us above
-            // DangerLifePoints.
+            // A face-up defence-position monster can't destroy our attacker: battling it is safe without
+            // protection, for the damage. The damage keeps us above DangerLifePoints.
             bool Safe(DynamicCard attacker, DynamicCard target) =>
-                protection is { } p ? p.StopsDamage || Power(target) - attacker.Attack < lp // any damage we survive (user, 2026-11-11)
+                protection is { } p ? p.StopsDamage || Power(target) - attacker.Attack < lp // any damage we survive
                                     : !target.IsAttack() && lp - Math.Max(0, target.Defense - attacker.Attack) > DangerLifePoints;
             var pick = attackableCards
                 .Select(attacker => (Attacker: attacker, Gain: BattleGain(attacker)))
@@ -114,14 +110,14 @@ namespace BotTest.Game.AI.Brains
                 context.Bot.LogNote($"deck brain: Waboku: {CardNames.Get(theirs.ID)}'s battle damage ({damage}) would kill us");
                 return waboku;
             }
-            // Only monsters that gain from battling are protected (Gladiator Beasts: user, 2026-11-11, "don't use shield warrior
-            // or waboku to protect monsters that aren't glads"); and not once Waboku already covers this turn.
+            // Only monsters that gain from battling are protected (Gladiator Beasts); and not once Waboku already
+            // covers this turn.
             if (!dies || BattleGain(ours) is not string gain || _wabokuTurn == context.Header.CurrentTurn)
                 return null;
             string why = $"{CardNames.Get(ours.ID)} would be destroyed by {CardNames.Get(theirs.ID)}; kept alive, {gain}";
-            // Waboku covers every battle this turn, Shield Warrior one: Waboku when more than one battle needs help (several of
-            // their attackers bigger than our Gladiator Beasts, or several of ours to attack into bigger monsters), else Shield
-            // Warrior (user, 2026-11-11).
+            // Waboku covers every battle this turn, Shield Warrior one: Waboku when more than one battle needs help
+            // (several of their attackers bigger than our Gladiator Beasts, or several of ours to attack into
+            // bigger monsters), else Shield Warrior.
             int needing = await BattlesNeedingHelpAsync(weAttack);
             bool preferWaboku = needing >= 2 || shield < 0;
             if (preferWaboku && waboku >= 0 && Rule(DeckRules.BattleProtection))

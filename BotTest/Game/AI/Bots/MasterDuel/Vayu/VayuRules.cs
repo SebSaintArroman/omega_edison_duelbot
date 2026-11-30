@@ -16,13 +16,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
         public const string ComboLethal = "vayu.combo-lethal";
         public const string DadEffect = "vayu.dad-effect";
         public const string DadSummon = "vayu.dad-summon";
-        public const string DadTrim = "vayu.dad-trim";
         public const string EffectSynchro = "vayu.effect-synchro";
         public const string ExtraDeckSynchro = "vayu.extra-deck-synchro";
         public const string GrepherEffect = "vayu.grepher-effect";
         public const string GrepherSpecialForLethal = "vayu.grepher-special-for-lethal";
         public const string HoldAscendant = "vayu.hold-ascendant";
-        public const string HoldDadEffectForVayuPieces = "vayu.hold-dad-effect-for-vayu-pieces";
         public const string HoldGrepherForDad = "vayu.hold-grepher-for-dad";
         public const string HoldKnightForDad = "vayu.hold-knight-for-dad";
         public const string NecroForLastMoment = "vayu.necro-for-last-moment";

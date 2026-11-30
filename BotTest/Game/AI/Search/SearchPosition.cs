@@ -122,9 +122,9 @@ namespace BotTest.Game.AI.Search
             """;
 
         /// <summary>
-        /// The rebuilt turn's engine hooks (GetTurnID, RandomSelect, Draw, GetBattledGroupCount), loaded once per engine duel with the
-        /// search's setup (PuzzleEngine) instead of in every position (line-time audit 2026-11-25: the same 1.5 KB parsed every line). Each
-        /// position sets the tables they read (_st_turn, _st_cards, _st_draws, _st_random, _st_battled): see ToLua.
+        /// The rebuilt turn's engine hooks (GetTurnID, RandomSelect, Draw, GetBattledGroupCount), loaded
+        /// once per engine duel with the search's setup (PuzzleEngine) instead of in every position. Each position
+        /// sets the tables they read (_st_turn, _st_cards, _st_draws, _st_random, _st_battled): see ToLua.
         /// </summary>
         internal const string RebuildHooksSetup =
             // GetTurnID: cards that got where they are this turn read as the rebuilt turn's (_st_cards).
@@ -216,16 +216,16 @@ namespace BotTest.Game.AI.Search
                 if (card.EquippedTo >= 0)
                     lua.Append("if c[").Append(i + 1).Append("] and c[").Append(card.EquippedTo + 1).Append("] then Debug.PreEquip(c[")
                         .Append(i + 1).Append("],c[").Append(card.EquippedTo + 1).Append("]) ")
-                        // A monster equipped is an Equip Spell, as the engine's own equip makes it (operations.cpp equip: EFFECT_CHANGE_TYPE);
-                        // PreEquip doesn't, so a rebuilt union stayed a monster card and Heavy Storm passed it by (DuelSim 2026-11-26: our
-                        // equipped Machina Gearframe survived our own Heavy Storm in every line).
+                        // A monster equipped is an Equip Spell, as the engine's own equip makes it (operations.cpp
+                        // equip: EFFECT_CHANGE_TYPE); PreEquip doesn't, so a rebuilt union stayed a monster card
+                        // and Heavy Storm passed it by.
                         .Append("if c[").Append(i + 1).Append("]:IsOriginalType(TYPE_MONSTER) then local te=Effect.CreateEffect(c[").Append(i + 1)
                         .Append("]) te:SetType(EFFECT_TYPE_SINGLE) te:SetCode(EFFECT_CHANGE_TYPE) te:SetProperty(EFFECT_FLAG_CANNOT_DISABLE) ")
                         .Append("te:SetValue(TYPE_EQUIP+TYPE_SPELL+(c[").Append(i + 1).Append("]:IsOriginalType(TYPE_UNION) and TYPE_UNION or 0)) ")
                         .Append("te:SetReset(RESET_EVENT+RESETS_STANDARD) c[").Append(i + 1).Append("]:RegisterEffect(te) end ")
-                        // A union equipped by its own effect also gets its union state (equip limit + union status); a bare
-                        // PreEquip leaves an equip the engine destroys at once as illegal (round-robin entry 6: Gearframe
-                        // vanished from every rebuilt board). With the state, unequipping it is on offer too.
+                        // A union equipped by its own effect also gets its union state (equip limit + union
+                        // status); a bare PreEquip leaves an equip the engine destroys at once as illegal. With the
+                        // state, unequipping it is on offer too.
                         .Append("if c[").Append(i + 1).Append("]:IsHasEffect(EFFECT_UNION_LIMIT) then aux.SetUnionState(c[")
                         .Append(i + 1).Append("]) end end\n");
                 if (card.EquippedTo >= 0 && SearchHost.Is(card.Code, DarkNecrofear))
@@ -257,41 +257,41 @@ namespace BotTest.Game.AI.Search
             lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS) e:SetCode(EVENT_DRAW) ")
                 .Append("e:SetOperation(function(e,tp,eg,ep) if _st_hide_new and ep==0 then for c in aux.Next(eg) do _st_blank_card(c) end end end) ")
                 .Append("Duel.RegisterEffect(e,0) end\n");
-            // Monsters controlled by the player who doesn't own them: a control effect keeps them where they are (without one the
-            // engine sends a card home to its owner). Borrowed ones (C1, user 2026-11-16: Brain Control) go back at the End Phase, as
-            // the card's own effect does it; taken ones (Goyo Guardian) stay.
+            // Monsters controlled by the player who doesn't own them: a control effect keeps them where they are
+            // (without one the engine sends a card home to its owner). Borrowed ones (C1) go back at the End Phase,
+            // as the card's own effect does it; taken ones (Goyo Guardian) stay.
             for (int i = 0; i < Cards.Count; i++)
                 if (Cards[i].TakenControl || Cards[i].BorrowedUntilEnd)
                     lua.Append($"if c[{i + 1}] then local e=Effect.CreateEffect(c[{i + 1}]) e:SetType(EFFECT_TYPE_SINGLE) e:SetCode(EFFECT_SET_CONTROL) ")
                         .Append($"e:SetValue({Cards[i].Controller}) e:SetReset(RESET_EVENT+RESETS_STANDARD{(Cards[i].BorrowedUntilEnd ? "+RESET_PHASE+PHASE_END" : "")}) ")
                         .Append($"c[{i + 1}]:RegisterEffect(e) end\n");
-            // Temporary monsters keep their fate (user, 2026-11-18: "the jinzo ... dies next turn ... by the effect of jinzo returner"): a Jinzo
-            // revived by Jinzo - Returner is destroyed in its controller's End Phase (Returner's own delayed effect, which a rebuilt card lacks),
-            // and our Darius shuffles the monster it revived (its card target) back into the deck when it leaves the field (Darius' own
-            // leave-field handler, registered when it revived and lost in a rebuild).
+            // Temporary monsters keep their fate: a Jinzo revived by Jinzo - Returner is destroyed in its
+            // controller's End Phase (Returner's own delayed effect, which a rebuilt card lacks), and our Darius
+            // shuffles the monster it revived (its card target) back into the deck when it leaves the field
+            // (Darius' own leave-field handler, registered when it revived and lost in a rebuild).
             for (int i = 0; i < Cards.Count; i++)
             {
                 string c = $"c[{i + 1}]";
                 // A position lock that outlives the rebuild (Lyla's "cannot change its battle position until the end of your next turn"): counted in
                 // End Phases, the skipped turns' ones included (their resets fire too).
                 if (Cards[i].PositionLockEndPhases > 0 && Cards[i].Location == LocMZone)
-                    // A field effect on its field id: the card's own single effect didn't hold in the rebuild (2026-11-25).
+                    // A field effect on its field id: the card's own single effect didn't hold in the rebuild.
                     lua.Append($"if {c} then local fid={c}:GetFieldID() local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetCode(EFFECT_CANNOT_CHANGE_POSITION) ")
                         .Append("e:SetTargetRange(LOCATION_MZONE,LOCATION_MZONE) e:SetTarget(function(e,tc) return tc:GetFieldID()==fid end) ")
                         .Append($"e:SetReset(RESET_PHASE+PHASE_END,{Cards[i].PositionLockEndPhases + SkipTurns}) Duel.RegisterEffect(e,0) end\n");
-                // Once-per-turn effects already used in the real turn (user, 2026-11-25: "once per turn effects can only be activated once per
-                // turn and it should understand that"): a rebuilt card's count limits start fresh, so the lines offered Card Trooper's mill a
-                // second time. The used effects only, by description index (not the whole card: Gearframe's summon trigger used leaves its
-                // equip free), each with a count limit left, for the rebuilt turn only. Spent at the start of the rebuilt turn's Draw Phase: the
-                // engine recharges every count limit as a turn begins, so spending them while the position loads did nothing.
+                // Once-per-turn effects already used in the real turn: a rebuilt card's count limits start fresh,
+                // so the lines offered Card Trooper's mill a second time. The used effects only, by description
+                // index (not the whole card: Gearframe's summon trigger used leaves its equip free), each with a
+                // count limit left, for the rebuilt turn only. Spent at the start of the rebuilt turn's Draw Phase:
+                // the engine recharges every count limit as a turn begins, so spending them while the position
+                // loads did nothing.
                 if (Cards[i].UsedEffectMask != 0 && Cards[i].Location is LocMZone or LocSZone)
                     lua.Append($"if {c} then local tc={c} local g=Effect.GlobalEffect() g:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS) g:SetCode(EVENT_PHASE_START+PHASE_DRAW) ")
                         .Append("g:SetOperation(function() if Duel.GetTurnCount()~=_st_turn then return end ")
                         .Append("for _,e in ipairs({tc:GetOwnEffects()}) do local d=e:GetDescription() ")
                         .Append($"if d>=16 and (({Cards[i].UsedEffectMask}>>(d&15))&1)==1 and e:GetCountLimit()>0 then e:UseCountLimit({Cards[i].Controller}) end end end) ")
                         .Append("Duel.RegisterEffect(g,0) end\n");
-                // Vayu's synchro keeps its effects negated in the rebuild (live 2026-11-27, Blackwing Hybrid #045: Armed Wing's boost and piercing
-                // came back and the replay missed).
+                // Vayu's synchro keeps its effects negated in the rebuild.
                 if (Cards[i].Negated && Cards[i].Location == LocMZone)
                     lua.Append($"if {c} then {c}:NegateEffects({c}) end\n");
                 if (Cards[i].DestroyAtOwnersEnd && Cards[i].Location == LocMZone)
@@ -319,26 +319,25 @@ namespace BotTest.Game.AI.Search
             for (int p = 0; p < Math.Min(2, SkipTurns); p++)
                 lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) e:SetCode(EFFECT_SKIP_TURN) ")
                     .Append("e:SetTargetRange(1,0) e:SetReset(RESET_PHASE+PHASE_END,").Append(p + 1).Append(") Duel.RegisterEffect(e,").Append(p).Append(") end\n");
-            // Cards that got where they are this turn (summoned, set, sent to the graveyard, banished): a rebuilt card has no turn
-            // id, so "except the turn it was sent to the GY" (aux.exccon: Skill Successor) and "the turn it was summoned" checks
-            // read it as an old card (seen 2026-11-15: a mid-chain replay offered Skill Successor's GY effect the turn it was sent).
-            // GetTurnID answers the rebuilt turn for them while the line is in that turn; the engine's own id once it moves on.
-            // (The hooks that read these tables are loaded once per engine: RebuildHooksSetup.)
+            // Cards that got where they are this turn (summoned, set, sent to the graveyard, banished): a rebuilt
+            // card has no turn id, so "except the turn it was sent to the GY" (aux.exccon: Skill Successor) and
+            // "the turn it was summoned" checks read it as an old card. GetTurnID answers the rebuilt turn for them
+            // while the line is in that turn; the engine's own id once it moves on. (The hooks that read these
+            // tables are loaded once per engine: RebuildHooksSetup.)
             lua.Append("_st_cards={}\n");
-            // A replay's draws: before each of our draw effects in the rebuilt turn, the card the real game drew goes to the top of the
-            // deck (a shuffle first, as Pot of Avarice does, would otherwise draw at random; user, 2026-11-15). Only these cards, once each.
-            // By official id (2026-11-26: Omega's pre-errata ids, official + 20, read as the official card in the engine, so IsCode(9126371)
-            // never found Swap Frog: the forced draw was dropped, every line drew at random and ~95% missed the replay).
+            // A replay's draws: before each of our draw effects in the rebuilt turn, the card the real game drew
+            // goes to the top of the deck (a shuffle first, as Pot of Avarice does, would otherwise draw at
+            // random). Only these cards, once each. By official id.
             static int Official(int code) => SearchHost.CanonicalId(code) is > 0 and var official ? official : code;
             lua.Append("_st_draws={").Append(string.Join(",", ForcedDraws.Select(Official))).Append("}\n");
-            // A replay's random picks (seen 2026-11-18: Thestalos discarded another card of ours in the line): the cards that really went, first.
+            // A replay's random picks: the cards that really went, first.
             lua.Append("_st_random={").Append(string.Join(",", RandomPicks.Select(Official))).Append("}\n");
-            // Our monsters that attacked this turn battled: a Gladiator Beast's tag-out checks GetBattledGroupCount() > 0, which a
-            // rebuilt card reads as 0 (seen 2026-11-15: a mid-chain replay after Laquari's attack never got its tag-out window).
+            // Our monsters that attacked this turn battled: a Gladiator Beast's tag-out checks
+            // GetBattledGroupCount() > 0, which a rebuilt card reads as 0.
             lua.Append("_st_battled={}\n");
-            // A Gladiator Beast summoned by a Gladiator's effect carries its own flag (Laquari: 2100 ATK); the rebuilt one doesn't,
-            // so its base stats come out wrong (seen 2026-11-15: Gorz into a 2100 Laquari dealt 600, the lines 900). Restored when
-            // the real base ATK / DEF differ from the rebuilt card's.
+            // A Gladiator Beast summoned by a Gladiator's effect carries its own flag (Laquari: 2100 ATK); the
+            // rebuilt one doesn't, so its base stats come out wrong. Restored when the real base ATK / DEF differ
+            // from the rebuilt card's.
             for (int i = 0; i < Cards.Count; i++)
             {
                 var card = Cards[i];
@@ -349,8 +348,8 @@ namespace BotTest.Game.AI.Search
                                  (card.BaseDefense >= 0 ? $"{c}:GetBaseDefense()~={card.BaseDefense}" : "false");
                 lua.Append($"if {c} and {c}:IsFaceup() and {c}:IsSetCard(SET_GLADIATOR) and ({differs}) then ")
                     .Append($"{c}:RegisterFlagEffect({c}:GetOriginalCode(),RESET_EVENT+RESETS_STANDARD,0,1) end\n");
-                // A token's stats come from the effect that made it (Gorz's Emissary of Darkness Token: the damage taken); the rebuilt
-                // one is 0/0 (seen 2026-11-15: Ryko into an 1800-DEF token cost 1600 LP the lines never saw). Set them as they are.
+                // A token's stats come from the effect that made it (Gorz's Emissary of Darkness Token: the damage
+                // taken); the rebuilt one is 0/0. Set them as they are.
                 foreach (var (value, code) in new[] { (card.BaseAttack, "EFFECT_SET_BASE_ATTACK"), (card.BaseDefense, "EFFECT_SET_BASE_DEFENSE") })
                     if (value >= 0)
                         lua.Append($"if {c} and {c}:IsType(TYPE_TOKEN) then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_SINGLE) ")
@@ -365,9 +364,8 @@ namespace BotTest.Game.AI.Search
 
             // What the puzzle can't carry over from the real turn.
             const string untilEnd = "RESET_PHASE+PHASE_END";
-            // The reset count: the skipped turns' End Phases come first, as the Lyla lock and Sirocco's restriction count them (live
-            // 2026-11-25, Machina #016: with a count of 1 the locks ran out at a skipped turn's End, so a Peacekeeper Normal Summoned this
-            // turn could change position in the lines; the Normal Summon / Battle Phase blocks and attack locks went with them).
+            // The reset count: the skipped turns' End Phases come first, as the Lyla lock and Sirocco's restriction
+            // count them.
             string untilCount = $",{1 + SkipTurns}";
             void PlayerBlock(string code) =>
                 lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) ")
@@ -380,17 +378,16 @@ namespace BotTest.Game.AI.Search
                     .Append("if Duel.GetTurnCount()==_st_turn then Duel.IncreaseSummonedCount() e:Reset() end end) Duel.RegisterEffect(e,0) end\n");
             if (BattlePhaseDone)
                 PlayerBlock("EFFECT_CANNOT_BP");
-            // Ours, this turn (CSV S1 follow-up, 2026-11-15: the rebuilt turn offered moves the real one didn't): a monster summoned,
-            // flipped, repositioned or that attacked can't change position again; a trap or quick-play spell set this turn can't be
-            // activated until next turn. Effects, not card statuses: the engine clears statuses at the rebuilt turn's Draw Phase.
+            // Ours, this turn: a monster summoned, flipped, repositioned or that attacked can't change position
+            // again; a trap or quick-play spell set this turn can't be activated until next turn. Effects, not card
+            // statuses: the engine clears statuses at the rebuilt turn's Draw Phase.
             for (int i = 0; i < Cards.Count; i++)
             {
                 var card = Cards[i];
                 if (!(card.ThisTurn || card.Attacked) || card.Controller != 0)
                     continue;
                 string c = $"c[{i + 1}]";
-                // A field effect on the card's field id, as Sirocco's restriction (live 2026-11-25, Machina #016: the card's own single
-                // effect didn't hold, and a Peacekeeper Normal Summoned this turn changed position in the lines).
+                // A field effect on the card's field id, as Sirocco's restriction.
                 if (card.Location == LocMZone)
                     lua.Append("if ").Append(c).Append(" then local fid=").Append(c).Append(":GetFieldID() local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) ")
                         .Append("e:SetCode(EFFECT_CANNOT_CHANGE_POSITION) e:SetTargetRange(LOCATION_MZONE,0) e:SetTarget(function(e,tc) return tc:GetFieldID()==fid end) ")
@@ -398,8 +395,7 @@ namespace BotTest.Game.AI.Search
                 else if (card.Location == LocSZone && card.ThisTurn)
                     lua.Append("if ").Append(c).Append(" and ").Append(c).Append(":IsFacedown() and (").Append(c).Append(":IsType(TYPE_TRAP) or ")
                         .Append(c).Append(":IsType(TYPE_QUICKPLAY)) then local fid=").Append(c).Append(":GetFieldID() local e=Effect.GlobalEffect() ")
-                        // A player-wide "cannot activate" on this card's field id, as the stand-in cards' block (user, 2026-11-25: a trap
-                        // activated the turn it was set; the card's own EFFECT_CANNOT_TRIGGER didn't stop its activation).
+                        // A player-wide "cannot activate" on this card's field id, as the stand-in cards' block.
                         .Append("e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) e:SetCode(EFFECT_CANNOT_ACTIVATE) e:SetTargetRange(1,0) ")
                         .Append("e:SetValue(function(e,re,tp) return re:GetHandler():GetFieldID()==fid end) e:SetReset(").Append(untilEnd).Append(untilCount)
                         .Append(") Duel.RegisterEffect(e,0) end\n");
@@ -408,16 +404,15 @@ namespace BotTest.Game.AI.Search
             {
                 if (!Cards[i].Attacked && !Cards[i].NoAttack)
                     continue;
-                // A field effect on its field id: the card's own single effect didn't hold in the rebuild (2026-11-25).
+                // A field effect on its field id: the card's own single effect didn't hold in the rebuild.
                 lua.Append("if c[").Append(i + 1).Append("] then local fid=c[").Append(i + 1).Append("]:GetFieldID() local e=Effect.GlobalEffect() ")
                     .Append("e:SetType(EFFECT_TYPE_FIELD) e:SetCode(EFFECT_CANNOT_ATTACK) e:SetTargetRange(LOCATION_MZONE,0) ")
                     .Append("e:SetTarget(function(e,tc) return tc:GetFieldID()==fid end) e:SetReset(").Append(untilEnd).Append(untilCount)
                     .Append(") Duel.RegisterEffect(e,0) end\n");
             }
-            // Current ATK / DEF changed by effects that resolved before the rebuild (manual game 2026-11-16: Card Trooper was 1900 for
-            // real and 400 in the lines, Kristya 1400 after Gale's halving and 2800 in the lines). The difference to what the rebuilt
-            // card shows now (its equips and continuous effects are already in that) is added back: a boost ends with the turn, a
-            // drop stays.
+            // Current ATK / DEF changed by effects that resolved before the rebuild. The difference to what the
+            // rebuilt card shows now (its equips and continuous effects are already in that) is added back: a boost
+            // ends with the turn, a drop stays.
             for (int i = 0; i < Cards.Count; i++)
             {
                 var card = Cards[i];
@@ -426,8 +421,8 @@ namespace BotTest.Game.AI.Search
                 string c = $"c[{i + 1}]";
                 foreach (var (value, get, code) in new[] { (card.Attack, "GetAttack", "EFFECT_UPDATE_ATTACK"), (card.Defense, "GetDefense", "EFFECT_UPDATE_DEFENSE") })
                     if (value >= 0)
-                        // A field effect on its field id (it ends when the card leaves the zone): the card's own single effect didn't hold
-                        // in the rebuild (2026-11-25: a 3000-ATK monster fought at its printed 500 in the lines).
+                        // A field effect on its field id (it ends when the card leaves the zone): the card's own
+                        // single effect didn't hold in the rebuild.
                         lua.Append($"if {c} and {c}:IsFaceup() and {c}:IsType(TYPE_MONSTER) then local d={value}-{c}:{get}() if d~=0 then ")
                             .Append($"local fid={c}:GetFieldID() local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetCode({code}) e:SetValue(d) ")
                             .Append("e:SetTargetRange(LOCATION_MZONE,LOCATION_MZONE) e:SetTarget(function(e,tc) return tc:GetFieldID()==fid end) ")

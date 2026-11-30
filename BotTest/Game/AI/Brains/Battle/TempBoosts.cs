@@ -6,11 +6,8 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Temporary ATK boosts that end with the turn (Honest, Blackwing - Kalut the Moon Shadow): left out of every decision in
-    /// Main Phase 2 and the End Phase (user, 2026-11-13: "temporary attack boosts like from honest or kalut shouldn't be counted
-    /// when working out if you should flip ryko or otherwise use removal in mp2 (but could them during battle phase and mp1)";
-    /// "mp2 decisions should ignore kalut and honest's attack boosts"). A boost is noted when one of those cards reaches a
+    /// <summary> Temporary ATK boosts that end with the turn (Honest, Blackwing - Kalut the Moon Shadow): left out
+    /// of every decision in Main Phase 2 and the End Phase. A boost is noted when one of those cards reaches a
     /// graveyard and a monster's ATK rises at the same moment; it lasts until the turn ends.
     /// </summary>
     public abstract partial class DeckBotBrain

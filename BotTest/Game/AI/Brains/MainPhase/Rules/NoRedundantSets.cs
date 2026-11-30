@@ -68,16 +68,14 @@ namespace BotTest.Game.AI.Brains
             var set = (await CurrentField.GetCardsInSpellZone())
                 .Where(card => card.ID > 0 && !card.IsFaceup() && !IsStormFree(card.ID)).ToList();
             var role = RoleOf(cardId);
-            // Only the answers we expect to need next turn (user, 2026-11-13, round-robin 4: Mirror Force + Bottomless + Jar on
-            // turn 2, all taken by Heavy Storm; "I'd have set one real trap and one jar of greed and stopped there ... maybe even
-            // 0 real traps if I'd set a ryko or a battle recruiter"). Later in the duel (higher risk tolerance) one spare.
+            // Only the answers we expect to need next turn. Later in the duel (higher risk tolerance) one spare.
             if (role != TrapRole.None)
             {
                 var (have, haveWhat) = await SetAnswersAsync();
                 var (need, needWhy) = await AnswersNeededNextTurnAsync();
                 var (tol, tolWhy) = await RiskToleranceAsync();
-                // After their Heavy Storm is gone, one more is fine (user, 2026-11-13: "after heavy storm more should be allowed"),
-                // unless their deck punishes backrow other ways ("blackwings and glads can still punish it even after heavy storm").
+                // After their Heavy Storm is gone, one more is fine, unless their deck punishes backrow other ways
+                // ("blackwings and glads can still punish it even after heavy storm").
                 bool stormGone = await OpponentHeavyStormChanceAsync() < StormGoneChance;
                 string? punisher = stormGone ? await OpponentBackrowPunisherAsync() : null;
                 int allowed = Math.Max(1, need + (tol >= ExtraSetRiskTolerance ? 1 : 0) + (stormGone && punisher == null ? 1 : 0));
@@ -107,9 +105,8 @@ namespace BotTest.Game.AI.Brains
                 return matchupHold;
             if (set.Count >= MaxExposedSets && await OpponentHeavyStormChanceAsync() > 0)
             {
-                // Under pressure the cap gives (CSV S3, user: "if they have two threats already on field and you only have enough traps
-                // to answer those two threats you may need a third trap even if they might have heavy"): their big threats outnumber
-                // or match our sets, or the risk tolerance is past half-way (low LP, a stall, the deck race, losing next turn).
+                // Under pressure the cap gives: their big threats outnumber or match our sets, or the risk
+                // tolerance is past half-way (low LP, a stall, the deck race, losing next turn).
                 await RiskToleranceAsync();
                 int bigThreats = (await GetEnemyMonsterCardsAsync()).Count(m => m.IsFaceup() && m.Attack >= StrongMonsterAttack);
                 if (bigThreats >= set.Count || RiskPressNow >= OversetPressFrom)

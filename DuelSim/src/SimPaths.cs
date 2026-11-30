@@ -8,8 +8,8 @@ public sealed record SimPaths(string Root)
     /// <summary>Hand-written scripts (pre-errata cards) that replace same-named vendor scripts.</summary>
     public string CustomScripts => Path.Combine(Root, "scripts");
     public string CardDb => Path.Combine(Vendor, "cdb", "cards.cdb");
-    /// <summary>Cards newer than the vendored database (tracked: cards-extra.cdb; their scripts in scripts/added), loaded after it. Mutiny in the
-    /// Sky (2025, TCG) was missing, so no replay could play it (user, 2026-11-26).</summary>
+    /// <summary>Cards newer than the vendored database (tracked: cards-extra.cdb; their scripts in scripts/added),
+    /// loaded after it. Mutiny in the Sky (2025, TCG) was missing, so no replay could play it.</summary>
     public string ExtraCardDb => Path.Combine(Root, "cards-extra.cdb");
     public string[] CardDbs => new[] { CardDb, ExtraCardDb };
     public string Output => Path.Combine(Root, "out");

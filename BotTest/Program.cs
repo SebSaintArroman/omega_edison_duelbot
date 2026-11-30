@@ -93,6 +93,20 @@ app.MapPost("/api/comments", (CommentRequest request, BotControlService controlS
     return result.Success ? Results.Ok(result) : Results.BadRequest(result);
 });
 
+app.MapPut("/api/comments/{timestamp}", (DateTimeOffset timestamp, CommentRequest request, BotControlService controlService) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Text))
+        return Results.BadRequest(CommandResult.Fail("Write a comment first."));
+    return controlService.ChangeComment(timestamp, request.Text.Trim())
+        ? Results.Ok(CommandResult.Ok("Comment updated."))
+        : Results.NotFound(CommandResult.Fail("Comment no longer exists."));
+});
+
+app.MapDelete("/api/comments/{timestamp}", (DateTimeOffset timestamp, BotControlService controlService) =>
+    controlService.ChangeComment(timestamp, null)
+        ? Results.Ok(CommandResult.Ok("Comment deleted."))
+        : Results.NotFound(CommandResult.Fail("Comment no longer exists.")));
+
 app.MapFallbackToFile("index.html");
 
 app.Run();

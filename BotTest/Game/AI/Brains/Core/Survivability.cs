@@ -5,11 +5,10 @@ using OmegaBotWrapper.Struct;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Survivability (user, 2026-11-11): low on cards and with nothing set to answer their attacker, a monster of ours that
-    /// they'll probably run over in their turn just hands them a free card. Then a bigger body is worth a resource (e.g.
-    /// Plaguespreader into a synchro) even when it isn't otherwise needed. "This shouldn't come up often but it's worth
-    /// having in the general brain for those edge cases."
+    /// <summary> Survivability: low on cards and with nothing set to answer their attacker, a monster of ours that
+    /// they'll probably run over in their turn just hands them a free card. Then a bigger body is worth a resource
+    /// (e.g. Plaguespreader into a synchro) even when it isn't otherwise needed. "This shouldn't come up often but
+    /// it's worth having in the general brain for those edge cases."
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -19,7 +18,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>How much less likely the new monster must be to be run over (0-1) for the spend to count. Tune from logs.</summary>
         [Tunable("How much less likely the new monster must be to be run over (0-1) for the spend to count. Tune from logs. was 0.3 (user, 2026-11-16: \"make them a little bit stronger\", slowly)")]
-        public double SurvivabilityGain { get; set; } = 0.25; // was 0.3 (user, 2026-11-16: "make them a little bit stronger", slowly)
+        public double SurvivabilityGain { get; set; } = 0.25; // was 0.3
 
         /// <summary>
         /// Whether we're exposed: low on cards (fewer than SurvivabilityCardLimit in hand and on the field) and no set

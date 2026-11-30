@@ -32,8 +32,9 @@ namespace BotTest.Game.AI.Brains
             // Our face-up attack-position monsters (id, current ATK), and whether our Battle Phase is still ahead this turn (our Main Phase 1
             // with a Battle Phase on offer). Null / false when the caller doesn't know.
             IReadOnlyList<(int Id, int Attack)>? OwnFaceUpAttackers = null, bool BattleAhead = false,
-            // Their monsters (id, ATK, DEF, face-up, attack position), their face-down spells/traps (-1 unknown), and the DEF a face-down
-            // monster of theirs is assumed to have against a pierce (-1 unknown). Sirocco's lethal check (user, 2026-11-25).
+            // Their monsters (id, ATK, DEF, face-up, attack position), their face-down spells/traps (-1 unknown),
+            // and the DEF a face-down monster of theirs is assumed to have against a pierce (-1 unknown). Sirocco's
+            // lethal check.
             IReadOnlyList<(int Id, int Attack, int Defense, bool FaceUp, bool AttackPosition)>? OpponentMonsters = null,
             int OpponentSetSpellTraps = -1, int OpponentLikelySetDefense = -1,
             // Honest known or suspected in their hand (DeckBotBrain.HonestSuspected: the deck read's chance at HonestSuspectChance or more).
@@ -42,13 +43,12 @@ namespace BotTest.Game.AI.Brains
             IReadOnlyCollection<int>? OwnFaceUpMonsterIds = null,
             // Our spells/traps on the field, set or face-up (a set Raigeki Break's discard). Null when the caller doesn't know.
             IReadOnlyCollection<int>? OwnSpellTrapIds = null,
-            // The phase (DuelPhase as int; -1 unknown) and how many of their face-down spells/traps were set this turn (-1 unknown): MST's
-            // End Phase snipe (user, 2026-11-26).
+            // The phase (DuelPhase as int; -1 unknown) and how many of their face-down spells/traps were set this
+            // turn (-1 unknown): MST's End Phase snipe.
             int Phase = -1, int OpponentSetThisTurn = -1, IReadOnlyCollection<int>? OwnBanished = null)
         {
-            /// <summary>
-            /// Stardust Dragon on their field: the flag a caller set, or read from their monsters when the caller listed them (user,
-            /// 2026-11-25: Stardust's rules must hold wherever the card rules are asked, not only where a threat context set the flag).
+            /// <summary> Stardust Dragon on their field: the flag a caller set, or read from their monsters when
+            /// the caller listed them.
             /// </summary>
             public bool StardustUp => OpponentHasStardustDragon ||
                 OpponentMonsters?.Any(m => m.FaceUp && Search.SearchHost.Is(m.Id, CardId.StardustDragon)) == true ||
@@ -67,31 +67,30 @@ namespace BotTest.Game.AI.Brains
 
         public static bool RequiresGoodDiscardDeckSend(int id) => ForCard(id)?.SendGoodDiscardFromDeck == true;
 
-        /// <summary>
-        /// A per-card correction to a card's effect points (EffectEvaluator), added before the taper (BoardEvaluator.Taper): a rough
-        /// last-resort lever for a card the scorer gets wrong (user, 2026-11-13: "don't give any cards this without my explicit
-        /// approval"). General: wherever the card is scored; Hand: only while it's in a hand. Cards without one: 0.
+        /// <summary> A per-card correction to a card's effect points (EffectEvaluator), added before the taper
+        /// (BoardEvaluator.Taper): a rough last-resort lever for a card the scorer gets wrong. General: wherever
+        /// the card is scored; Hand: only while it's in a hand. Cards without one: 0.
         /// </summary>
         /// <param name="HandUnlessTributable">The Hand part applies only while its holder can't Tribute Summon it (normal summon available
         /// and enough monsters on their field to tribute); then it keeps its full hand value. Applied where the holder's field is known
         /// (TributableHandCorrection), not in the card's static score.</param>
-        /// <param name="Grave">Added to the card's graveyard value (CardValues), in card units: a card the effect reader can't see working from
-        /// the GY (Versago's fusion substitute; user, 2026-11-26).</param>
-        internal sealed record CardCorrection(double General = 0, double Hand = 0, bool HandUnlessTributable = false, double Grave = 0);
+        /// <param name="Grave">Added to the card's graveyard value (CardValues), in card units: a card the effect
+        /// reader can't see working from the GY (Versago's fusion substitute).</param>
+        internal sealed record CardCorrection(Tuned<double>? General = null, Tuned<double>? Hand = null,
+            bool HandUnlessTributable = false, Tuned<double>? Grave = null);
 
         /// <summary>The graveyard part of the card's correction (0 without one).</summary>
-        public static double GraveCorrectionFor(int id) => ForCard(id)?.Correction?.Grave ?? 0;
+        public static double GraveCorrectionFor(int id) => ForCard(id)?.Correction?.Grave?.Value ?? 0;
 
         /// <summary>The card's correction where it is: General, plus Hand while it's in a hand (0 without one). A conditional Hand part
         /// (HandUnlessTributable) isn't included: see TributableHandCorrection.</summary>
         public static double CorrectionFor(int id, bool inHand = false) =>
-            ForCard(id)?.Correction is { } c ? c.General + (inHand && !c.HandUnlessTributable ? c.Hand : 0) : 0;
+            ForCard(id)?.Correction is { } c ? (c.General?.Value ?? 0) +
+                (inHand && !c.HandUnlessTributable ? c.Hand?.Value ?? 0 : 0) : 0;
 
-        /// <summary>
-        /// A conditional hand correction (HandUnlessTributable): 0 when its holder can Tribute Summon it now (normal summon still
-        /// available, and as many monsters on their field as its tributes: 1 for Level 5-6, 2 for Level 7+), else the Hand part
-        /// (user, 2026-11-25: "tytannial should retain its full hand value if the normal summon is still available and there are two
-        /// monsters on the field that could be tributed for a tribute summon").
+        /// <summary> A conditional hand correction (HandUnlessTributable): 0 when its holder can Tribute Summon it
+        /// now (normal summon still available, and as many monsters on their field as its tributes: 1 for Level
+        /// 5-6, 2 for Level 7+), else the Hand part.
         /// </summary>
         public static double TributableHandCorrection(int id, int holderMonsters, bool normalSummonAvailable)
         {
@@ -99,7 +98,7 @@ namespace BotTest.Game.AI.Brains
                 return 0;
             int level = Search.SearchHost.Available ? Search.SearchHost.Cards.Get(id)?.Level ?? 0 : 0;
             int tributes = level >= 7 ? 2 : level >= 5 ? 1 : 0;
-            return normalSummonAvailable && holderMonsters >= tributes ? 0 : c.Hand;
+            return normalSummonAvailable && holderMonsters >= tributes ? 0 : c.Hand?.Value ?? 0;
         }
 
         /// <summary>Tags for every card in a category; TagsToDisableWhen (card id, context) switches some off.</summary>
@@ -140,9 +139,8 @@ namespace BotTest.Game.AI.Brains
                 if (category.Matches(id))
                     categoryTags |= category.Tags & ~(category.TagsToDisableWhen?.Invoke(id, context) ?? TagRules.Tag.None);
             var tags = (cardTags & ~disabledTags) | categoryTags;
-            // Stardust Dragon negates destruction: with it on their field, an answer whose text destroys isn't an answer (user,
-            // 2026-11-25: "if stardust is on the field all cards with answersanythreat that 'destroy' (not remove from field but
-            // specifically use the word destroy) should lose their tag").
+            // Stardust Dragon negates destruction: with it on their field, an answer whose text destroys isn't an
+            // answer.
             if ((tags & TagRules.Tag.AnswersAnyThreat) != 0 && context.StardustUp && DestroysByText(id))
                 tags &= ~TagRules.Tag.AnswersAnyThreat;
             if (rule?.SendGoodDiscardFromDeck == true &&

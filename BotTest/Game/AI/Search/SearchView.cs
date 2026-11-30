@@ -26,16 +26,18 @@ namespace BotTest.Game.AI.Search
         /// <summary>Ours but theirs by ownership, taken until the End Phase (Brain Control): rebuilt with its owner and a control effect
         /// that ends with the turn.</summary>
         bool Borrowed = false,
-        /// <summary>Ours, revived by Jinzo - Returner: destroyed in our next End Phase by Returner's effect (a temporary monster, user 2026-11-18).</summary>
+        /// <summary>Ours, revived by Jinzo - Returner: destroyed in our next End Phase by Returner's effect (a
+        /// temporary monster).</summary>
         bool DestroyAtOwnersEnd = false,
-        /// <summary>Its battle position can't change until the End Phase of this real turn (0: no lock): Lyla, Lightsworn Sorceress after her effect,
-        /// "until the end of your next turn" (user, 2026-11-18: "lyla is still stuck in defence during my next turn").</summary>
+        /// <summary>Its battle position can't change until the End Phase of this real turn (0: no lock): Lyla,
+        /// Lightsworn Sorceress after her effect, "until the end of your next turn".</summary>
         int PositionLockEnds = 0,
         /// <summary>Ours: the effects used this turn, one bit per description index (id*16+index): their count limits are spent in the rebuild.</summary>
         int UsedEffectMask = 0,
-        /// <summary>A face-up Future Fusion waiting to summon: its turn counter at the snapshot (the owner's Standby Phases passed since it was
-        /// activated, -1 unknown) and the Fusion Monster it picked (0 unknown). The rebuild restores what its activation set up (the
-        /// script's rebuild hook); without them its Standby Phase summon never comes (DuelSim 2026-11-26).</summary>
+        /// <summary>A face-up Future Fusion waiting to summon: its turn counter at the snapshot (the owner's
+        /// Standby Phases passed since it was activated, -1 unknown) and the Fusion Monster it picked (0 unknown).
+        /// The rebuild restores what its activation set up (the script's rebuild hook); without them its Standby
+        /// Phase summon never comes.</summary>
         int FutureFusionCounter = -1, int FutureFusionCode = 0,
         /// <summary>Ours: its effects negated while it stays face-up (a synchro Vayu's graveyard effect summoned): the rebuild re-applies it.</summary>
         bool Negated = false);
@@ -53,9 +55,8 @@ namespace BotTest.Game.AI.Search
         public const int UnknownSetMonster = BeaverWarrior;
 
         /// <summary>
-        /// A card that can never do anything (Bubble Blaster: an Equip Spell only for Elemental HERO Bubbleman, which our decks never play; was Jar
-        /// Robber until 2026-11-18, which answers Pot of Greed and every deck plays Pot of Greed now), standing in for their
-        /// unknown set spells/traps and their draws: the search doesn't guess at what they are.
+        /// Bubble Blaster stands in for unknown opposing sets and draws. It cannot equip to the monsters
+        /// in the bot's decks, so it has no effect on simulated lines.
         /// </summary>
         public const int InertCard = BubbleBlaster;
 
@@ -80,13 +81,14 @@ namespace BotTest.Game.AI.Search
         public Dictionary<int, int> EnemyGraveImproper { get; } = new();
         public List<ViewCard> EnemyMonsters { get; } = new();
         public List<ViewCard> EnemySpells { get; } = new();
-        /// <summary>Their unknown face-down monsters, by zone: what the deck read says each likely is (card, chance). Each line deals
-        /// one by these odds (user, 2026-11-16: "weigh by likely sets only from deck read"); none (or no card the engine knows): the
-        /// plain UnknownSetMonster body.</summary>
+        /// <summary>Their unknown face-down monsters, by zone: what the deck read says each likely is (card,
+        /// chance). Each line deals one by these odds; none (or no card the engine knows): the plain
+        /// UnknownSetMonster body.</summary>
         public Dictionary<int, List<(int Id, double Chance)>> EnemySetMonsterOdds { get; } = new();
 
         public bool NormalSummonUsed { get; set; }
-        /// <summary>Their Normal Summon / Set used this turn (their turn only; DeckBotBrain.TheirNormalSummonUsed). User, 2026-11-25: "record it".</summary>
+        /// <summary>Their Normal Summon / Set used this turn (their turn only;
+        /// DeckBotBrain.TheirNormalSummonUsed).</summary>
         public bool EnemyNormalSummonUsed { get; set; }
         public bool BattlePhaseDone { get; set; }
         /// <summary>The duel's first turn: no Battle Phase (the rebuilt turn mustn't allow one).</summary>
@@ -106,13 +108,13 @@ namespace BotTest.Game.AI.Search
         /// <summary>The decision is in the Battle Phase: the rebuilt turn goes straight to it.</summary>
         public bool InBattlePhase { get; set; }
 
-        /// <summary>Our monster zone whose monster alone may attack this turn (-1: no such restriction): Blackwing - Sirocco the Dawn's effect,
-        /// "other monsters you control cannot attack this turn", a player effect the rebuild would lose (user, 2026-11-18: the second Bora
-        /// attacked in the lines).</summary>
+        /// <summary>Our monster zone whose monster alone may attack this turn (-1: no such restriction): Blackwing
+        /// - Sirocco the Dawn's effect, "other monsters you control cannot attack this turn", a player effect the
+        /// rebuild would lose.</summary>
         public int OnlyAttackerZone { get; set; } = -1;
 
-        /// <summary>Our monsters summoned in this turn's Main Phase 2 so far (by card): they don't count toward our clock (user, 2026-11-18:
-        /// "waaaaaay too much overextending on mp2. lets take off monsters summoned in mp2 from the clock bonus").</summary>
+        /// <summary>Our monsters summoned in this turn's Main Phase 2 so far (by card): they don't count toward our
+        /// clock.</summary>
         public List<int> Main2Summoned { get; } = new();
 
         /// <summary>The cards whose effects we activated this turn so far (DeckBotBrain's record): a deck's next-turn value can depend on
@@ -160,8 +162,9 @@ namespace BotTest.Game.AI.Search
         /// e.g. a Gladiator Beast tag-out). Placed mid-deck: their draws don't take them, their deck picks find them.</summary>
         public List<int> EnemyDeckKnown { get; } = new();
 
-        /// <summary>Their deck's other cards: their likeliest list's unseen main-deck cards (the deck read), mid-deck with EnemyDeckKnown, for
-        /// their deck searches and summons from the deck only; their draws stay inert (user, 2026-11-26).</summary>
+        /// <summary>Their deck's other cards: their likeliest list's unseen main-deck cards (the deck read),
+        /// mid-deck with EnemyDeckKnown, for their deck searches and summons from the deck only; their draws stay
+        /// inert.</summary>
         public List<int> EnemyDeckRest { get; } = new();
 
         /// <summary>The DEF a face-down monster of theirs is assumed to have against a piercing attack: the highest-DEF Normal Summon left in
@@ -180,8 +183,8 @@ namespace BotTest.Game.AI.Search
             var v = Clone();
             for (int i = 0; i < v.OwnMonsters.Count; i++)
                 v.OwnMonsters[i] = v.OwnMonsters[i] with { Attacked = false, ThisTurn = false, NoAttack = false, Battled = false, UsedEffectMask = 0 };
-            // (Nothing used yet in a new turn: the snapshot is taken before the brain's first decision of the turn clears its used-effects
-            // record, so it still had last turn's; DuelSim 2026-11-26, Dark Grepher's effect was never on offer in the replayed turn.)
+            // (Nothing used yet in a new turn: the snapshot is taken before the brain's first decision of the turn
+            // clears its used-effects record, so it still had last turn's)
             for (int i = 0; i < v.OwnSpells.Count; i++)
                 v.OwnSpells[i] = v.OwnSpells[i] with { ThisTurn = false, UsedEffectMask = 0 };
             for (int i = 0; i < v.EnemyMonsters.Count; i++)
@@ -332,10 +335,10 @@ namespace BotTest.Game.AI.Search
             static string Ids(IEnumerable<int> ids) => string.Join(",", ids.OrderBy(x => x));
             static string Theirs(IEnumerable<ViewCard> cards) =>
                 Ids(cards.Where(c => c.Code > 0 && (c.Position & 0x5) != 0).Select(c => c.Code)) + $"+{cards.Count(c => c.Code <= 0 || (c.Position & 0x5) == 0)}";
-            // (Not the Normal Summon flag: at the first decision of a turn it reads "used" when there's nothing to summon,
-            // which changes nothing about the board. Not their spells/traps or life points: they set cards in their End
-            // Phase after our last prompt (seen 2026-11-10), and our combos are played out against a passing opponent anyway;
-            // the play search still weighs the combo's first move against the real board.)
+            // (Not the Normal Summon flag: at the first decision of a turn it reads "used" when there's nothing to
+            // summon, which changes nothing about the board. Not their spells/traps or life points: they set cards
+            // in their End Phase after our last prompt, and our combos are played out against a passing opponent
+            // anyway; the play search still weighs the combo's first move against the real board.)
             return $"{Ids(OwnHand)}|{Field(OwnMonsters)}|{Field(OwnSpells)}|{Ids(OwnGrave)}|{Ids(OwnBanished)}|{LifePoints[0]}|{(BattlePhaseDone ? 1 : 0)}" +
                    $"#{Theirs(EnemyMonsters)}";
         }
@@ -369,17 +372,18 @@ namespace BotTest.Game.AI.Search
             {
                 if (!Known(code))
                     return;
-                // A monster whose owner isn't its controller (taken by Goyo Guardian, Brain Control...) is placed with its real owner
-                // and held by a control effect, so a line that destroys it sends it to the right graveyard (seen 2026-11-16: our Shura
-                // under their Goyo went to their graveyard in the lines and to ours for real, a DESYNC). Spells/traps stay with their
-                // controller (an equip taken with the monster is rare).
+                // A monster whose owner isn't its controller (taken by Goyo Guardian, Brain Control...) is placed
+                // with its real owner and held by a control effect, so a line that destroys it sends it to the
+                // right graveyard. Spells/traps stay with their controller (an equip taken with the monster is
+                // rare).
                 bool taken = location == SearchPosition.LocMZone && card.Owner is 0 or 1 && card.Owner != controller;
                 bool borrowed = card.Borrowed && controller == 0 && location == SearchPosition.LocMZone;
                 var p = position.Add(code, controller, location, card.Sequence, card.Position, owner: taken || borrowed ? 1 - controller : controller);
                 p.TakenControl = taken || borrowed;
                 p.BorrowedUntilEnd = borrowed;
-                // Owner = controller: the puzzle places a card on its owner's side, so a stolen monster (Goyo Guardian's, Brain
-                // Control's) would move back home (seen 2026-11-10). Lost: a stolen card destroyed in a line goes to the wrong GY.
+                // Owner = controller: the puzzle places a card on its owner's side, so a stolen monster (Goyo
+                // Guardian's, Brain Control's) would move back home. Lost: a stolen card destroyed in a line goes
+                // to the wrong GY.
                 p.Attacked = card.Attacked && controller == 0;
                 p.ThisTurn = card.ThisTurn && controller == 0;
                 p.NoAttack = card.NoAttack && controller == 0;
@@ -487,13 +491,13 @@ namespace BotTest.Game.AI.Search
                     position.Add(deck[i], 0, SearchPosition.LocDeck, 0, SearchPosition.PosFaceDown).KnownDeckTop = i < knownTopCount;
             Pile(EnemyGrave, 1, SearchPosition.LocGrave, SearchPosition.PosFaceUp, EnemyGraveImproper, EnemyArrivedThisTurn);
             Pile(EnemyBanished, 1, SearchPosition.LocRemoved, SearchPosition.PosFaceUp, thisTurn: EnemyArrivedThisTurn);
-            // No guessing at their unknown cards (user, 2026-11-11): only the cards we know are in their hand; their draws
-            // are inert (Bubble Blaster, an equip only for Bubbleman), so their turn plays out with what we know. What
-            // their unknown cards might do is the evaluator's threat term instead (BoardEvaluator.Threat).
+            // No guessing at their unknown cards: only the cards we know are in their hand; their draws are inert
+            // (Bubble Blaster, an equip only for Bubbleman), so their turn plays out with what we know. What their
+            // unknown cards might do is the evaluator's threat term instead (BoardEvaluator.Threat).
             var knownHand = EnemyKnownHand.Where(Known).ToList();
             Pile(knownHand, 1, SearchPosition.LocHand, SearchPosition.PosFaceDown);
-            // Their other hand cards as inert stand-ins (still no guessing at what they are): effects that need cards in their hand see
-            // the right count (seen 2026-11-15: XX-Saber Gottoms' discard was never on offer in the lines, their hand being empty there).
+            // Their other hand cards as inert stand-ins (still no guessing at what they are): effects that need
+            // cards in their hand see the right count.
             Pile(Enumerable.Repeat(InertCard, Math.Max(0, EnemyHandCount - knownHand.Count)), 1, SearchPosition.LocHand, SearchPosition.PosFaceDown);
             // Their deck: inert, each at sequence 0 (on top, no shuffle), then the cards we know are on top (EnemyDeckTop), last = top.
             for (int i = 0; i < 10; i++)

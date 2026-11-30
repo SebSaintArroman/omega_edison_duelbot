@@ -5,10 +5,11 @@ using DuelSim.Engine;
 namespace DuelSim.Match;
 
 /// <summary>
-/// DuelSim replay-check FILE|DIR [--lines N] [--ms MS] [--seed N]: re-runs a live turn's replay saved by the bot when its lines missed
-/// (BotTest/duel-logs/replays/*.json, ReplayDump; user, 2026-11-25). A searched decision runs the same search as live (from the turn's
-/// start to that decision, with the deck's brain) and reports how many lines reached it and every reason the others didn't; an end-of-turn
-/// audit replays the turn N times. A directory checks every dump in it, one line each.
+/// DuelSim replay-check FILE|DIR [--lines N] [--ms MS] [--seed N]: re-runs a live turn's replay saved by
+/// the bot when its lines missed (BotTest/duel-logs/replays/*.json, ReplayDump). A searched decision runs the same
+/// search as live (from the turn's start to that decision, with the deck's brain) and reports how many lines
+/// reached it and every reason the others didn't; an end-of-turn audit replays the turn N times. A directory checks
+/// every dump in it, one line each.
 /// </summary>
 internal static class ReplayCheck
 {
@@ -98,6 +99,7 @@ internal static class ReplayCheck
         var deckName = System.Text.RegularExpressions.Regex.Match(dump.Deck, @"^BOTvBOT_(.+?)-P\d_vs_") is { Success: true } sim ? sim.Groups[1].Value : dump.Deck;
         var deckDef = MatchRunner.FindDeck("MasterDuel", deckName);
         var deckBrain = Tuning.BrainParams.FindBrain(deckDef.Factory()) as DeckBotBrain;
+        using var scoring = ScoringTable.Use(deckDef.DeckId);
         Func<SearchBrain>? brains = deckBrain == null ? null
             : () => new SearchBrain(deckBrain, deckDef.DeckName, deckDef.Factory().DeckHash, true);
         var view = replay?.Start ?? midChain!.Value.View;

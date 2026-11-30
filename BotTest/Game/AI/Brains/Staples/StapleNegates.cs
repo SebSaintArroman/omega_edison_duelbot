@@ -75,10 +75,9 @@ namespace BotTest.Game.AI.Brains
             return lp >= SolemnMinLifePoints || lp <= await TheirAttackThroughAsync();
         }
 
-        /// <summary>
-        /// The ATK of their face-up monsters that gets past ours (each of our monsters blocks one attacker, the biggest
-        /// first). When our whole LP is already within this, Solemn Judgment's half-LP cost changes nothing about how easily
-        /// we die to their board, so it's ignored (user, 2026-11-13).
+        /// <summary> The ATK of their face-up monsters that gets past ours (each of our monsters blocks one
+        /// attacker, the biggest first). When our whole LP is already within this, Solemn Judgment's half-LP cost
+        /// changes nothing about how easily we die to their board, so it's ignored.
         /// </summary>
         protected async Task<int> TheirAttackThroughAsync()
         {
@@ -104,7 +103,7 @@ namespace BotTest.Game.AI.Brains
 
         // ------------------------------------------------------------------ Solemn Judgment
 
-        // A summon effect that takes a card off the field: Caius (banish), Raiza (top of the deck), ... (round-robin 17).
+        // A summon effect that takes a card off the field: Caius (banish), Raiza (top of the deck),....
         private static readonly System.Text.RegularExpressions.Regex SummonRemovesCardText = new(
             @"(destroy|banish|return|place|send|shuffle)[^.]{0,80}\bcards?\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -129,15 +128,15 @@ namespace BotTest.Game.AI.Brains
             var enemyMonsters = await GetEnemyMonsterCardsAsync();
             var ourMonsters = await GetBotMonsterCardsAsync();
             // What their board gets through our monsters (each blocks one attacker, the biggest first): a Solemn that keeps our
-            // monster keeps that block (the 2026-11-13 Fortress: 900 left behind it was safe; 3100 into an empty field wasn't).
+            // monster keeps that block.
             int blockers = ourMonsters.Count(m => m.ID > 0);
             int theirThrough = await TheirAttackThroughAsync();
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
             bool lethalNow = botTurn && BoardAssessment.TurnsToWin(ourMonsters.Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked)
                 .Select(EffectiveAttack).ToList(), BoardAssessment.Defenders(enemyMonsters, OpponentMemory), oppLp) == 1 &&
                 (DuelPhase)context.Header.CurrentPhase is DuelPhase.Main1 or DuelPhase.BattleStart or DuelPhase.BattleStep or DuelPhase.Battle or DuelPhase.Damage;
-            // User, 2026-11-13: the LP cost is ignored when our whole LP is already in reach of their board (halving it makes
-            // their board no more lethal: Solemn is often less risky at low LP), and when we're about to win.
+            // the LP cost is ignored when our whole LP is already in reach of their board (halving it makes their
+            // board no more lethal: Solemn is often less risky at low LP), and when we're about to win.
             bool lpCostFree = ourLp <= theirThrough || lethalNow;
             int lpCost = lpCostFree ? 0 : ourLp / 2;
             string freeWhy = lethalNow ? "we win this turn" : $"our {ourLp} LP is already within reach of their board ({theirThrough} ATK through)";
@@ -172,9 +171,8 @@ namespace BotTest.Game.AI.Brains
                         bool banishes = await RemovalBanishesAsync(card);
                         foreach (var hit in await RemovalHitsAsync(card))
                         {
-                            // Losing it loses the game: their face-up attackers get through what's left of our board for lethal
-                            // (seen 2026-11-13: Bottomless on our only Fortress at 1800 LP, "protect chance 70%, rolled 1.00",
-                            // and their 1700 + 1400 attacked into an empty field; user: "you lose if you don't").
+                            // Losing it loses the game: their face-up attackers get through what's left of our
+                            // board for lethal.
                             var remaining = ourMonsters.Where(m => m.ID > 0 && !(m.CurrentCoordinates.Sequence == hit.CurrentCoordinates.Sequence &&
                                                                                m.CurrentCoordinates.Location == hit.CurrentCoordinates.Location)).ToList();
                             var theirAttacks = enemyMonsters.Where(m => m.IsFaceup()).Select(m => m.Attack).OrderByDescending(a => a).ToList();
@@ -225,11 +223,10 @@ namespace BotTest.Game.AI.Brains
                 }
             }
 
-            // Round-robin 17 (user, 2026-11-13: "depends how strong a monster you have, and if it's worth saving, but yes maybe"):
-            // a summon whose own effect removes a card of ours (Caius, Raiza, Thestalos...). Worth it when what it would take is
-            // worth saving (a strong monster of ours, or this Solemn itself: then the Solemn is lost either way and counts free),
-            // weighed in cards: their monster (+1; a tribute summon +0.5 more, they paid for it) and our card saved, against the
-            // Solemn and half our LP.
+            // a summon whose own effect removes a card of ours (Caius, Raiza, Thestalos...). Worth it when what it
+            // would take is worth saving (a strong monster of ours, or this Solemn itself: then the Solemn is lost
+            // either way and counts free), weighed in cards: their monster (+1; a tribute summon +0.5 more, they
+            // paid for it) and our card saved, against the Solemn and half our LP.
             if (why == null && !botTurn && !LatestSummonAnswered)
             {
                 foreach (var card in enemyMonsters.Where(card => card.IsFaceup() && card.ID > 0 && IsLatestArrival(card)))

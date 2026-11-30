@@ -12,12 +12,10 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.no-revive-grave-effect
-        /// Reviving one of our own monsters (Call of the Haunted, Premature Burial, Monster Reborn on our GY) with no plan for
-        /// it: not one whose effect works from the graveyard (user, 2026-11-16: "a penalty for selecting a monster with a
-        /// graveyard effect from it. that's just terrible play" - Call of the Haunted on Shield Warrior). Those are held, so a
-        /// line that revives one pays for it, even when it's the only choice. Otherwise the biggest.
+        /// <summary> RULE deck.no-revive-grave-effect Reviving one of our own monsters (Call of the Haunted,
+        /// Premature Burial, Monster Reborn on our GY) with no plan for it: not one whose effect works from the
+        /// graveyard. Those are held, so a line that revives one pays for it, even when it's the only choice.
+        /// Otherwise the biggest.
         /// </summary>
         private async Task<IList<byte>?> RevivePickAsync(DecisionContext<SelectCardData> context)
         {

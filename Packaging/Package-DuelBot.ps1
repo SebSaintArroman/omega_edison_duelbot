@@ -17,7 +17,7 @@ $out   = Join-Path $dist 'DuelBot'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
 
-# 1. The bot, published self-contained for 64-bit Windows (the rules engine is 64-bit since 2026-11-19).
+# 1. The bot, published self-contained for 64-bit Windows.
 Write-Host 'Publishing the bot...'
 dotnet publish (Join-Path $repo 'BotTest\BotTest.csproj') -c Release -r win-x64 --self-contained true -o (Join-Path $out 'bot')
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }

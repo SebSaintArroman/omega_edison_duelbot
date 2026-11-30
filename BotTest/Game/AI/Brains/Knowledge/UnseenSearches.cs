@@ -100,10 +100,9 @@ namespace BotTest.Game.AI.Brains
         private readonly Dictionary<int, int> _searchersSeen = new();
         private int _searchersTurn = int.MaxValue;
 
-        /// <summary>
-        /// A searcher of theirs newly in their graveyard: the card it fetched is one of their lists' cards it can fetch, so
-        /// the deck read rates each of those likely in their hand, and a monster they set next likely that card (user,
-        /// 2026-11-13, D.D. Warrior Lady from Reinforcement of the Army).
+        /// <summary> A searcher of theirs newly in their graveyard: the card it fetched is one of their lists'
+        /// cards it can fetch, so the deck read rates each of those likely in their hand, and a monster they set
+        /// next likely that card.
         /// </summary>
         private async Task ObserveUnseenSearchesAsync(DuelBotWrapper bot, CardInfo enemy)
         {
@@ -127,12 +126,11 @@ namespace BotTest.Game.AI.Brains
                     continue;
                 }
                 _searchersSeen[id] = count;
-                // Activated, or discarded / milled? (User, 2026-11-13: "reinforcement being discarded should NOT count as a
-                // search.") Activated, it leaves the hand and the searched card comes in: the hand doesn't drop for it, and
-                // the deck gives a card. Discarded, the hand drops by one more than the cards they played. Milled, the deck
-                // gives several cards to the graveyard at once.
-                // Already there at our first read (they went first): against the duel's start, a 5-card hand plus their draws
-                // (the turn player draws on turn 1 too: seen 2026-11-13, hand 6 / deck 34 / Reinforcement after their turn 1).
+                // Activated, or discarded / milled? Activated, it leaves the hand and the searched card comes in:
+                // the hand doesn't drop for it, and the deck gives a card. Discarded, the hand drops by one more
+                // than the cards they played. Milled, the deck gives several cards to the graveyard at once.
+                // Already there at our first read (they went first): against the duel's start, a 5-card hand plus
+                // their draws (the turn player draws on turn 1 too).
                 var last = before ?? EnemyRead.AtStart(now, TheirDrawsSoFar());
                 if (EnemyRead.SearchedWith(last, now, id) is string notSearched)
                 {

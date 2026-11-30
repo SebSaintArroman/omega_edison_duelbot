@@ -9,12 +9,12 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// The turn plan (user, 2026-11-12): a whole sequence of our moves and picks, chosen once and then followed. It comes
-    /// from the search (its line, when it replaced the brain's move) or from one of the brain's routines (combined lethal,
-    /// the Hero Frog combos, ...). The brain's rules have their say when the plan is chosen (the search scores its lines
-    /// with the rules' holds; a routine is a rule), not again at every step: that's the point of planning, finding plays a
-    /// one-step-at-a-time choice would reject. So while a plan stands, its next step is taken before the brain is asked.
+    /// <summary> The turn plan: a whole sequence of our moves and picks, chosen once and then followed. It comes
+    /// from the search (its line, when it replaced the brain's move) or from one of the brain's routines (combined
+    /// lethal, the Hero Frog combos,...). The brain's rules have their say when the plan is chosen (the search
+    /// scores its lines with the rules' holds; a routine is a rule), not again at every step: that's the point of
+    /// planning, finding plays a one-step-at-a-time choice would reject. So while a plan stands, its next step is
+    /// taken before the brain is asked.
     ///
     /// A plan ends on anything it didn't expect, and the next decision plans afresh from the real board:
     ///  - its next step isn't on offer;
@@ -85,10 +85,9 @@ namespace BotTest.Game.AI.Brains
                 .FirstOrDefault(k => k != null);
         }
 
-        /// <summary>
-        /// A routine hands over its whole sequence (user, 2026-11-12: "the whole plan should be handed over at once and then
-        /// followed"). The first step is made now (its response is returned: the caller sends it as its own answer, so its
-        /// bookkeeping runs as usual); the rest become the turn plan. Null when the first step isn't on offer.
+        /// <summary> A routine hands over its whole sequence. The first step is made now (its response is returned:
+        /// the caller sends it as its own answer, so its bookkeeping runs as usual); the rest become the turn plan.
+        /// Null when the first step isn't on offer.
         /// </summary>
         protected async Task<IdleCmdResponse?> StartRoutineAsync(DecisionContext<IdleCmdData> context, string name, string goal, IReadOnlyList<RoutineStep> steps,
             bool lethal = false, int gladiatorSet = 0, bool desperateAllure = false)
@@ -140,10 +139,10 @@ namespace BotTest.Game.AI.Brains
         public int RoutineCheckLines { get; set; } = 4;
 
         /// <summary>
-        /// The routine played out on the engine before it's adopted (Mcts.CheckLine; user, 2026-11-12: "test it in engine before
-        /// committing all the plays"). Rejected when in most play-outs a step isn't on offer when its turn comes, or, for a
-        /// lethal routine, their LP don't reach 0 in at least half of them. Logged either way. Accepted untested when the
-        /// engine isn't available (and in the search's own brain twin: the check is the real bot's).
+        /// The routine played out on the engine before it's adopted (Mcts.CheckLine). Rejected when in
+        /// most play-outs a step isn't on offer when its turn comes, or, for a lethal routine, their LP don't reach
+        /// 0 in at least half of them. Logged either way. Accepted untested when the engine isn't available (and in
+        /// the search's own brain twin: the check is the real bot's).
         /// </summary>
         private async Task<bool> RoutineHoldsUpAsync(DecisionContext<IdleCmdData> context, string name, List<PlanStep> steps, bool lethal,
             int gladiatorSet = 0, bool desperateAllure = false)
@@ -161,7 +160,7 @@ namespace BotTest.Game.AI.Brains
                 view.RealTurn = context.Header.CurrentTurn;
                 var tree = new MctsTree { Label = $"check {name}" };
                 var settings = new SearchSettings(BudgetMs: 0, Threads: 1, Horizon: 1);
-                var check = new Mcts(view, tree, tree.Root, BotState.SelectIdleCmd, null, _activatedThisTurn.ToArray(), settings,
+                var check = new Mcts(view, tree, tree.Root, BotState.SelectIdleCmd, null, _activations.Cards.ToArray(), settings,
                     MakeEvaluator(view), SearchBrains(context.Bot), new Dictionary<string, (double, string)>())
                 {
                     GladiatorSetForRoutine = gladiatorSet,
@@ -206,11 +205,9 @@ namespace BotTest.Game.AI.Brains
         /// Adopt a turn plan: its steps from the next decision on (main / battle moves, each followed by its picks). Replaces
         /// any plan in hand. <paramref name="source"/> says where it came from ("search", or a routine's name).
         /// </summary>
-        /// <summary>
-        /// The plan was adopted during the current decision (a routine's first move is this decision's answer): its next step
-        /// waits for the next decision. Without this the search refiner, running after the brain on the same decision, read
-        /// step 2 against step 1's options (seen 2026-11-13: Monarch routines dropped before One for One resolved, and Glads
-        /// went to the Battle Phase instead of the routine's Indomitable).
+        /// <summary> The plan was adopted during the current decision (a routine's first move is this decision's
+        /// answer): its next step waits for the next decision. Without this the search refiner, running after the
+        /// brain on the same decision, read step 2 against step 1's options.
         /// </summary>
         private bool _planAdoptedThisDecision;
 
@@ -253,27 +250,25 @@ namespace BotTest.Game.AI.Brains
                 DropPlan(bot, "we drew cards: a new hand");
                 return true;
             }
-            // (A chain of ours doesn't end the plan, nor does their effect that uses only known cards, which the plan could
-            // simulate: user, 2026-11-13. Hidden information coming into play does: the memory wipe (DeckBotBrain.TurnRecord)
-            // drops the plan, checked on the board read before this step.)
+            // (A chain of ours doesn't end the plan, nor does their effect that uses only known cards, which the
+            // plan could simulate)
             await Task.CompletedTask;
             return false;
         }
 
-        /// <summary>
-        /// Whether the main-phase move actually made this decision was Vayu's graveyard activation. A Vayu pick planned when the
-        /// brain chose Vayu applies only then: if another move was made (the search's), it would otherwise land on the next
-        /// banish prompt (seen 2026-11-13: Dark Armed Dragon's cost banished Armed Wing "as planned when deciding to use Vayu").
+        /// <summary> Whether the main-phase move actually made this decision was Vayu's graveyard activation. A
+        /// Vayu pick planned when the brain chose Vayu applies only then: if another move was made (the search's),
+        /// it would otherwise land on the next banish prompt.
         /// </summary>
         protected bool VayuWasTheMove(BotStateHeader header) =>
             LastMainMove.Turn == header.CurrentTurn && LastMainMove.Action == MainAction.Activate &&
             (LastMainMove.CardId == BlackwingVayuTheEmblemOfHonor || Search.SearchHost.CanonicalId(LastMainMove.CardId) == BlackwingVayuTheEmblemOfHonor);
 
         /// <summary>
-        /// Our chain answer was sent. In our turn: the card's effect counts as used (TurnRecord); a routine whose next step is
-        /// this effect takes that step; a chain that neither the routine nor the line behind the last move expected is logged
-        /// as UNPLANNED (red in the log: user, 2026-11-13, "I think they should all be accounted for in the plans so want to
-        /// know if we're missing anything"). Our own chains never wipe the plan.
+        /// Our chain answer was sent. In our turn: the card's effect counts as used (TurnRecord); a
+        /// routine whose next step is this effect takes that step; a chain that neither the routine nor the line
+        /// behind the last move expected is logged as UNPLANNED (red in the log). Our own chains never wipe the
+        /// plan.
         /// </summary>
         public void ChainAnswered(DecisionContext<SelectChainData> context, int index)
         {
@@ -296,9 +291,9 @@ namespace BotTest.Game.AI.Brains
             if (_expectedLine is not { } expected || expected.Turn != context.Header.CurrentTurn ||
                 expected.Steps.Any(step => step.State == BotState.SelectChain && SearchActions.KeyCardId(step.Key) == code))
                 return;
-            // A line that stops at the move itself (its next steps had too few lines to count) says nothing about what came
-            // after it: only a line that goes on to a later main / battle move without this chain makes it unplanned (seen
-            // 2026-11-13: Dark Grepher's and DAD's own summon chains flagged against the one-step lines of their summons).
+            // A line that stops at the move itself (its next steps had too few lines to count) says nothing about
+            // what came after it: only a line that goes on to a later main / battle move without this chain makes
+            // it unplanned.
             if (!expected.Steps.Skip(1).Any(IsMainOrBattle))
                 return;
             string name = chainedCard.ID > 0 ? CardNames.Get(chainedCard.ID) : "a card";
@@ -395,10 +390,9 @@ namespace BotTest.Game.AI.Brains
                 _normalSummonMadeTurn = context.Header.CurrentTurn;
             else if (_normalSummonMadeTurn > context.Header.CurrentTurn)
                 _normalSummonMadeTurn = -1; // a new duel
-            // Dark Armed Dragon's summon is a routine with its effect (user, 2026-11-13: "dad is always going to use its effect
-            // chaining on summon if the opponent has any cards and you have expendable darks in graveyard, treat that as a
-            // routine"): a line being followed gets the effect as its next step, so using it (Omega's chain window right after
-            // the summon, or a main-phase activation) is part of the line, not a departure from it.
+            // Dark Armed Dragon's summon is a routine with its effect: a line being followed gets the effect as its
+            // next step, so using it (Omega's chain window right after the summon, or a main-phase activation) is
+            // part of the line, not a departure from it.
             if (chosen.Action == MainAction.SpSummon && (movedCard == DarkArmedDragon || Search.SearchHost.CanonicalId(movedCard) == DarkArmedDragon) &&
                 _searchLine is { } dadLine && dadLine.Turn == context.Header.CurrentTurn)
             {

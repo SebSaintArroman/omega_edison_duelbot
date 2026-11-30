@@ -17,10 +17,8 @@ namespace BotTest.Game.AI.Brains
             Conservative
         }
 
-        /// <summary>
-        /// Whether the Threatened behaviour applies: Threatened, or Desperate, which always gets everything Threatened does (user,
-        /// 2026-11-24: "give desperate all things that threatened can do too. this should remain true always"). Every Threatened check
-        /// goes through here, never "state == Threatened".
+        /// <summary> Whether the Threatened behaviour applies: Threatened, or Desperate, which always gets
+        /// everything Threatened does. Every Threatened check goes through here, never "state == Threatened".
         /// </summary>
         /// <summary>A Set Only monster may be Normal Summoned when a Tuner is ready and no other Synchro answer is (StateTuning: on while
         /// Threatened, and so Desperate).</summary>
@@ -57,8 +55,8 @@ namespace BotTest.Game.AI.Brains
             // A single answer to an attack that waits for a bigger attacker still to come (weighed in HoldForBiggerAttackerAsync)
             // even when the current attack costs us something.
             SaveForBiggerAttacker = 131072,
-            // Used right before our Battle Phase, as the last step of Main Phase 1: in the search, the Battle Phase isn't on offer until it's
-            // used, and using it opens the position window (Sirocco's lethal boost; user, 2026-11-25).
+            // Used right before our Battle Phase, as the last step of Main Phase 1: in the search, the Battle Phase
+            // isn't on offer until it's used, and using it opens the position window (Sirocco's lethal boost).
             ActivateBeforeBattle = 262144
         }
 

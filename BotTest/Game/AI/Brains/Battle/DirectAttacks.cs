@@ -56,9 +56,9 @@ namespace BotTest.Game.AI.Brains
             return LeaveBattle(context);
         }
 
-        /// <summary>
-        /// Whether their spell/trap zone counts as empty for the attack order: it is, or their traps are negated (face-up Jinzo /
-        /// Royal Decree) and their set cards are unlikely to be a quick-play spell that stops us (user, 2026-11-10).
+        /// <summary> Whether their spell/trap zone counts as empty for the attack order: it is, or their traps are
+        /// negated (face-up Jinzo / Royal Decree) and their set cards are unlikely to be a quick-play spell that
+        /// stops us.
         /// </summary>
         private async Task<bool> TheirBackrowCountsAsEmptyAsync(DecisionContext<BattleCmdData> context)
         {

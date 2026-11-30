@@ -28,37 +28,6 @@ namespace BotTest.Game.Field
             return onlyFaceUp ? spells.Where(card => card.IsFaceup()).ToList() : spells;
         }
 
-        public async Task<DynamicCard> GetBestEnemyMonster(bool onlyFaceUp = false)
-        {
-            var monsters = await GetEnemyMonsterCards(onlyFaceUp);
-            return monsters
-                .OrderByDescending(card => card.IsFaceup())
-                .ThenByDescending(card => card.IsAttack())
-                .ThenByDescending(card => card.GetRealPower())
-                .FirstOrDefault();
-        }
-
-        public async Task<DynamicCard> GetBestEnemySpell(bool onlyFaceUp = false)
-        {
-            var spells = await GetEnemySpellCards(onlyFaceUp);
-            return spells
-                .OrderByDescending(card => card.IsFaceup())
-                .ThenByDescending(card => card.HasType(CardType.Continuous) || card.HasType(CardType.Field) || card.HasType(CardType.Equip))
-                .ThenByDescending(card => card.ID)
-                .FirstOrDefault();
-        }
-
-        public async Task<DynamicCard> GetBestEnemyCard(bool onlyFaceUp = false)
-        {
-            var monster = await GetBestEnemyMonster(onlyFaceUp);
-            if (monster.ID > 0)
-            {
-                return monster;
-            }
-
-            return await GetBestEnemySpell(onlyFaceUp);
-        }
-
         public async Task<bool> HasBotHandCard(params int[] ids)
         {
             var hand = await GetBotHandCards();

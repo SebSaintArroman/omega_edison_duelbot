@@ -15,7 +15,7 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Set cards worth keeping face-down as bait: chained when the opponent's removal would hit them.</summary>
-        // Waboku too: set, it's chained when their removal hits it, rather than lost (user, 2026-11-11).
+        // Waboku too: set, it's chained when their removal hits it, rather than lost.
         /// <summary>Shared bait-tagged cards; deck brains add their own (e.g. Burial from a Different Dimension).</summary>
         protected static readonly int[] DefaultBaitCards = CardRuleRegistry.CardsWithTag(TagRules.Tag.Bait).ToArray();
 
@@ -58,15 +58,13 @@ namespace BotTest.Game.AI.Brains
         private static IEnumerable<CardCoordinate> TargetedBy(DynamicCard card) =>
             (card.ChainOnlyOwnTargets ?? Array.Empty<CardCoordinate>()).Concat(card.OwnTargets ?? Array.Empty<CardCoordinate>());
 
-        /// <summary>
-        /// Our set cards about to be removed: used first. Not only the bait staples (Jar of Greed, Yata, MST): any set card of ours
-        /// the server lets us activate here, about to be removed, goes off if activating it does any good at all (RULE
-        /// deck.doomed-card-used; user, 2026-11-12: "if a card is about to be destroyed, and activating it would have a positive
-        /// effect, no matter how small, then it should always be used"). A doomed Torrential uses the same board valuation as a
-        /// summon response. "Always use it" is for cards free to activate; a card with a cost of its own (Solemn's half LP, Icarus
-        /// Attack's tribute, Raigeki Break's discard) is weighed like the normal card, with the card itself counted as free because
-        /// it's lost either way (user, 2026-11-12; round-robin 15: Solemn went off "as a doomed card" on a Pot of Greed).
-        /// The steps, in order: their card targets ours; their removal with no target reported; mass removal being activated.
+        /// <summary> Our set cards about to be removed: used first. Not only the bait staples (Jar of Greed, Yata,
+        /// MST): any set card of ours the server lets us activate here, about to be removed, goes off if activating
+        /// it does any good at all (RULE deck.doomed-card-used). A doomed Torrential uses the same board valuation
+        /// as a summon response. "Always use it" is for cards free to activate; a card with a cost of its own
+        /// (Solemn's half LP, Icarus Attack's tribute, Raigeki Break's discard) is weighed like the normal card,
+        /// with the card itself counted as free because it's lost either way. The steps, in order: their card
+        /// targets ours; their removal with no target reported; mass removal being activated.
         /// </summary>
         protected async Task<int?> TryChainBaitAsync(DecisionContext<SelectChainData> context)
         {
@@ -104,9 +102,8 @@ namespace BotTest.Game.AI.Brains
                 return index;
             }
             var ourSpellZone = await CurrentField.GetCardsInSpellZone();
-            // Their card's targets come from their side: controller 1 is us (seen 2026-11-10: their MST on our Black Whirlwind
-            // as [1/8/2]; 2026-11-12: Lyla on our Jar of Greed as [1/8/1], their own set card in S2 too, and we kept Jar down
-            // "not our bait"). Our own side's controller only counts as ours when their zone there is empty.
+            // Their card's targets come from their side: controller 1 is us. Our own side's controller only counts
+            // as ours when their zone there is empty.
             var theirSpellZones = enemySpells.Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
             bool HitsOurs(CardCoordinate t, CardCoordinate at) =>
                 t.Location == at.Location && t.Sequence == at.Sequence &&
@@ -122,11 +119,9 @@ namespace BotTest.Game.AI.Brains
                 }
                 return Chain(i, $"{how}; {why}");
             }
-            // MST only goes as bait when it has a real target (seen 2026-11-10: chained at their resolving MST, the only card it
-            // could take: it did nothing).
+            // MST only goes as bait when it has a real target.
             bool mstHasTarget = enemySpells.Any(card => card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone && WorthRemovingSpellTrap(card));
-            // Every spell/trap of ours their removal could take, face-up continuous ones too (seen 2026-11-10: "1 set, 100% it hits
-            // this one" with two face-up Black Whirlwinds beside it).
+            // Every spell/trap of ours their removal could take, face-up continuous ones too.
             var b = new ChainBaitSituation
             {
                 Context = context, Options = options, IsSetBait = IsSetBait, IsCostlyDoomed = IsCostlyDoomed,
@@ -150,8 +145,7 @@ namespace BotTest.Game.AI.Brains
             var options = b.Options;
             for (int i = 0; i < options.Length; i++)
             {
-                // UsableBait, not IsSetBait: a targeted MST still needs a target of theirs, never one of ours (user, 2026-11-25:
-                // Ryko targeted our set MST, they had no spells/traps, and MST was chained onto our own Black Whirlwind).
+                // UsableBait, not IsSetBait: a targeted MST still needs a target of theirs, never one of ours.
                 if (!b.UsableBait(options[i]) && !b.IsCostlyDoomed(options[i]))
                     continue;
                 var at = options[i].CurrentCoordinates;
@@ -176,13 +170,12 @@ namespace BotTest.Game.AI.Brains
             return null;
         }
 
-        /// <summary>
-        /// The opponent just activated something that removes spells/traps (a new face-up spell, or the monster they just summoned,
-        /// e.g. XX-Saber Hyunlei on its Synchro Summon), but no target was reported. Then it's a probabilistic call: if it can take
-        /// N of our set cards and we have S, a given bait is hit with chance about min(1, N / S) (they aim at ours, not their own).
-        /// Chain when that's likely (BaitHitChance). Still in the chain we started against their removal (our bait is now the latest
-        /// link): the removal hasn't resolved yet, so the rest of our bait goes too while it can still be hit (seen 2026-11-10: MST
-        /// chained against Hyunlei, then Jar of Greed passed because the latest link was ours).
+        /// <summary> The opponent just activated something that removes spells/traps (a new face-up spell, or the
+        /// monster they just summoned, e.g. XX-Saber Hyunlei on its Synchro Summon), but no target was reported.
+        /// Then it's a probabilistic call: if it can take N of our set cards and we have S, a given bait is hit
+        /// with chance about min(1, N / S) (they aim at ours, not their own). Chain when that's likely
+        /// (BaitHitChance). Still in the chain we started against their removal (our bait is now the latest link):
+        /// the removal hasn't resolved yet, so the rest of our bait goes too while it can still be hit.
         /// </summary>
         private async Task<int?> ChainBaitAgainstUntargetedRemovalAsync(ChainBaitSituation b)
         {
@@ -212,9 +205,8 @@ namespace BotTest.Game.AI.Brains
                 context.Bot.LogNote($"deck brain: their chain link: {string.Join(", ", activators.Select(card => CardNames.Get(card.ID)))} ({activatorHow})");
             string Coords(IEnumerable<CardCoordinate>? list) =>
                 string.Join(",", (list ?? Array.Empty<CardCoordinate>()).Select(t => $"{t.Controller}/{t.Location}/{t.Sequence}"));
-            // A reported target on this chain that isn't our bait settles it: that is the removal being used, and the bait
-            // stays down; no guessing from other cards of theirs (seen 2026-11-10: MST aimed elsewhere, then Jar of Greed
-            // chained on a guess about Mist Valley Falcon).
+            // A reported target on this chain that isn't our bait settles it: that is the removal being used, and
+            // the bait stays down; no guessing from other cards of theirs.
             var aimed = activators.FirstOrDefault(card =>
                 (card.CurrentChainTargets?.Length ?? 0) > 0 || (card.TargetCards?.Length ?? 0) > 0);
             if (aimed.ID > 0)
@@ -225,9 +217,8 @@ namespace BotTest.Game.AI.Brains
             }
             foreach (var card in activators)
             {
-                // A target was reported, and it isn't our bait (that case chained above): the bait is safe, no guessing
-                // (seen 2026-11-10: their MST aimed at our Black Whirlwind, reported as [1/8/2], and we "guessed" 100%
-                // it hit our MST).
+                // A target was reported, and it isn't our bait (that case chained above): the bait is safe, no
+                // guessing.
                 var reported = (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Concat(card.TargetCards ?? Array.Empty<CardCoordinate>()).ToList();
                 if (reported.Count > 0)
                 {

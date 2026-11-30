@@ -26,7 +26,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
     /// </summary>
     public sealed class BlackwingBotBrain : DeckBotBrain
     {
-        // ------------------------------------------------------------------ tunable numbers (bot-tuning-<deck>.txt, user 2026-11-16)
+        // ------------------------------------------------------------------ tunable numbers
 
         [Tunable("Dark Armed Dragon in hand that is live (or can be made live), in rough card points (discard / Allure choices).")]
         public static readonly Tuned<double> DadLiveHandValue = new(7);
@@ -64,7 +64,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         public static readonly Tuned<double> NormalSummonPlayCost = new(0.5);
 
         [Tunable("The search's value for Kalut in hand (its +1400 in battle), card units.")]
-        public static readonly Tuned<double> KalutHandValue = new(1.0); // user, 2026-11-19: raise it (was 0.6)
+        public static readonly Tuned<double> KalutHandValue = new(1.0); // raise it
         [Tunable("The search's value for a face-up Black Whirlwind (a search per Blackwing summon), card units.")]
         public static readonly Tuned<double> WhirlwindFieldValue = new(0.8);
         [Tunable("Tribute order: a Vayu of ours.")]
@@ -261,21 +261,27 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
             // No pointless small-Blackwing summons and no Blackwing sets, whichever step would pick them.
             state = await WithoutPointlessSummonsAsync(context, state, hand, botMonsters, enemyMonsters);
             context = context with { StateData = state };
-            // A free Bora with no purpose this turn is held whichever play the brain makes first (user, 2026-11-18: "bora should've fallen
-            // into the 'save resources' category anyway": the brain chose Reinforcement of the Army first, so the Bora rule further down
-            // never ran and the search's Bora summon on turn 1 paid nothing).
+            // A free Bora with no purpose this turn is held whichever play the brain makes first.
             BoraPurposeHold(context, state, botMonsters, enemyMonsters);
-            // Sirocco's effect with nothing to gain, whichever play the brain makes first (user, 2026-11-18: "why isn't the rule about not
-            // using sirocco's effect pointlessly stopping sirocco's effect being used pointlessly?").
+            // Sirocco's effect with nothing to gain, whichever play the brain makes first.
             if (TryGetActivable(state, CardId.BlackwingSiroccoTheDawn, out var pointlessBoost) &&
                 pointlessBoost.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&
                 SiroccoBoostPointless(botMonsters, enemyMonsters, await CurrentField.GetBotLifePoints(isOwnSide: false)))
                 Hold(pointlessBoost.ID, MainAction.Activate, BlackwingRules.SiroccoBoostPointless);
-            // Icarus Attack in our turn outside Main Phase 1 waits for their turn: a hold, not a ban (user, 2026-11-25: "no hard bans"; Vayu
-            // could have attacked Lyla, then Icarus taken both set cards in Main Phase 2).
+            // Icarus Attack in our turn outside Main Phase 1 waits for their turn: a hold, not a ban.
             if ((DuelPhase)context.Header.CurrentPhase != DuelPhase.Main1 && TryGetActivable(state, CardId.IcarusAttack, out var lateIcarus) &&
                 Rule(BlackwingRules.IcarusWaitsForTheirTurn))
                 Hold(lateIcarus.ID, MainAction.Activate, BlackwingRules.IcarusWaitsForTheirTurn);
+
+            bool summonSiroccoWithoutStealing = botMonsters.Count == 0 &&
+                (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase &&
+                (state.SummonableCards ?? Array.Empty<DynamicCard>()).FirstOrDefault(
+                    card => card.IsCode(CardId.BlackwingSiroccoTheDawn)) is { ID: > 0 } sirocco &&
+                enemyMonsters.Count == 1 && enemyMonsters[0].IsFaceup() &&
+                sirocco.Attack > (enemyMonsters[0].IsAttack() ? enemyMonsters[0].Attack : enemyMonsters[0].Defense) &&
+                TryGetActivable(state, CardId.BrainControl, out _) && Rule(BlackwingRules.SaveBrainControlForSirocco);
+            if (summonSiroccoWithoutStealing)
+                Hold(CardId.BrainControl, MainAction.Activate, BlackwingRules.SaveBrainControlForSirocco);
 
             // 1. Free card advantage.
             // (Shared staple rule: Upstart Goblin, Charge of the Light Brigade, Reinforcement of the Army.)
@@ -296,8 +302,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
             if (await TryBackrowRemovalAsync(context, state, enemySpells.Count,
                     botSpells.Count(card => card.ID > 0 && !card.IsCode(CardId.HeavyStorm))) is IdleCmdResponse backrow)
                 return backrow;
-            // Shared monster staples (Smashing Ground, Brain Control; round-robin 36, 47).
-            if (await TryMonsterStaplesAsync(context) is IdleCmdResponse monsterStaple)
+            // Shared monster staples (Smashing Ground, Brain Control).
+            var stapleState = state;
+            if (summonSiroccoWithoutStealing)
+                stapleState.ActivableCards = state.ActivableCards.Where(card => !card.IsCode(CardId.BrainControl)).ToArray();
+            if (await TryMonsterStaplesAsync(context with { StateData = stapleState }) is IdleCmdResponse monsterStaple)
                 return monsterStaple;
 
             // 2b. Lethal from several plays together (each play alone may not be lethal, so the checks below would hold them all).
@@ -776,12 +785,26 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
 
         protected override int[] ValueSetIds => ValueSets;
 
-        // Icarus Attack needs a Winged Beast of ours to tribute: set it only with one on the field, and one copy at a time
-        // (seen 2026-11-11: two set on turn 1 with only Dark Grepher out; Heavy Storm took both). Refreshed every decision.
+        // Icarus Attack needs a Winged Beast of ours to tribute: set it only with one on the field, and one copy at
+        // a time. Refreshed every decision.
         private int _wingedOnField, _icarusSet;
 
         private bool IcarusNotUsable(DynamicCard card) =>
             card.IsCode(CardId.IcarusAttack) && (_wingedOnField == 0 || _icarusSet > 0) && Rule(BlackwingRules.IcarusSetNeedsWing);
+
+        protected override async Task<bool> DeckIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move)
+        {
+            if (move.Action != MainAction.SetSpell ||
+                !(context.StateData.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(
+                    card => card.IsCode(CardId.IcarusAttack) && card.ActionIndex is { Length: > (int)MainAction.SetSpell } indexes &&
+                        indexes[(int)MainAction.SetSpell] == move.Index) || !Rule(BlackwingRules.IcarusSetNeedsWing))
+                return true;
+
+            var monsters = await GetBotMonsterCardsAsync();
+            var spells = await CurrentField.GetCardsInSpellZone();
+            return monsters.Any(card => card.IsFaceup() && (card.Race & (int)CardRace.WingedBeast) != 0) &&
+                !spells.Any(card => card.IsCode(CardId.IcarusAttack));
+        }
 
         // Burial is set as bait too, but only with 2+ banished monsters we care about to return when it is chained.
         private int _banishedForBait;
@@ -829,7 +852,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         public override async Task<int> OnSelectChainAsync(DecisionContext<SelectChainData> context, CancellationToken ct = default)
         {
             _kalutOffered = null;
-            // Our Goyo Guardian taking the monster it destroyed: always (seen 2026-11-10: Vayu passed on taking Card Trooper).
+            // Our Goyo Guardian taking the monster it destroyed: always.
             if (OwnTakeControlTrigger(context) is int takeControl)
                 return takeControl;
             var state = context.StateData;
@@ -882,9 +905,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
                     return priorityIndex;
             }
 
-            // Bait cards (Jar of Greed, Legacy of Yata-Garasu, MST) set and chained when the opponent's removal would
-            // hit them, and the Jar of Greed / Gorz trick: shared staple rules.
-            // (Any set card of ours: one about to be removed is used if it does any good; user, 2026-11-12.)
+            // Bait cards (Jar of Greed, Legacy of Yata-Garasu, MST) set and chained when the opponent's removal
+            // would hit them, and the Jar of Greed / Gorz trick: shared staple rules. (Any set card of ours: one
+            // about to be removed is used if it does any good)
             if (options.Any(IsOurSetCard))
             {
                 await PrepareContextAsync(context, ct);
@@ -1088,8 +1111,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         }
 
         // Blackwing synchro Vayu makes for each Level (Vayu L1 + partner), and its ATK (Vayu negates its effects).
-        // The Blackwing synchro Vayu makes at each Level, and its ATK; 0 when none is left in our Extra Deck (user, 2026-11-11:
-        // plans counted on an Armor Master after both were used, and Vayu's cost then only offered Sirocco).
+        // The Blackwing synchro Vayu makes at each Level, and its ATK; 0 when none is left in our Extra Deck.
         private int VayuSynchroAtk(int level) => !_extraVayuLevels.Contains(level) ? 0 : level switch { 6 => 2300, 7 => 2500, 8 => 2800, _ => 0 };
 
         // Levels whose Vayu synchro is still in our Extra Deck (refreshed with the field).
@@ -1218,9 +1240,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
             return _ourBanishedMonsters;
         }
 
-        // A set Burial is bait too, but only with enough worth bringing back when it's chained.
-        // A set Icarus Attack with a Winged Beast out to tribute is bait as well: used rather than lost to their removal
-        // (user, 2026-11-11).
+        // A set Burial is bait too, but only with enough worth bringing back when it's chained. A set Icarus Attack
+        // with a Winged Beast out to tribute is bait as well: used rather than lost to their removal.
         protected override IReadOnlyCollection<int> BaitCardIds =>
             DefaultBaitCards
                 .Concat(_ourBanishedMonsters >= BurialBaitAt ? new[] { CardId.BurialFromADifferentDimension } : Array.Empty<int>())
@@ -1277,19 +1298,17 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         }
 
         // This brain has its own Gorz / Mirror Force / Torrential chain rules (see OnSelectChainAsync).
-        // Version history (DuelSim records it per duel): 1 = 2026-11-09 first build (started from the Vayu brain: the
-        // Vayu / Sirocco / DAD / synchro logic; the Blackwing aggro play is at the end of this file).
-        public override int BrainVersion => 8; // v8: turn-start searches send their lines to moves short of them; replays draw the real cards (pre-errata ids); borrowed monsters may change position in the lines (shared). v7: Blizzard chained beside Whirlwind, Icarus set/timing/tribute, Sirocco with Whirlwind; v6: the BlackwingHybrid list (variant flag), Return from the Different Dimension, Solemn chained
+        // Recorded in duel results to identify the strategy version.
+        public override int BrainVersion => 8;
 
         /// <summary>
         /// Play search setup: Dark Armed Dragon in hand comes out with exactly 3 DARK monsters in our graveyard (2 is one
         /// mill away; 4+ shuts it off until one leaves).
         /// </summary>
-        // The MCTS's card values for this deck (user, 2026-11-11): Vayu in the graveyard (a synchro), Kalut in hand (+1400 in
-        // battle, user 2026-11-10), Black Whirlwind face-up (every Blackwing summon searches).
+        // The MCTS's card values for this deck: Vayu in the graveyard (a synchro), Kalut in hand (+1400 in battle),
+        // Black Whirlwind face-up (every Blackwing summon searches).
         internal override double SearchCardBonus(int code, BotTest.Game.AI.Brains.CardPlace place) =>
-            // Hybrid: the Vayu brain's graveyard values (B3, user 2026-11-16: "hybrid should have the same vayu, sirocco, armageddon
-            // and grepher stuff as vayu").
+            // Hybrid: the Vayu brain's graveyard values (B3).
 place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, CardId.BlackwingKalutTheMoonShadow) ? KalutHandValue
             : place == BotTest.Game.AI.Brains.CardPlace.Field && Search.SearchHost.Is(code, CardId.BlackWhirlwind) ? WhirlwindFieldValue
             : 0;
@@ -1297,8 +1316,6 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         /// <summary>
         /// Black Whirlwind ours (face-up, or in hand) and triggered this turn (its search already used on this turn's Normal Summon): a good
         /// Blackwing Normal Summon kept in hand for next turn is worth WhirlwindNextSummonValue (its summon then searches a smaller Blackwing).
-        /// User, 2026-11-18: "you should get a bonus for keeping a good normal summon in hand for the next turn, but only if you've already
-        /// normal summoned that turn"; "I want this only to apply if we did trigger blackwhirlwind this turn".
         /// </summary>
         internal override double SearchNextTurnValue(DuelSim.Engine.SideSummary own, IReadOnlyCollection<int> activatedThisTurn)
         {
@@ -1318,12 +1335,12 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         public double WhirlwindNextSummonValue { get; set; } = 0.5;
 
         [Tunable("The ATK from which a Blackwing in hand is a good Normal Summon for Black Whirlwind next turn (it searches a smaller Blackwing).")]
-        public int WhirlwindGoodSummonAtk { get; set; } = 1700; // user, 2026-11-18: "at least 1700 attack ... bora and above count"
+        public int WhirlwindGoodSummonAtk { get; set; } = 1700; // user, 2026-11-18: "at least 1700 attack... bora and above count"
 
         internal override double SearchSetupValue(DuelSim.Engine.SideSummary own)
         {
             double value = 0;
-            // A face-up Card Trooper of ours is a mill engine for Vayu and Dark Armed Dragon (from the Vayu brain, 2026-11-10).
+            // A face-up Card Trooper of ours is a mill engine for Vayu and Dark Armed Dragon (from the Vayu brain).
             if (own.Monsters.Any(m => m.FaceUp && Search.SearchHost.Is(m.Code, CardId.CardTrooper)))
                 value += TrooperSetupValue;
             if (own.HandCodes.Any(code => Search.SearchHost.Is(code, CardId.DarkArmedDragon)))
@@ -1331,7 +1348,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 int darks = own.GraveCodes.Count(code => (Search.SearchHost.Type(code) & 0x1) != 0 && Search.SearchHost.Attribute(code) == 0x20);
                 value += darks == 3 ? DadLiveSetupValue : darks == 2 ? DadNearSetupValue : 0;
             }
-            // Vayu pairs in the graveyard: each worth a share of the synchro it makes (user, 2026-11-17; replaces the Sirocco-only pair).
+            // Vayu pairs in the graveyard: each worth a share of the synchro it makes.
             return value;
         }
 
@@ -1388,7 +1405,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         public override async Task<IList<byte>?> OnSelectCardAsync(DecisionContext<SelectCardData> context, CancellationToken ct = default)
         {
             await PrepareContextAsync(context, ct);
-            // Sirocco's boost as the one-attack lethal: Bora (card rule, CardRules SiroccoTargets; user, 2026-11-25).
+            // Sirocco's boost as the one-attack lethal: Bora (card rule, CardRules SiroccoTargets).
             if (await SiroccoLethalBoraPickAsync(context) is IList<byte> lethalBora)
             {
                 Note(context, "Sirocco's boost is the one-attack lethal: on Bora");
@@ -1435,8 +1452,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                     if (x.Card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor))
                         return vayus < partners ? BurialRankVayuShort : vayus == partners ? BurialRankVayuEven : BurialRankVayuSpare;
                     if (x.Card.IsCode(VayuPartners))
-                        // A partner beyond the Vayus makes no play: below Necro Gardna (user, 2026-11-11: Miracle Dig returned a third
-                        // Armed Wing for two Vayus, when Necro Gardna was the better pick).
+                        // A partner beyond the Vayus makes no play: below Necro Gardna.
                         return (partners < vayus ? BurialRankPartnerShort : partners == vayus ? BurialRankPartnerEven : BurialRankPartnerSpare) + x.Card.Level * 0.01; // higher Level first
                     if (x.Card.IsCode(CardId.PlaguespreaderZombie))
                         return plague ? BurialRankPlagueSecond : BurialRankPlague;
@@ -1502,7 +1518,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             {
                 int[] order = { CardId.BlackwingBoraTheSpear, CardId.BlackwingGaleTheWhirlwind, CardId.BlackwingKalutTheMoonShadow,
                     CardId.BlackwingBlizzardTheFarNorth, CardId.BlackwingShuraTheBlueFlame, CardId.BlackwingVayuTheEmblemOfHonor };
-                // Kalut summoned as the only Normal Summon with Whirlwind out: the search is Blizzard (user, 2026-11-10).
+                // Kalut summoned as the only Normal Summon with Whirlwind out: the search is Blizzard.
                 if (LastMainMove is { Action: MainAction.Summon } kalutMove && kalutMove.Turn == context.Header.CurrentTurn &&
                     (kalutMove.CardId == CardId.BlackwingKalutTheMoonShadow || Search.SearchHost.CanonicalId(kalutMove.CardId) == CardId.BlackwingKalutTheMoonShadow))
                     order = new[] { CardId.BlackwingBlizzardTheFarNorth }.Concat(order).ToArray();
@@ -1875,8 +1891,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             int graveDarks = grave.Count(card => card.HasType(CardType.Monster) && (card.Attribute & (int)CardAttribute.Dark) != 0);
             if (dadOnField || dad != null)
             {
-                // One use per DARK in the graveyard (user, 2026-11-12, round-robin 7: three DARKs, two uses counted). Each destroys
-                // any card: their monsters first, then their set cards.
+                // One use per DARK in the graveyard. Each destroys any card: their monsters first, then their set
+                // cards.
                 for (int i = 0; i < graveDarks; i++)
                 {
                     plays.Add(new Extension
@@ -1968,10 +1984,10 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             if (plays.Count < 2)
                 return null; // a single play is handled by its own lethal check below
 
-            // DAD's uses take targets in the same order as the real targeting (DeckBotBrain.Targeting, user 2026-11-12): the turn's
-            // first use a monster, then monsters bigger than DAD, then their set cards (a set trap is the likeliest thing to
-            // stop the lethal), then the other monsters. So the plan only counts as lethal if it still is after that, and set
-            // cards it leaves standing cost extra (SetCardLeftCost each).
+            // DAD's uses take targets in the same order as the real targeting (DeckBotBrain.Targeting): the turn's
+            // first use a monster, then monsters bigger than DAD, then their set cards (a set trap is the likeliest
+            // thing to stop the lethal), then the other monsters. So the plan only counts as lethal if it still is
+            // after that, and set cards it leaves standing cost extra (SetCardLeftCost each).
             int setCards = (await GetEnemySpellCardsAsync()).Count(card => !card.IsFaceup());
             (int Turns, int SetLeft) Simulate(IEnumerable<Extension> set)
             {
@@ -2025,8 +2041,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             if (plan == null)
                 return null;
 
-            // DAD uses left over (DARKs to spare) go on their set cards before the attacks: a trap destroyed first can't stop the
-            // lethal (round-robin 7: a third DAD use would have taken the Torrential instead of spending Lyla's effect on it).
+            // DAD uses left over (DARKs to spare) go on their set cards before the attacks: a trap destroyed first
+            // can't stop the lethal.
             int setCardsLeft = Simulate(plan).SetLeft;
             if (setCardsLeft > 0 && (dadOnField || dad != null && plan.Contains(dad)))
             {
@@ -2062,10 +2078,10 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 if (through < 1)
                     planText += $"; {throughWhy}{aheadNote}; rolled to go for it";
             }
-            // The whole sequence is handed over at once and followed (DeckBotBrain.TurnPlan, user 2026-11-12): the first play now,
-            // the rest and the Battle Phase as the turn plan, so no other rule acts in between (round-robin 7: the Lyla rule
-            // used her effect between the plan's steps and broke the lethal). Each later play's own bookkeeping (Vayu's planned
-            // synchro, the Normal Summon used) runs as the plan takes it. The attacks: an all-out push, committed.
+            // The whole sequence is handed over at once and followed (DeckBotBrain.TurnPlan): the first play now,
+            // the rest and the Battle Phase as the turn plan, so no other rule acts in between. Each later play's
+            // own bookkeeping (Vayu's planned synchro, the Normal Summon used) runs as the plan takes it. The
+            // attacks: an all-out push, committed.
             for (int i = 0; i < plan.Count; i++)
             {
                 var response = plan[i].Execute();
@@ -2477,7 +2493,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             RememberOwnTurn(context.Header);
             await PrepareContextAsync(context, ct);
             _battleHand = await GetBotHandCardsAsync();
-            // Ending the turn from the Battle Phase skips Main Phase 2's Normal Summon: held with Black Whirlwind in hand or face-up (user, 2026-11-24).
+            // Ending the turn from the Battle Phase skips Main Phase 2's Normal Summon: held with Black Whirlwind
+            // in hand or face-up.
             if (!NormalSummonUsed(context.Header) &&
                 (_battleHand.Any(card => card.IsCode(CardId.BlackWhirlwind)) ||
                  (await CurrentField.GetCardsInSpellZone()).Any(card => card.IsFaceup() && card.IsCode(CardId.BlackWhirlwind))) &&
@@ -2489,8 +2506,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         // Our hand during this battle decision (for the Grand Mole rules below).
         private List<DynamicCard> _battleHand = new();
 
-        // Kalut in hand: +1400 to a Blackwing in the damage step, so attacks are planned with it (user, 2026-11-10: "the brain
-        // may want to make attacks accounting for kalut").
+        // Kalut in hand: +1400 to a Blackwing in the damage step, so attacks are planned with it.
         protected override int HandBattleBoost(DynamicCard attacker) =>
             IsBlackwing(attacker) && _battleHand.Any(card => card.IsCode(CardId.BlackwingKalutTheMoonShadow)) ? 1400 : 0;
 
@@ -2552,16 +2568,12 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         /// Summon, free bodies (Bora / Gale next to a Blackwing), Gale halving the monster in our way, Sirocco's ATK
         /// boost for lethal or to beat their best monster, Icarus Attack on our turn.
         /// </summary>
-        /// <summary>
-        /// Sirocco's boost has nothing to gain: it's the only Blackwing face-up (user, 2026-11-17: "never use sirocco's effect if it's the only
-        /// blackwing on the field. no point to do that ever"), or their field has no monster (2026-11-16: "using sirocco's effect is pointless
-        /// if I don't have a monster on the field": split attacks deal the same).
+        /// <summary> Sirocco's boost has nothing to gain: it's the only Blackwing face-up, or their field has no
+        /// monster.
         /// </summary>
-        /// <summary>
-        /// Sirocco's boost gains nothing: fewer than two face-up Blackwings, or their field empty without the boost making one lethal attack
-        /// (user, 2026-11-25: "if sirocco's boost meant you could deal lethal in a single attack then it should use that because it removes gorz
-        /// risk. but if that's not the case then it shouldn't be used if I have no monster"). The boosted Blackwing gets every other face-up
-        /// Blackwing's ATK, and only it attacks: lethal when all their ATK together reaches their life points.
+        /// <summary> Sirocco's boost gains nothing: fewer than two face-up Blackwings, or their field empty without
+        /// the boost making one lethal attack. The boosted Blackwing gets every other face-up Blackwing's ATK, and
+        /// only it attacks: lethal when all their ATK together reaches their life points.
         /// </summary>
         private bool SiroccoBoostPointless(List<DynamicCard> botMonsters, List<DynamicCard> enemyMonsters, int theirLp)
         {
@@ -2570,7 +2582,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return (blackwings.Count < 2 || enemyMonsters.Count == 0 && !singleLethal) && Rule(BlackwingRules.SiroccoBoostPointless);
         }
 
-        /// <summary>The chain window after a summon offers Sirocco's boost too (seen 2026-11-18: chained with Sirocco the only monster): held there.</summary>
+        /// <summary>The chain window after a summon offers Sirocco's boost too: held there.</summary>
         protected override async Task RecordDeckChainHoldsAsync(DecisionContext<SelectChainData> context)
         {
             var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
@@ -2597,11 +2609,10 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 Hold(CardId.BlackwingBoraTheSpear, MainAction.SpSummon, BlackwingRules.BodyNeedsPurpose);
         }
 
-        // A Normal Summon that triggers Black Whirlwind: any Blackwing but Vayu (its summon doesn't trigger it: user, 2026-11-10).
+        // A Normal Summon that triggers Black Whirlwind: any Blackwing but Vayu (its summon doesn't trigger it).
         private static bool TriggersWhirlwind(DynamicCard card) => IsBlackwing(card) && !card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor);
 
-        /// <summary>
-        /// Black Whirlwind's holds (user, 2026-11-24), the Normal Summon not made yet:
+        /// <summary> Black Whirlwind's holds, the Normal Summon not made yet:
         /// <list type="number">
         /// <item>Whirlwind activated this turn, a Blackwing summon on offer: every other move is held (BlackwingRules.WhirlwindWaitsForSummon),
         /// so a line pays that cost once per move between Whirlwind and the summon ("whirlwind should be held until *right* before the summon";
@@ -2633,14 +2644,14 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                     Hold(card.ID, MainAction.SetMonster, rule);
                 foreach (var card in state.SpellSetableCards ?? none)
                     Hold(card.ID, MainAction.SetSpell, rule);
-                // A second Whirlwind isn't a gap: both are played right before the summon (user, 2026-11-24).
+                // A second Whirlwind isn't a gap: both are played right before the summon.
                 foreach (var card in (state.ActivableCards ?? none).Where(card => !card.IsCode(CardId.BlackWhirlwind)))
                     Hold(card.ID, MainAction.Activate, rule);
                 HoldPhaseMove("battle", rule);
                 HoldPhaseMove("end", rule);
             }
 
-            // Also with one face-up: two Whirlwinds search twice, so both are played (user, 2026-11-24).
+            // Also with one face-up: two Whirlwinds search twice, so both are played.
             if (inHand && Rule(BlackwingRules.SummonWithWhirlwindInHand))
                 foreach (var card in summons.Where(TriggersWhirlwind))
                     Hold(card.ID, MainAction.Summon, BlackwingRules.SummonWithWhirlwindInHand);
@@ -2658,12 +2669,11 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
 
             // Allure of Darkness is a shared staple (TryFreeCardAdvantageAsync: with a DARK to banish, or as the last-resort gamble).
 
-            // Black Whirlwind face-up before the Normal Summon (each Blackwing Normal Summon then searches a smaller one).
-            // Also with one face-up: two Whirlwinds search twice (user, 2026-11-24: "if you have two both should be played").
+            // Black Whirlwind face-up before the Normal Summon (each Blackwing Normal Summon then searches a
+            // smaller one). Also with one face-up: two Whirlwinds search twice.
             if (!NormalSummonUsed(context.Header) && TryGetActivable(state, CardId.BlackWhirlwind, out var whirlwind) &&
-                // Only when a Blackwing Normal Summon is actually coming (one still on offer after the summon filter): otherwise
-                // Whirlwind waits (user, 2026-11-10).
-                // Not Vayu: its summon doesn't trigger Whirlwind (user, 2026-11-10).
+                // Only when a Blackwing Normal Summon is actually coming (one still on offer after the summon
+                // filter): otherwise Whirlwind waits. Not Vayu: its summon doesn't trigger Whirlwind.
                 (state.SummonableCards ?? Array.Empty<DynamicCard>()).Any(card => IsBlackwing(card) && card.Level <= 4 && !card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)) &&
                 Rule(BlackwingRules.BlackWhirlwind))
             {
@@ -2671,9 +2681,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 return whirlwind.MainActivateFromIndex();
             }
 
-            // Otherwise Whirlwind waits in hand: face-up with no Blackwing Normal Summon coming this turn, it's only exposed to removal
-            // (user, 2026-11-17: "no need to reactivate black whirlwind until you're about to normal summon - it's safer in hand"). Held,
-            // so a line that activates it early pays for it.
+            // Otherwise Whirlwind waits in hand: face-up with no Blackwing Normal Summon coming this turn, it's
+            // only exposed to removal. Held, so a line that activates it early pays for it.
             if (TryGetActivable(state, CardId.BlackWhirlwind, out var earlyWhirlwind) &&
                 earlyWhirlwind.CurrentCoordinates.Location == (byte)CardLocation.Hand &&
                 (NormalSummonUsed(context.Header) ||
@@ -2684,9 +2693,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 Hold(earlyWhirlwind.ID, MainAction.SetSpell, BlackwingRules.WhirlwindWaitsForSummon);
             }
 
-            // Free bodies: Bora and Gale special summon themselves next to a Blackwing (aggro: more attackers, synchro fodder).
-            // Gale only with a monster of theirs to shrink: it is mostly removal (user, 2026-11-12: "gale is really mostly removal -
-            // it's mostly meant to be used when I have something you want to shrink"; seen summoned on turn 1 into an empty field).
+            // Free bodies: Bora and Gale special summon themselves next to a Blackwing (aggro: more attackers,
+            // synchro fodder). Gale only with a monster of theirs to shrink: it is mostly removal.
             bool galeTarget = enemyMonsters.Any(card => card.IsFaceup() && card.Attack > 0);
             if (!galeTarget && TryGetSpecialSummon(state, CardId.BlackwingGaleTheWhirlwind, out _))
                 Hold(CardId.BlackwingGaleTheWhirlwind, MainAction.SpSummon, BlackwingRules.GaleIsRemoval);
@@ -2694,7 +2702,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 if (TryGetSpecialSummon(state, id, out var body) && body.CurrentCoordinates.Location == (byte)CardLocation.Hand && Rule(BlackwingRules.FreeBody) &&
                     !(id == CardId.BlackwingGaleTheWhirlwind && !galeTarget && Rule(BlackwingRules.GaleIsRemoval)))
                 {
-                    // Round-robin 33: against their unknown set cards, a body the attack doesn't need stays in hand (Mirror Force
+                    // against their unknown set cards, a body the attack doesn't need stays in hand (Mirror Force
                     // took Shura and both Boras for one Gearframe).
                     if (id == CardId.BlackwingBoraTheSpear && await SpareBodyHoldAsync(context, id, body.Attack) is string spareHold)
                     {
@@ -2702,9 +2710,9 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                         Hold(id, MainAction.SpSummon, DeckRules.SpareBodyWaits);
                         continue;
                     }
-                    // A free body still needs a purpose this turn (user, 2026-11-13: "why summon the bora? what was the
-                    // reasoning?"): its attack adds a kill our attackers up don't make, or a direct hit worth making once they
-                    // clear the way. Otherwise it stays in hand (it's just as free later) rather than sit in front of their board.
+                    // A free body still needs a purpose this turn: its attack adds a kill our attackers up don't
+                    // make, or a direct hit worth making once they clear the way. Otherwise it stays in hand (it's
+                    // just as free later) rather than sit in front of their board.
                     if (id == CardId.BlackwingBoraTheSpear && Rule(BlackwingRules.BodyNeedsPurpose))
                     {
                         var up = botMonsters.Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked).ToList();
@@ -2749,8 +2757,9 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 }
             }
 
-            // Sirocco's effect with nothing to gain is held at the start of the decision (DecideMainPhaseAsync). Otherwise, into a suspected
-            // Honest (user, 2026-11-17): the one boosted attacker battling a LIGHT monster of theirs (or a face-down one) hands Honest the boost.
+            // Sirocco's effect with nothing to gain is held at the start of the decision (DecideMainPhaseAsync).
+            // Otherwise, into a suspected Honest: the one boosted attacker battling a LIGHT monster of theirs (or a
+            // face-down one) hands Honest the boost.
             TryGetActivable(state, CardId.BlackwingSiroccoTheDawn, out var idleBoost);
             bool boostPointless = botMonsters.Count(card => card.IsFaceup() && IsBlackwing(card)) < 2 || enemyMonsters.Count == 0;
             if (!boostPointless && idleBoost.ID > 0 && idleBoost.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&
@@ -2776,8 +2785,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                     why = $"one attacker at {total} through {CardNames.Get(biggest.ID)} is lethal";
                 else if (wings.Count >= 2 && biggest.ID > 0 && biggest.Attack >= ourBest && total > biggest.Attack && enemyMonsters.Count == 1)
                     why = $"no single Blackwing beats {CardNames.Get(biggest.ID)} ({biggest.Attack}); together they do ({total})";
-                // Bora into a face-down: with the boost it pierces for a big hit even if the face-down is Ryko, where on its own
-                // it pierces for a few hundred and the others have nothing better to hit (user, 2026-11-10).
+                // Bora into a face-down: with the boost it pierces for a big hit even if the face-down is Ryko,
+                // where on its own it pierces for a few hundred and the others have nothing better to hit.
                 var bora = wings.FirstOrDefault(card => card.IsCode(CardId.BlackwingBoraTheSpear));
                 bool pierce = false;
                 if (why == null && wings.Count >= 2 && bora.ID > 0 && enemyMonsters.Any(card => !card.IsFaceup()) &&
@@ -2786,10 +2795,10 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                     why = $"Bora at {total} pierces their face-down monster: a big hit even if it's Ryko";
                     pierce = true;
                 }
-                // Planned with the Normal Summon still to come (user, 2026-11-13: "either summon the vayu before using sirocco's
-                // effect, or set the vayu"; "I want it to plan ahead"): after the boost only the boosted Blackwing can attack, so
-                // a Blackwing we'd Normal Summon goes first, and its ATK joins the boost total. One routine: the summon, then the
-                // boost (checked in-engine like any routine). Not Kalut (worth more in hand) or Blizzard (its own rule).
+                // Planned with the Normal Summon still to come: after the boost only the boosted Blackwing can
+                // attack, so a Blackwing we'd Normal Summon goes first, and its ATK joins the boost total. One
+                // routine: the summon, then the boost (checked in-engine like any routine). Not Kalut (worth more
+                // in hand) or Blizzard (its own rule).
                 var summonFirst = NormalSummonUsed(context.Header) ? default
                     : (state.SummonableCards ?? Array.Empty<DynamicCard>())
                         .Where(card => IsBlackwing(card) && card.Level <= 4 &&
@@ -2838,8 +2847,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         {
             if (NormalSummonUsed(context.Header))
                 return null;
-            // Sirocco too when the server offers it (its tribute-free Normal Summon against their monsters): with Black Whirlwind
-            // up it searches Kalut / Gale / Bora (seen 2026-11-11: Vayu was summoned instead, triggering nothing, into Kristya).
+            // Sirocco too when the server offers it (its tribute-free Normal Summon against their monsters): with
+            // Black Whirlwind up it searches Kalut / Gale / Bora.
             var options = (state.SummonableCards ?? Array.Empty<DynamicCard>())
                 .Where(card => IsBlackwing(card) && (card.Level <= 4 || card.IsCode(CardId.BlackwingSiroccoTheDawn) && !OwnMonsters.Any(m => m.ID > 0))).ToList();
             if (options.Count == 0)
@@ -2858,9 +2867,9 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                     "Black Whirlwind searches a smaller Blackwing");
             else
             {
-                // BlackwingHybrid leans into the Vayu engine: with nothing but a plain beater on offer, Armageddon Knight /
-                // Dark Grepher setting up the graveyard (Vayu and a partner) comes first (user, 2026-11-10). Blizzard's revive
-                // and Black Whirlwind's search above still win: they're card advantage.
+                // BlackwingHybrid leans into the Vayu engine: with nothing but a plain beater on offer, Armageddon
+                // Knight / Dark Grepher setting up the graveyard (Vayu and a partner) comes first. Blizzard's
+                // revive and Black Whirlwind's search above still win: they're card advantage.
                 if (Variant == BlackwingVariant.Hybrid && Rule(BlackwingRules.HybridSetupFirst))
                 {
                     var summonable = (state.SummonableCards ?? Array.Empty<DynamicCard>()).ToList();
@@ -2879,8 +2888,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return pick.NormalSummon();
         }
 
-        /// <summary>
-        /// Takes summons that make no play out of the options, before any step can pick them (user, 2026-11-10):
+        /// <summary> Takes summons that make no play out of the options, before any step can pick them:
         ///  - small Blackwings (Level 4 or lower) summoned face-up when they can't hit anything this turn and start no play
         ///    (Black Whirlwind's search, Blizzard's revive, a synchro with a monster already out, Bora / Gale coming out
         ///    next to it): they'd only be run over by a bigger monster. Kalut especially: its value is +1400 from the hand;
@@ -2888,10 +2896,9 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         ///    is never worth it.
         /// </summary>
 
-        /// <summary>
-        /// Sirocco's boost always goes on a Bora or a Shura when one is out (user, 2026-11-10): Bora pierces a defender or
-        /// face-down, Shura's battle kill brings out another Blackwing. Bora against a defender / face-down (or an open field),
-        /// Shura against face-up attackers. Default (no Bora or Shura): none.
+        /// <summary> Sirocco's boost always goes on a Bora or a Shura when one is out: Bora pierces a defender or
+        /// face-down, Shura's battle kill brings out another Blackwing. Bora against a defender / face-down (or an
+        /// open field), Shura against face-up attackers. Default (no Bora or Shura): none.
         /// </summary>
         private static DynamicCard SiroccoTarget(IEnumerable<DynamicCard> ourMonsters, IEnumerable<DynamicCard> theirMonsters)
         {
@@ -2954,8 +2961,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return new List<byte> { (byte)index };
         }
 
-        // Sirocco's target when the brain picks it, whoever activated Sirocco (a strong suggestion, user 2026-11-10: a
-        // planner line boosting anything else pays the suggestion cost; see PlanSuggestions).
+        // Sirocco's target when the brain picks it, whoever activated Sirocco (a strong suggestion).
         private IList<byte>? SiroccoPick(DynamicCard[] cards, int minimum, int maximum)
         {
             if (LastMainMove is not { Action: MainAction.Activate } move || move.Turn != CurrentTurnNumber ||
@@ -2969,17 +2975,16 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return index < 0 ? null : new List<byte> { (byte)index };
         }
 
-        // Black Whirlwind always searches when it can (user, 2026-11-10: "it should always always trigger when possible").
+        // Black Whirlwind always searches when it can.
         protected override bool AlwaysTriggers(DynamicCard card) => card.IsCode(CardId.BlackWhirlwind);
 
-        // (Icarus Attack outside our Main Phase 1 was a ban here until 2026-11-25; it's a hold now: OnIdle, IcarusWaitsForTheirTurn.)
 
         private async Task<IdleCmdData> WithoutPointlessSummonsAsync(DecisionContext<IdleCmdData> context, IdleCmdData state,
             List<DynamicCard> hand, List<DynamicCard> botMonsters, List<DynamicCard> enemyMonsters)
         {
             bool battleAhead = (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase && context.Header.CurrentTurn > 1;
             bool whirlwind = (await CurrentField.GetCardsInSpellZone()).Any(card => card.IsFaceup() && card.IsCode(CardId.BlackWhirlwind));
-            // A non-Tuner: Blizzard is a Tuner itself, so reviving Gale or Vayu leaves nothing to synchro with (user, 2026-11-10).
+            // A non-Tuner: Blizzard is a Tuner itself, so reviving Gale or Vayu leaves nothing to synchro with.
             bool reviveTarget = (await GetBotGraveyardCardsAsync()).Any(card => IsBlackwing(card) && card.Level <= 4 && card.HasType(CardType.Monster) &&
                                                                                  !card.HasType(CardType.Synchro) && !card.HasType(CardType.Tuner));
             bool bodyInHand = hand.Any(card => card.IsCode(CardId.BlackwingBoraTheSpear, CardId.BlackwingGaleTheWhirlwind));
@@ -3004,8 +3009,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             var keep = new List<DynamicCard>();
             foreach (var card in summonable)
             {
-                // Blizzard: its revive on Normal Summon is the point (a Level 4 or lower Blackwing back, then a synchro): only
-                // with a target in the graveyard; otherwise it waits in hand (user, 2026-11-10: summoning it first wastes it).
+                // Blizzard: its revive on Normal Summon is the point (a Level 4 or lower Blackwing back, then a
+                // synchro): only with a target in the graveyard; otherwise it waits in hand.
                 if (card.IsCode(CardId.BlackwingBlizzardTheFarNorth))
                 {
                     if (reviveTarget || !Rule(BlackwingRules.BlizzardNeedsTarget))
@@ -3017,25 +3022,24 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                     }
                     continue;
                 }
-                // Kalut: worth +1400 from the hand in battle, little as a 1400 body (user, 2026-11-10: "rarely worth
-                // summoning"). Summoned only when it's the missing piece of a synchro (a Level in our Extra Deck that our
-                // Tuner reaches with Kalut and not without it: seen 2026-11-10, Kalut + Blizzard made Level 5, which we
-                // don't have, while Shura + Blizzard already made the 6s), or when its damage is lethal.
+                // Kalut: worth +1400 from the hand in battle, little as a 1400 body. Summoned only when it's the
+                // missing piece of a synchro (a Level in our Extra Deck that our Tuner reaches with Kalut and not
+                // without it), or when its damage is lethal.
                 if (card.IsCode(CardId.BlackwingKalutTheMoonShadow))
                 {
                     var newLevels = await LevelsOnlyWithAsync(ourFaceUp, card.Level);
                     int ourAttack = ourFaceUp.Where(m => m.IsAttack() && !m.Attacked).Sum(m => m.Attack);
                     bool lethal = battleAhead && enemyMonsters.Count == 0 && ourAttack + card.Attack >= oppLp;
-                    // The exception (user, 2026-11-10): Black Whirlwind out (or in hand) and Kalut our only Normal Summon: summon
-                    // it, and Whirlwind searches Blizzard.
+                    // The exception: Black Whirlwind out (or in hand) and Kalut our only Normal Summon: summon it,
+                    // and Whirlwind searches Blizzard.
                     bool whirlwindHeld = whirlwind || hand.Any(h => h.IsCode(CardId.BlackWhirlwind));
                     bool onlySummon = summonable.All(other => other.IsCode(CardId.BlackwingKalutTheMoonShadow));
                     if (whirlwindHeld && onlySummon)
                         Note(context, "summon Kalut: our only Normal Summon, and Black Whirlwind searches Blizzard off it");
-                    // Its +1400 (attacking or defending) needs another Blackwing of ours to battle. With no other Blackwing on the
-                    // field or in hand (only Kaluts), the boost has nothing to go on: Kalut is judged as a monster like any other
-                    // (user, 2026-11-12, round-robin 32: held two turns with nothing to boost while Gearframe and Returner hit for
-                    // 2400 a turn). A summoned Kalut is then also something a second Kalut in hand can boost.
+                    // Its +1400 (attacking or defending) needs another Blackwing of ours to battle. With no other
+                    // Blackwing on the field or in hand (only Kaluts), the boost has nothing to go on: Kalut is
+                    // judged as a monster like any other. A summoned Kalut is then also something a second Kalut in
+                    // hand can boost.
                     bool otherBlackwing = ourFaceUp.Any(m => IsBlackwing(m) && !m.IsCode(CardId.BlackwingKalutTheMoonShadow)) ||
                                           hand.Any(h => IsBlackwing(h) && h.HasType(CardType.Monster) && !h.IsCode(CardId.BlackwingKalutTheMoonShadow));
                     if (!otherBlackwing)
@@ -3063,7 +3067,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 else
                     keep.Add(card);
             }
-            // Vayu may be set: it works from the graveyard, so being destroyed face-down feeds its synchro (user, 2026-11-10).
+            // Vayu may be set: it works from the graveyard, so being destroyed face-down feeds its synchro.
             var sets = (state.MonsterSetableCards ?? Array.Empty<DynamicCard>())
                 .Where(card => !IsBlackwing(card) || card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)).ToArray();
             var filtered = state;
@@ -3101,9 +3105,9 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return with;
         }
 
-        /// <summary>
-        /// Into an unknown face-down monster: Shura (destroying it summons a Blackwing from the deck), then Bora (piercing:
-        /// damage even through a face-down defender). Not Gale: it's for cutting a big monster down (user, 2026-11-10).
+        /// <summary> Into an unknown face-down monster: Shura (destroying it summons a Blackwing from the deck),
+        /// then Bora (piercing: damage even through a face-down defender). Not Gale: it's for cutting a big monster
+        /// down.
         /// </summary>
         protected override DynamicCard? PreferredFaceDownAttacker(List<DynamicCard> attackers) =>
             attackers.FirstOrDefault(card => card.IsCode(CardId.BlackwingShuraTheBlueFlame)) is { ID: > 0 } shura ? shura
@@ -3155,8 +3159,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
         {
             var phase = (DuelPhase)context.Header.CurrentPhase;
             int Index(int id) => Array.FindIndex(options, card => card.IsCode(id) && card.CurrentCoordinates.Controller == 0);
-            // Black Whirlwind's trigger on our Blackwing's Normal Summon: a free search, every copy (seen 2026-11-10: both
-            // passed on Sirocco's summon).
+            // Black Whirlwind's trigger on our Blackwing's Normal Summon: a free search, every copy.
             int whirlwind = Array.FindIndex(options, card => card.IsCode(CardId.BlackWhirlwind) && card.CurrentCoordinates.Controller == 0 &&
                                                              card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone);
             if (whirlwind >= 0 && Rule(BlackwingRules.BlackWhirlwind))
@@ -3164,8 +3167,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 Note(context, "chain Black Whirlwind: our Blackwing's Normal Summon searches a Blackwing with less ATK (a free card)");
                 return whirlwind;
             }
-            // Blizzard's revive on its Normal Summon: always (user, 2026-11-11). Alone it comes as a yes/no; with Black
-            // Whirlwind triggering at the same time it comes as a chain prompt, which used to fall through to "pass".
+            // Blizzard's revive on its Normal Summon: always. Alone it comes as a yes/no; with Black Whirlwind
+            // triggering at the same time it comes as a chain prompt, which used to fall through to "pass".
             int blizzard = Array.FindIndex(options, card => card.IsCode(CardId.BlackwingBlizzardTheFarNorth) &&
                                                             card.CurrentCoordinates.Controller == 0 &&
                                                             card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone);
@@ -3178,14 +3181,13 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             var theirs = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
 
             // Kalut: +1400 to our battling Blackwing when that wins (or stops a loss / tie), or the hit is lethal.
-            // (Omega reports the attack's chain windows as BattleStart too: seen 2026-11-12, Blizzard attacked a 1500 counting on
-            // Kalut, then Kalut was passed in a "BattleStart" window and Blizzard died. A battling monster of ours is required.)
+            // (Omega reports the attack's chain windows as BattleStart too)
             if (Index(CardId.BlackwingKalutTheMoonShadow) is int kalut and >= 0 && ours.ID > 0 && IsBlackwing(ours) &&
                 phase is DuelPhase.Damage or DuelPhase.DamageCal or DuelPhase.BattleStep or DuelPhase.BattleStart or DuelPhase.Battle)
             {
-                // Kaluts we already chained on this battle that haven't resolved yet (round-robin 18: a second Kalut went on
-                // because Bora still read 1700). Their +1400 counts first; another one only goes when it still changes the
-                // outcome (a win, or the damage for lethal: two Kaluts on a direct attack are +2800).
+                // Kaluts we already chained on this battle that haven't resolved yet. Their +1400 counts first;
+                // another one only goes when it still changes the outcome (a win, or the damage for lethal: two
+                // Kaluts on a direct attack are +2800).
                 var battleKey = (context.Header.CurrentTurn, ours.CurrentCoordinates.Sequence, ours.ID,
                     theirs.CurrentCoordinates.Sequence, theirs.ID);
                 var pending = _kalutPending is { } sent && sent.Key == battleKey ? sent : new KalutBattle(battleKey, ours.Attack, 0);
@@ -3210,19 +3212,20 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             }
 
             // Icarus Attack on their turn: free when our Blackwing dies anyway (attacked by a bigger monster).
-            // Never into Stardust Dragon: it negates the destroy and the tribute is lost (user, 2026-11-25; card rule in CardRules.cs).
+            // Never into Stardust Dragon: it negates the destroy and the tribute is lost.
             if (!botTurn && Index(CardId.IcarusAttack) is int icarus and >= 0 && await DestructionNegatedAsync(context, CardId.IcarusAttack) == null)
             {
                 var enemyCards = (await GetEnemyMonsterCardsAsync()).Count + (await GetEnemySpellCardsAsync()).Count;
-                // Their chain targets one of our Blackwings: tribute that one, it's going anyway (user, 2026-11-11).
-                // Round-robin 19: also when no target is reported (Omega rarely does), from what the link can remove (the shared
-                // DoomedMonstersAsync: Gyzarus's "destroy up to 2 cards" against our Bora, Jar and Icarus). Icarus has a cost,
-                // so it's weighed: likely doomed (at least an even chance), and two of their cards to hit.
+                // Their chain targets one of our Blackwings: tribute that one, it's going anyway. Round-robin 19:
+                // also when no target is reported (Omega rarely does), from what the link can remove (the shared
+                // DoomedMonstersAsync: Gyzarus's "destroy up to 2 cards" against our Bora, Jar and Icarus). Icarus
+                // has a cost, so it's weighed: likely doomed (at least an even chance), and two of their cards to
+                // hit.
                 if (context.Header.LastChainPlayer == 1 && enemyCards >= 2)
                 {
-                    // Any Winged Beast of ours, face-up or set (user, 2026-11-18: "the cheapest winged beast to tribute is a doomed winged-beast,
-                    // which should trigger this doomed logic even if icarus itself isn't doomed"), weighed like a doomed Icarus: the two cards it
-                    // destroys against the tribute, which costs its worth times the chance it survives (DoomedRemovalWorthAsync plans it).
+                    // Any Winged Beast of ours, face-up or set, weighed like a doomed Icarus: the two cards it
+                    // destroys against the tribute, which costs its worth times the chance it survives
+                    // (DoomedRemovalWorthAsync plans it).
                     var doomed = (await DoomedMonstersAsync(context.Header))
                         .Where(d => d.Card.ID > 0 && (d.Card.Race & (int)CardRace.WingedBeast) != 0 && d.Chance >= IcarusDoomedChance)
                         .OrderByDescending(d => d.Chance).FirstOrDefault();
@@ -3278,10 +3281,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             // Black Whirlwind's search: Bora / Gale (free bodies next to a Blackwing) unless one's in hand, then Kalut.
             if (hint == DHint.ATOHAND && From(CardLocation.Deck) && indexed.All(x => IsBlackwing(x.Card)))
             {
-                // What gets us past the monster in our way (user, 2026-11-11: with Shura stuck on an 1800, "gale would've halved my
-                // attack so that shura could get over it, kalut would've got you over me too. even blizzard would've let you have
-                // a big synchro play next turn. bora didn't really accomplish anything"): Gale when halving their monster lets
-                // our best attacker beat it, else Kalut (+1400 in battle) when that does; with nothing in the way, Blizzard (a
+                // What gets us past the monster in our way: Gale when halving their monster lets our best attacker
+                // beat it, else Kalut (+1400 in battle) when that does; with nothing in the way, Blizzard (a
                 // synchro next turn) unless we have one; Bora only as a body after those.
                 static int Power(DynamicCard card) => card.IsAttack() ? card.Attack : card.Defense;
                 int ourBest = (await GetBotMonsterCardsAsync()).Where(card => card.IsFaceup() && card.IsAttack()).Select(card => card.Attack).DefaultIfEmpty(0).Max();
@@ -3302,8 +3303,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                         "Blizzard: next turn it revives a Blackwing for a synchro");
                 else
                     (order, why) = (new[] { CardId.BlackwingKalutTheMoonShadow, CardId.BlackwingBoraTheSpear }, "a body or a battle boost");
-                // When the wanted card isn't in the deck: Blizzard (a synchro next turn) before Kalut / Bora as plain bodies, unless
-                // we already have one (seen 2026-11-13: Gale and Kalut gone, Bora searched over Blizzard).
+                // When the wanted card isn't in the deck: Blizzard (a synchro next turn) before Kalut / Bora as
+                // plain bodies, unless we already have one.
                 var fallback = (blizzardOwned ? Array.Empty<int>() : new[] { CardId.BlackwingBlizzardTheFarNorth })
                     .Concat(new[] { CardId.BlackwingKalutTheMoonShadow, CardId.BlackwingBoraTheSpear, CardId.BlackwingGaleTheWhirlwind,
                         CardId.BlackwingBlizzardTheFarNorth, CardId.BlackwingVayuTheEmblemOfHonor });
@@ -3316,8 +3317,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                           (chosen.Card.IsCode(CardId.BlackwingBlizzardTheFarNorth) ? "Blizzard: next turn it revives a Blackwing for a synchro" : "the best body left");
                 return Pick(chosen, $"Black Whirlwind searches ({why})");
             }
-            // Shura's summon from the deck: Vayu first (user, 2026-11-12: "vayu is particularly useful to get for free as it has a
-            // graveyard effect. most of the time shura should go for vayu first"), else the biggest attacker.
+            // Shura's summon from the deck: Vayu first, else the biggest attacker.
             if (hint == DHint.SPSUMMON && From(CardLocation.Deck) && indexed.All(x => IsBlackwing(x.Card)) &&
                 indexed.Any(x => x.Card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)) && Rule(BlackwingRules.ShuraTakesVayu))
                 return Pick(indexed.First(x => x.Card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)), "Shura summons from the deck (Vayu: free, and it works from the graveyard)");

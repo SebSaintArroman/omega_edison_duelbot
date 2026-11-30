@@ -9,7 +9,7 @@ namespace BotTest.Game.AI.Brains
 {
     /// <summary>
     /// Monster zone placement. Omega ignores which attacker we declare and always attacks with the first monster in
-    /// AttackableCards (lowest zone first; Omega's developer confirmed 2026-11-24 it can't be fixed on their side). But it
+    /// AttackableCards (lowest zone first). But it
     /// does honour the zone we pick (since the wrapper sends a zone bitmask, BotStateDispatcher.HandleSelectPlaceAsync), so
     /// summon each monster into the zone that puts our board in the order we'd want to attack in:
     ///  - into opponent monsters: monsters with a "destroys a monster by battle" effect first (Goyo takes the biggest
@@ -67,9 +67,7 @@ namespace BotTest.Game.AI.Brains
                 existing.Add((card.CurrentCoordinates.Sequence, PlacementKey(card.ID, card.Attack, attacks, battleEffect, intoMonsters, oppLp)));
             }
 
-            // User, 2026-11-24: "monsters should be placed in middle first so we can decide what side to place others on relative to
-            // them"; "keeping them tight in the middle is more important - it's more likely to want to put one first or last than in the
-            // middle". The first monster in the middle. One that should attack first or last: the free zone with the fewest monsters out
+            // Place the first monster in the middle so later summons can go on either side. One that should attack first or last: the free zone with the fewest monsters out
             // of order around it, next to the group on its side (room left on both ends). One that belongs between others: the group
             // kept tight and central among zones that preserve its place in the attack order.
             int before = existing.Count(e => e.Key < newKey);

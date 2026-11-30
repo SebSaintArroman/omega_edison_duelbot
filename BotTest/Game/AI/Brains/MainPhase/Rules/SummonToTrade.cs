@@ -12,12 +12,10 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.summon-to-trade
-        /// Round-robin 34a (user, 2026-11-13): a monster that destroys one of their monsters in battle this turn (one none of ours
-        /// already beats: one attack per target), attack position too, when the trade is even or better. If it's smaller than
-        /// their biggest and nothing else removes that, it dies next turn: counted (our card for theirs), usually still fine.
-        /// The attack is committed.
+        /// <summary> RULE deck.summon-to-trade Round-robin 34a: a monster that destroys one of their monsters in
+        /// battle this turn (one none of ours already beats: one attack per target), attack position too, when the
+        /// trade is even or better. If it's smaller than their biggest and nothing else removes that, it dies next
+        /// turn: counted (our card for theirs), usually still fine. The attack is committed.
         /// </summary>
         private IdleCmdResponse? SummonToTrade(SummonSituation s)
         {

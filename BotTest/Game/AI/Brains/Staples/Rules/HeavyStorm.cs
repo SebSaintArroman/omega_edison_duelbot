@@ -41,8 +41,8 @@ namespace BotTest.Game.AI.Brains
                        (margin == 1 ? "; held two turns already, so an even trade will do" : "");
             }
             var bigPlay = await BigPlayPendingAsync(context);
-            // Our set Solemn Judgment already pushes a play through one of their cards: with a single set card of theirs, the
-            // Storm adds nothing for the push and costs our own backrow (user, 2026-11-11: "solemn does that too").
+            // Our set Solemn Judgment already pushes a play through one of their cards: with a single set card of
+            // theirs, the Storm adds nothing for the push and costs our own backrow.
             if (bigPlay != null && theirs <= 1 && await SolemnReadyAsync() && Rule(DeckRules.StormNotWithSolemn))
             {
                 context.Bot.LogNote($"deck brain: hold Heavy Storm: our set Solemn Judgment already gets the big play past their one spell/trap");

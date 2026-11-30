@@ -55,8 +55,7 @@ namespace BotTest.Game.AI.Brains
             var (haveGorz, hand, cleared, setHeld) = await GorzInHandChanceAsync();
             if (haveGorz <= 0)
                 return false;
-            // They passed completely (empty field, nothing played): x GorzPassBonus on top (user, 2026-11-18: "if I pass completely, increase my
-            // gorz chance by 30%").
+            // They passed completely (empty field, nothing played): x GorzPassBonus on top.
             if (_gorzPassFactor > 1)
                 haveGorz = Math.Min(1, haveGorz * GorzPassBonus); // "not +30%, *1.3"
             int tokenAtk = leadAttack ?? FirstHitAttack();
@@ -70,9 +69,7 @@ namespace BotTest.Game.AI.Brains
             double chance = haveGorz * (canAnswer ? GorzAnswerableFactor : 1.0) * clockFactor;
             double roll = RollAt;
             _gorzSkip = roll < chance;
-            // A known Gorz is no dice roll: hold exactly when we can't answer it, every turn alike (user, 2026-11-12: "if you
-            // were afraid of gorz last turn, when you were in a better position, why are you not afraid of it this turn when
-            // you're in a much worse position?!" - the 50% roll had flipped).
+            // A known Gorz is no dice roll: hold exactly when we can't answer it, every turn alike.
             if (_knownGorzInOpponentHand)
             {
                 _gorzSkip = !canAnswer;
@@ -112,10 +109,8 @@ namespace BotTest.Game.AI.Brains
             return (haveGorz, hand, cleared, setHeld);
         }
 
-        /// <summary>
-        /// The brain's Gorz chance for a search's position, with the pass bonus (FearGorzAsync's number): the search's win chance uses the larger
-        /// of it and the deck read's (user, 2026-11-18: "the lethal line was risky - it only worked through gorz, did it factor that in?": the
-        /// lines counted only the deck read's chance).
+        /// <summary> The brain's Gorz chance for a search's position, with the pass bonus (FearGorzAsync's number):
+        /// the search's win chance uses the larger of it and the deck read's.
         /// </summary>
         private protected double BrainGorzChance(Search.SearchView view)
         {
@@ -163,9 +158,9 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Per-card Gorz chance multiplier after such a pass (until they put a card on the field). Tune from logs.")]
         public double GorzPassBoost { get; set; } = 3;
 
-        /// <summary>After such a pass, the chance they hold Gorz is multiplied by this (1.3 = 30% more). User, 2026-11-18.</summary>
+        /// <summary>After such a pass, the chance they hold Gorz is multiplied by this (1.3 = 30% more).</summary>
         [Tunable("After a complete pass (empty field, nothing played), the chance they hold Gorz is multiplied by this (1.5 = 50% more). User, 2026-11-18.")]
-        public double GorzPassBonus { get; set; } = 1.5; // user, 2026-11-18: "lets up it to x1.5" (was 1.3)
+        public double GorzPassBonus { get; set; } = 1.5; // user, 2026-11-18: "lets up it to x1.5"
 
         /// <summary>They passed their turn with an empty field and a big hand that didn't shrink: their cards are likelier Gorz.</summary>
         protected void NoteOpponentPassedForGorz() => _gorzPassFactor = GorzPassBoost;
@@ -221,8 +216,8 @@ namespace BotTest.Game.AI.Brains
         {
             if (_ownMonsters.Any(card => card.IsFaceup() && card.Attack > GorzAttack))
                 return true;
-            // A monster that pays off when Gorz destroys it in battle answers Gorz too (Machina Fortress: its trigger destroys
-            // the card that killed it; user, 2026-11-12: "fortress deals with any card with more attack than it").
+            // A monster that pays off when Gorz destroys it in battle answers Gorz too (Machina Fortress: its
+            // trigger destroys the card that killed it).
             if (_ownMonsters.Any(card => card.IsFaceup() && BattleDeathPayoff(card) != null && card.IsCode(MachinaFortressAnswerIds)))
                 return true;
             var ours = (await CurrentField.GetCardsInSpellZone()).Where(card => card.ID > 0)
@@ -241,11 +236,10 @@ namespace BotTest.Game.AI.Brains
             @"(destroy|banish)[^.]{0,30}all[^.]{0,30}monster",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// Whether we can deal with both halves of a Gorz (user, 2026-11-13: "do I have an answer to the gorz and the token"):
-        /// Gorz itself (CanAnswerGorzAsync, deck answers included) and its token, whose ATK is the damage of the hit that
-        /// summoned it (<paramref name="tokenAtk"/>). One answer each: a monster that beats it (Machina Fortress beats
-        /// anything that destroys it), or removal we hold (a "destroy all" card covers both).
+        /// <summary> Whether we can deal with both halves of a Gorz: Gorz itself (CanAnswerGorzAsync, deck answers
+        /// included) and its token, whose ATK is the damage of the hit that summoned it (<paramref
+        /// name="tokenAtk"/>). One answer each: a monster that beats it (Machina Fortress beats anything that
+        /// destroys it), or removal we hold (a "destroy all" card covers both).
         /// </summary>
         protected async Task<(bool Both, string Why)> CanAnswerGorzAndTokenAsync(int tokenAtk)
         {

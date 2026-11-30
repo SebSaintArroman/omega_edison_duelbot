@@ -73,6 +73,23 @@ The main executable hosting the deck brains, the play search (MCTS), and the use
   - **Play Search & MCTS** (`Game/AI/Search/`): Rebuilds observed boards into native engine positions and uses multi-threaded IS-MCTS to evaluate moves over a 2-turn horizon.
   - **Linked Engine Sources**: `BotTest.csproj` links C# files directly from `../DuelSim/src/Native/*.cs`, `../DuelSim/src/Engine/*.cs`, and `../DuelSim/src/Data/*.cs`, embedding the simulation engine directly into the bot process.
 
+#### Decision rules and scoring
+
+The brain's prompt callback prepares field and duel state, then runs the policy for that prompt. Main-phase, battle, chain, and selection entry points show the order in which their rules run. Deck-specific choices live with the deck brain and its variant. `Core/TurnActivations.cs` tracks the cards and effects used this turn. Search and replay read that history when rebuilding a position.
+
+| Responsibility | Where to make the change |
+|---|---|
+| Force a choice or filter candidates in the heuristic | The relevant prompt policy and its rule files. For example, the chain policy can immediately take a monster with Goyo Guardian. |
+| Make a move less attractive to search | The rule records a hold through `Hold`, `HoldPick`, or the corresponding battle or phase helper. `Planning/DecisionHolds.cs` matches holds to search options. An attack-target hold can charge a line for taking a recruiter even though the target remains selectable. |
+| Add a move bonus or penalty in the heuristic | The scoring policy that compares the candidates, such as `Battle/AttackJudgement.cs`. |
+| Score a board or whole sequence | Board assessment belongs in `Evaluation/`. Rules that depend on the sequence of moves belong in `LineRules/`. Some holds already have a corresponding line rule, so the hold contributes zero search cost to avoid double charging. |
+| Restrict search moves or check a live answer against gameplay rules | `SearchRules/SearchMoveRules.cs` filters simulated options. `Planning/RuleGate.cs` checks live answers on eligible prompts and reports replay misses when a check cannot run to completion. The wrapper independently validates the response against the prompt. |
+| Resolve numeric values | [The scoring table](../BotTest/scoring-table.csv) holds complete deck and state columns. `ScoringTable` loads them, `StateTuning` selects the active column, and `Tuned<T>` reads numeric slots in the active column. `TuningFile` handles the legacy format used for migration and explicit simulator experiments. |
+
+For attack-target selection, `Selection/AttackTargetPick.cs` records the recruiter holds, then passes the offered cards and planned target to `Battle/AttackTargetPolicy.cs`. The callback records the selected target and its explanation. The search logic that chooses whether to override a brain proposal lives in `Planning/SearchVerdict.cs`. Subsequent prompts can consume the adopted line through `Planning/SearchFollowUp.cs`.
+
+The common deck catalog lives in `BotTest/Decks`. The AI Room translates its definitions into HTTP response types. DuelSim consumes the same catalog and builds without the BotTest web sources.
+
 ### 2.3 DuelSim (`DuelSim/`)
 The offline simulator and benchmarking suite.
 - **Purpose**: Runs bot-vs-bot matches without YGO Omega, runs automated scenario tests, and tunes bot parameters using evolutionary search.

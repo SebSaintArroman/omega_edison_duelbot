@@ -42,10 +42,8 @@ namespace OmegaBotWrapper
         /// <summary>Called at every prompt, before it is answered (whatever then answers it). Null: nobody listening.</summary>
         public Func<BotStateHeader, BotState, Task>? PromptArrived { get; set; }
         private int _lastTurnSeen;
-        /// <summary>
-        /// Counts the duels this bot has seen: goes up when the turn counter goes backwards (a rematch on the same bot). Per-duel memory
-        /// keyed by turn number compares this too (seen 2026-11-26: a rematch's turn 2 reused the last duel's turn-2 plan, and its log
-        /// carried on in the same file, the new duel's first prompt being in turn 2).
+        /// <summary> Counts the duels this bot has seen: goes up when the turn counter goes backwards (a rematch on
+        /// the same bot). Per-duel memory keyed by turn number compares this too.
         /// </summary>
         public int DuelSerial { get; private set; }
 
@@ -113,8 +111,7 @@ namespace OmegaBotWrapper
             }
             if (BotID < 0)
                 return false;
-            // A slot was found: a failure from here on is Omega refusing this deck, not "no slot yet" (seen 2026-11-13: random
-            // deck selection never played Hero Frog or Gladiators, which looked like waiting for a slot).
+            // A slot was found: a failure from here on is Omega refusing this deck, not "no slot yet".
             bool accepted = await _api.SetBotData(BotID, DeckName, DeckHash.ToSafeB64(), ct);
             LastConnectProblem = accepted ? null : $"Omega refused the deck \"{DeckName}\" (bot slot {BotID} was free)";
             if (!accepted)
@@ -158,8 +155,8 @@ namespace OmegaBotWrapper
             {
                 BotLogger.Log(BotID, "System", "Bot stopped by cancellation.");
             }
-            // The server drops a bot when its duel is over: the next poll fails with an HTTP error. One line, not a stack trace
-            // (user, 2026-11-18: "lots of noise is creeping into the logs").
+            // The server drops a bot when its duel is over: the next poll fails with an HTTP error. One line, not a
+            // stack trace.
             catch (System.Net.Http.HttpRequestException ex)
             {
                 BotLogger.Log(BotID, "System", $"Server stopped answering ({(ex.StatusCode is { } code ? $"HTTP {(int)code} {code}" : ex.Message)}): the duel is over or the bot was removed.");

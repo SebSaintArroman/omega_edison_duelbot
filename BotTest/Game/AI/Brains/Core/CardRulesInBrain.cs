@@ -112,7 +112,7 @@ namespace BotTest.Game.AI.Brains
         {
             await PrepareContextAsync(context);
             _normalSummonMadeTurn = normalSummonUsed ? context.Header.CurrentTurn : -1;
-            _activatedThisTurn.Clear();
+            _activations.ClearCards();
             foreach (int code in activatedThisTurn)
                 MarkCardActivated(code);
         }
@@ -188,8 +188,8 @@ namespace BotTest.Game.AI.Brains
                     (card.ActionActivateIndex ?? Array.Empty<ActivationCardIndex>()).Any(activation =>
                         activation.ActionIndex == move.Index)) is { ID: > 0 } sender)
                 return await GoodDiscardDeckSendAllowedAsync(sender.ID, context.Header, context.Bot);
-            // The Stardust hard card rules (Icarus Attack, Dark Armed Dragon's effect) hold for the brain's own main-phase plays too
-            // (user, 2026-11-25).
+            // The Stardust hard card rules (Icarus Attack, Dark Armed Dragon's effect) hold for the brain's own
+            // main-phase plays too.
             if (move.Action == MainAction.Activate &&
                 (state.ActivableCards ?? Array.Empty<DynamicCard>()).FirstOrDefault(card =>
                     card.IsCode(IcarusAttack, DarkArmedDragon) &&
@@ -292,12 +292,12 @@ namespace BotTest.Game.AI.Brains
                     await CurrentField.GetBotLifePoints(isOwnSide: false), false,
                     OwnMonsterIds: ownMonsters.Select(monster => monster.ID).ToArray(),
                     OpponentMonsterIds: theirMonsters.Select(monster => monster.ID).ToArray());
-                // (Its one-attack lethal is used right before the Battle Phase, not in this window: user, 2026-11-25.)
+                // (Its one-attack lethal is used right before the Battle Phase, not in this window)
                 if ((CardRuleRegistry.TagsFor(BlackwingSiroccoTheDawn, ruleContext) & TagRules.Tag.DoNotActivate) != 0)
                     return -1;
             }
-            // The Stardust hard card rules (Icarus Attack, Dark Armed Dragon: never while Stardust Dragon is on their field) hold for the
-            // brain's own chain too, whatever exception a deck brain finds (user, 2026-11-25: "add this all as hard card rules").
+            // The Stardust hard card rules (Icarus Attack, Dark Armed Dragon: never while Stardust Dragon is on
+            // their field) hold for the brain's own chain too, whatever exception a deck brain finds.
             if (brainIndex >= 0 && brainIndex < cards.Length && cards[brainIndex].IsCode(IcarusAttack, DarkArmedDragon))
             {
                 var stardustContext = new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false,
@@ -373,10 +373,8 @@ namespace BotTest.Game.AI.Brains
 
             if (IsSearchTwin)
                 return null;
-            // ActivateOnSummon in the monster's own summon window: the search's lines are made to chain it there (SearchMoveRules.ChainOptions),
-            // so the real game does too, or it leaves every line (live 2026-11-25, Machina #012: the lines milled with Card Trooper in its
-            // summon window; that forced step isn't a tree decision, so the plan lookup landed on a later window's "don't chain", the real
-            // game passed, and at #013 the tree had no node for the board: a DESYNC. User: "what happened there?! fix it").
+            // ActivateOnSummon in the monster's own summon window: the search's lines are made to chain it there
+            // (SearchMoveRules.ChainOptions), so the real game does too, or it leaves every line.
             if (ourTurn && LastMainMove.Turn == context.Header.CurrentTurn &&
                 LastMainMove.Action is MainAction.Summon or MainAction.SpSummon or MainAction.Repos)
             {
@@ -385,7 +383,8 @@ namespace BotTest.Game.AI.Brains
                 if (summoned >= 0)
                 {
                     var deck = (await CurrentField.GetBotField()).OwnSide.Main ?? Array.Empty<int>();
-                    // Their monsters too: Dark Armed Dragon's on-summon activation is off while Stardust Dragon is on their field (user, 2026-11-25).
+                    // Their monsters too: Dark Armed Dragon's on-summon activation is off while Stardust Dragon is
+                    // on their field.
                     var summonContext = new CardRuleRegistry.Context(deck, Array.Empty<int>(), 0, 0, 0, false, IsOurTurn: true,
                         OpponentMonsterIds: (await GetEnemyMonsterCardsAsync()).Where(monster => monster.ID > 0 && monster.IsFaceup())
                             .Select(monster => monster.ID).ToArray());
@@ -396,10 +395,9 @@ namespace BotTest.Game.AI.Brains
                     }
                 }
             }
-            // Only D.D. Crow on offer, none of its reasons holding (CrowMayActivate) and no chain link of theirs open: pass now, no
-            // search (user, 2026-11-25: "the AI is taking a while to pass on these chains ... the crow rules should make it unusable";
-            // the search's lines drop held Crow anyway and ended on "only pass allowed by the rules" after ~10 s per window).
-            // An open link of theirs (Vayu, Plaguespreader, a graveyard target) still goes to the brain and the search.
+            // Only D.D. Crow on offer, none of its reasons holding (CrowMayActivate) and no chain link of theirs
+            // open: pass now, no search. An open link of theirs (Vayu, Plaguespreader, a graveyard target) still
+            // goes to the brain and the search.
             if (brainIndex == -1 && context.Header.LastChainPlayer != 1 && cards.Length > 0 &&
                 cards.All(card => card.CurrentCoordinates.Controller == 0 && card.IsCode(DDCrow)))
             {
@@ -441,9 +439,8 @@ namespace BotTest.Game.AI.Brains
 
             if (!IsBattlePhase(phase))
                 return brainIndex >= 0 ? -1 : null;
-            // A battle in progress, read from the battling monsters: Omega's UnderAttack flag is only set in the attack declaration's
-            // window and is false in the damage step's, where the boosts are offered (seen 2026-11-24: the Blackwing brain's Kalut onto
-            // Shura, attacked by Gardestrike, was turned into a pass here; the search had passed Mirror Force counting on it).
+            // A battle in progress, read from the battling monsters: Omega's UnderAttack flag is only set in the
+            // attack declaration's window and is false in the damage step's, where the boosts are offered.
             var battler = await CurrentField.GetBotBattlingMonster(isOwnSide: true);
             var enemy = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
             bool inBattle = battler.ID > 0 && battler.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&

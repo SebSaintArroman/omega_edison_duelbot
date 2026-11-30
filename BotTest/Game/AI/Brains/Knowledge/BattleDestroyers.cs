@@ -34,8 +34,8 @@ namespace BotTest.Game.AI.Brains
         {
             foreach (int id in ourMonsterIds.Where(id => id > 0 && !CheckedBattleDestroyers.ContainsKey(id)).Distinct().ToList())
             {
-                // Marked as checked only once its text is read: a failed lookup (server busy) is retried next time instead of
-                // leaving a Catastor unknown for the rest of the session (seen 2026-11-10: Goyo attacked into Catastor).
+                // Marked as checked only once its text is read: a failed lookup (server busy) is retried next time
+                // instead of leaving a Catastor unknown for the rest of the session.
                 if (await CardDatabase.GetAsync(id) is not DBCardInfo info)
                     continue;
                 CheckedBattleDestroyers.TryAdd(id, 0);

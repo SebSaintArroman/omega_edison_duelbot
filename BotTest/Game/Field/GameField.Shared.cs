@@ -38,10 +38,9 @@ namespace BotTest.Game.Field
             };
         }
 
-        /// <summary>
-        /// The opponent's view ("Player") shows their own hidden cards (face-down monsters and spells/traps, hand, deck) in full: the bot
-        /// must not see them (2026-11-17: every "their face-down is Ryko 100%" note was a real Ryko, and "0%" a real Mega Hamster). Their
-        /// hidden card keeps its place and position (a face-down is still there to attack) but loses its identity and stats.
+        /// <summary> The opponent's view ("Player") shows their own hidden cards (face-down monsters and
+        /// spells/traps, hand, deck) in full: the bot must not see them. Their hidden card keeps its place and
+        /// position (a face-down is still there to attack) but loses its identity and stats.
         /// </summary>
         private static DynamicCard MaskHidden(DynamicCard card, FieldPerspective perspective, int controller, CardLocation location)
         {
@@ -107,9 +106,8 @@ namespace BotTest.Game.Field
             return ex.Message.Contains("404") || ex.Message.Contains("No card found");
         }
 
-        // Each card list built once per decision (2026-11-17 profile: the brains ask for "their monsters", "our hand", ... many times
-        // in one decision, and each ask re-read the field and every card in it). A new decision (the wrapper's field generation) starts
-        // afresh; callers get their own copy of the list, so changing it can't touch the cached one.
+        // Each card list built once per decision. A new decision (the wrapper's field generation) starts afresh;
+        // callers get their own copy of the list, so changing it can't touch the cached one.
         private readonly Dictionary<(FieldPerspective Perspective, CardLocation Location, int Controller), List<DynamicCard>> _listCache = new();
         private int _listCacheGeneration = -1;
         private readonly object _listCacheLock = new();

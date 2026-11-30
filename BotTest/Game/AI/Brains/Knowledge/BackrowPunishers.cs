@@ -48,8 +48,8 @@ namespace BotTest.Game.AI.Brains
             var match = SpellTrapRemovalCount.Match(text);
             if (!match.Success)
                 return MassBackrowRemoval.IsMatch(text) ? 5 : 0;
-            // Its own cards only ("return 1 card you control to the hand": Mist Valley Falcon's attack cost): no threat to ours
-            // (seen 2026-11-10: Jar of Greed chained as bait "against" Falcon).
+            // Its own cards only ("return 1 card you control to the hand": Mist Valley Falcon's attack cost): no
+            // threat to ours.
             string after = text.Substring(match.Index, Math.Min(text.Length - match.Index, match.Length + 30));
             if (after.Contains("you control", StringComparison.OrdinalIgnoreCase) && !after.Contains("opponent", StringComparison.OrdinalIgnoreCase) &&
                 !after.Contains("on the field", StringComparison.OrdinalIgnoreCase))

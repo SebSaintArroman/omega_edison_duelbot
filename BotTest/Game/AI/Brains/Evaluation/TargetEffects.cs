@@ -3,14 +3,12 @@ using DuelSim.Data;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Effects valued by the cards they can fetch at the decision instead of keyword points (user, 2026-11-24: "special summons should be
-    /// valued as the best card it could special summon at that moment, and search valued as the best card it could search ... more fair
-    /// than heuristics. leave draw as is"): a search from the deck, a Special Summon from the hand / deck / GY / banishment, a send from
-    /// the deck to the GY. Triggers that need a battle or the card's destruction (Shura, Gladiator tag-outs, Dupe Frog) keep their
-    /// keyword points: their target isn't a sure thing. Self-summons (Gorz, Cyber Dragon, Dark Armed Dragon) aren't target effects.
-    /// The sentence reading is shared by EffectEvaluator (which leaves these sentences out of its points when asked) and BoardEvaluator
-    /// (which values them).
+    /// <summary> Effects valued by the cards they can fetch at the decision instead of keyword points: a search
+    /// from the deck, a Special Summon from the hand / deck / GY / banishment, a send from the deck to the GY.
+    /// Triggers that need a battle or the card's destruction (Shura, Gladiator tag-outs, Dupe Frog) keep their
+    /// keyword points: their target isn't a sure thing. Self-summons (Gorz, Cyber Dragon, Dark Armed Dragon) aren't
+    /// target effects. The sentence reading is shared by EffectEvaluator (which leaves these sentences out of its
+    /// points when asked) and BoardEvaluator (which values them).
     /// </summary>
     internal static class TargetEffects
     {

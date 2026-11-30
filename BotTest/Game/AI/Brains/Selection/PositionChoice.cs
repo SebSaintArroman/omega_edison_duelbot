@@ -88,9 +88,8 @@ namespace BotTest.Game.AI.Brains
             var required = await BoardSummonPositionAsync(context.StateData, context.Header);
             if (required.HasValue)
                 return required.Value;
-            // Summoned on their turn (Gorz and its token, a Battle Fader, a trap monster): attack position only if it beats
-            // every attacker of theirs that can still attack; otherwise defence takes no damage (seen 2026-11-10: the Gorz
-            // token went in attack position with Faultroll and Hyunlei still to attack).
+            // Summoned on their turn (Gorz and its token, a Battle Fader, a trap monster): attack position only if
+            // it beats every attacker of theirs that can still attack; otherwise defence takes no damage.
             if (context.Header.CurrentPlayer == 1 && positions.Contains((byte)CardPosition.FaceUpDefence) &&
                 positions.Contains((byte)CardPosition.FaceUpAttack))
             {
@@ -104,9 +103,8 @@ namespace BotTest.Game.AI.Brains
                     return CardPosition.FaceUpDefence;
                 }
             }
-            // Our turn at low life points: in attack position, a bigger monster of theirs attacking it next turn deals the
-            // difference, and when that alone is lethal, defence (user, 2026-11-13: "summoning armed wing in attack lost the
-            // game ... because gorz attacked armed wing"). Not when our board wins this turn.
+            // Our turn at low life points: in attack position, a bigger monster of theirs attacking it next turn
+            // deals the difference, and when that alone is lethal, defence. Not when our board wins this turn.
             if (context.Header.CurrentPlayer == 0 && positions.Contains((byte)CardPosition.FaceUpDefence) &&
                 positions.Contains((byte)CardPosition.FaceUpAttack))
             {

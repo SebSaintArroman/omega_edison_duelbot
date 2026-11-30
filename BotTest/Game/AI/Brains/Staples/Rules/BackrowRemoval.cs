@@ -18,11 +18,10 @@ namespace BotTest.Game.AI.Brains
             @"cannot (declare an |declare |)attack|negate (the|an|that) attack|end the battle phase|change (all|that|the attacking)[^.]{0,40}position",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// Why Lyla should attack before using her effect (it turns her to defence), or null (user, 2026-11-13: "valhalla
-        /// wasn't going to be able to stop an attack so lyla could have attacked, and then activated her effect in mp2"):
-        /// Main Phase 1 with a battle ahead, Lyla able to attack and with something to hit, and none of their spells/traps
-        /// able to stop the attack (all face-up, none that stops attacks: a set card might be Mirror Force, so that one goes first).
+        /// <summary> Why Lyla should attack before using her effect (it turns her to defence), or null: Main Phase
+        /// 1 with a battle ahead, Lyla able to attack and with something to hit, and none of their spells/traps
+        /// able to stop the attack (all face-up, none that stops attacks: a set card might be Mirror Force, so that
+        /// one goes first).
         /// </summary>
         private async Task<string?> LylaAttacksFirstAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, DynamicCard lyla)
         {
@@ -51,12 +50,11 @@ namespace BotTest.Game.AI.Brains
 
         private (int Turn, string? Why) _lylaGamble = (-1, null);
 
-        /// <summary>
-        /// The greedy Lyla line (user, 2026-11-13): Lyla our only monster, they have a monster she beats and a set card.
-        /// Attack first, then her effect in Main Phase 2: if it works she takes two cards instead of one; if their trap hits
-        /// her instead, it's a similar outcome (she's expendable once her effect is used anyway). Rolled once a turn,
-        /// weighted by how much we need their backrow gone: never with a big play waiting on it (as with MST bait), less
-        /// with each strong summon we could still make.
+        /// <summary> The greedy Lyla line: Lyla our only monster, they have a monster she beats and a set card.
+        /// Attack first, then her effect in Main Phase 2: if it works she takes two cards instead of one; if their
+        /// trap hits her instead, it's a similar outcome (she's expendable once her effect is used anyway). Rolled
+        /// once a turn, weighted by how much we need their backrow gone: never with a big play waiting on it (as
+        /// with MST bait), less with each strong summon we could still make.
         /// </summary>
         private async Task<string?> LylaGambleAsync(DecisionContext<IdleCmdData> context, DynamicCard lyla, List<DynamicCard> enemy,
             DynamicCard prey, string hit)

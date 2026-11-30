@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
-using BotTest.Web;
+using BotTest.Decks;
+using BotTest.Game.AI.Brains;
 using DuelSim.Bridge;
 using DuelSim.Data;
 using DuelSim.Engine;
@@ -65,6 +66,7 @@ public sealed class MatchRunner
             Factory = () =>
             {
                 var bot = baseDeck.Factory();
+                ScoringTable.Detach(bot); // Explicit self-play variants keep their own experimental parameters.
                 var brain = Tuning.BrainParams.FindBrain(bot) ?? throw new InvalidOperationException($"{deck}: couldn't find the brain inside the {variant.Base} bot");
                 Tuning.BrainParams.Apply(brain, variant.Params, msg => _console.WriteLine($"{deck}: {msg}"));
                 return bot;
@@ -284,7 +286,7 @@ public sealed class MatchRunner
     {
         var bot = definition.Factory();
         // Flag bot-vs-bot duels in the bot logs (file name and header), and give each seat its own name so mirror
-        // matches don't share a file: e.g. "2026-11-07_081728_BOTvBOT_Vayu-P0_vs_Vayu.log".
+        // matches have distinct log filenames.
         typeof(DuelBotWrapper).GetProperty(nameof(DuelBotWrapper.DeckName))!
             .SetValue(bot, $"BOTvBOT_{bot.DeckName.Replace(" ", "")}-P{seat}_vs_{opponent.DeckName.Replace(" ", "")}");
         return bot;

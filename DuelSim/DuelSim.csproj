@@ -10,9 +10,7 @@
     BotTest.csproj: building the simulator never touches BotTest's or OmegaBotWrapper's own bin/obj folders, so it
     can't clash with a running BotTest. Every simulator build picks up the current bot code.
 
-    64-bit since 2026-11-19 (about 30% more search lines per second than 32-bit): a self-contained win-x64 app using
-    vendor/ocgcore-x64/ocgcore.dll, built from vendor/ygopro-core (commit 9cd0936, the same version as the old 32-bit DLL;
-    identical results on a fixed-line bench).
+    The self-contained Windows x64 build uses vendor/ocgcore-x64/ocgcore.dll.
   -->
 
   <PropertyGroup>
@@ -33,6 +31,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="..\BotTest\scoring-table.csv" Link="scoring-table.csv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.2-beta1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.0" />
   </ItemGroup>
@@ -43,7 +42,7 @@
              Exclude="..\OmegaBotWrapper\bin\**;..\OmegaBotWrapper\obj\**;..\OmegaBotWrapper\Properties\AssemblyInfo.cs"
              Link="BotSources\OmegaBotWrapper\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\BotTest\**\*.cs"
-             Exclude="..\BotTest\bin\**;..\BotTest\obj\**;..\BotTest\Program.cs"
+             Exclude="..\BotTest\bin\**;..\BotTest\obj\**;..\BotTest\Program.cs;..\BotTest\Web\**"
              Link="BotSources\BotTest\%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- The bot's embedded data (Edison deck lists for reading the opponent's deck). -->
     <EmbeddedResource Include="..\BotTest\Game\AI\Brains\Data\edison-decks.json" LogicalName="BotTest.Data.edison-decks.json" />

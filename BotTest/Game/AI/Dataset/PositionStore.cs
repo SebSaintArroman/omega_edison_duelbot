@@ -2,9 +2,8 @@ using Microsoft.Data.Sqlite;
 
 namespace BotTest.Game.AI.Dataset
 {
-    /// <summary>
-    /// Every score the bot's evaluator gives a position at a turn start, from the bot's own view (hidden cards hidden): what the dataset
-    /// measures against the duel's result (user, 2026-11-25).
+    /// <summary> Every score the bot's evaluator gives a position at a turn start, from the bot's own view (hidden
+    /// cards hidden): what the dataset measures against the duel's result.
     /// </summary>
     public sealed class PositionScores
     {

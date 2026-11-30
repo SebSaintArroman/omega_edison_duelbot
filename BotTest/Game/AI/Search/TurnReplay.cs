@@ -15,10 +15,9 @@ namespace BotTest.Game.AI.Search
     internal sealed record ReplayRun(int Reached, string? Miss, int MissAt);
 
     /// <summary>
-    /// The real turn played again from its start (plan "the search makes every decision", step 2; user, 2026-11-18: "it should rebuild from
-    /// the start of my turn and play my turn through exactly as it was to the current point"). The turn-start snapshot is rebuilt with the
-    /// turns before it skipped (SearchPosition.SkipTurns), so the turn begins with its own Draw Phase: no restarted turn, no second Normal
-    /// Summon, nothing "this turn" lost. Then:
+    /// The real turn played again from its start (plan "the search makes every decision", step 2). The
+    /// turn-start snapshot is rebuilt with the turns before it skipped (SearchPosition.SkipTurns), so the turn
+    /// begins with its own Draw Phase: no restarted turn, no second Normal Summon, nothing "this turn" lost. Then:
     ///  1. our prompts take the answers we really sent, each once the line's board is the board we saw at it (checkpoint);
     ///  2. their prompts take the move that brings the line's board to the next checkpoint's: what appears face-up is summoned or
     ///     activated, sets are set, monsters that attacked attack, the phase moves on when nothing else is left; their picks take
@@ -94,8 +93,8 @@ namespace BotTest.Game.AI.Search
         private static bool ExtraDeckMonster(int code) => (SearchHost.Type(code) & (0x40 | 0x2000 | 0x800000 | 0x4000000)) != 0;
         private static bool Token(int code) => (SearchHost.Type(code) & 0x4000) != 0;
 
-        /// <summary>The card's text says it Special Summons itself (Swap Frog, Gorz): its activation is how it turns up face-up. Not D.D. Crow,
-        /// whose hand effect only banishes (seen 2026-11-18: the replay activated it instead of the real Normal Summon).</summary>
+        /// <summary>The card's text says it Special Summons itself (Swap Frog, Gorz): its activation is how it
+        /// turns up face-up. Not D.D. Crow, whose hand effect only banishes.</summary>
         private static bool SummonsItself(int code) =>
             SearchHost.Available && SearchHost.Cards.Get(code)?.Text is { } text &&
             System.Text.RegularExpressions.Regex.IsMatch(text, @"Special Summon this card", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -138,9 +137,9 @@ namespace BotTest.Game.AI.Search
         public static TurnReplay Prepare(SearchView snapshot, bool ours, int realTurn, IReadOnlyList<ReplayCheckpoint> checkpoints)
         {
             var v = snapshot.AtTurnStart();
-            // A face-up Future Fusion whose Fusion Monster turned up on its side this turn: this is its summoning turn, so at the turn's start
-            // its counter stood at 1 and the monster is its pick (the rebuild's hook restores them; DuelSim 2026-11-26, Chimeratech
-            // Overdragon never came in the replayed Standby Phase).
+            // A face-up Future Fusion whose Fusion Monster turned up on its side this turn: this is its summoning
+            // turn, so at the turn's start its counter stood at 1 and the monster is its pick (the rebuild's hook
+            // restores them).
             static bool FutureFusion(int code) => SearchHost.Is(code, 77565204);
             void PinFutureFusion(List<ViewCard> spells, Func<SearchView, IEnumerable<ViewCard>> monsters, IEnumerable<ViewCard> startMonsters)
             {
@@ -159,9 +158,9 @@ namespace BotTest.Game.AI.Search
             }
             PinFutureFusion(v.OwnSpells, view => view.OwnMonsters, snapshot.OwnMonsters);
             PinFutureFusion(v.EnemySpells, view => view.EnemyMonsters, snapshot.EnemyMonsters);
-            // More known hand cards than their hand holds: the extra are stale (a card we knew of went back to their deck unseen, e.g. a Gladiator
-            // Beast's tag-out), so they're dropped; else the replay put them on top of their deck as the turn's draw (DuelSim 2026-11-26: their
-            // empty hand still "held" Equeste, which the replay drew instead of the real Darius).
+            // More known hand cards than their hand holds: the extra are stale (a card we knew of went back to
+            // their deck unseen, e.g. a Gladiator Beast's tag-out), so they're dropped; else the replay put them on
+            // top of their deck as the turn's draw.
             if (v.EnemyKnownHand.Count > v.EnemyHandCount)
                 v.EnemyKnownHand.RemoveRange(v.EnemyHandCount, v.EnemyKnownHand.Count - v.EnemyHandCount);
             v.RealTurn = realTurn;
@@ -211,10 +210,9 @@ namespace BotTest.Game.AI.Search
                     var deckNow = Raw(cp.View.OwnDeck);
                     var handNow = Raw(cp.View.OwnHand);
                     var goneNow = Raw(cp.View.OwnGrave.Concat(cp.View.OwnBanished));
-                    // A copy our last answer played from the hand left it: one drawn in its place keeps the count level (seen 2026-11-18: Pot of
-                    // Greed drew the second Pot of Greed, which was taken for a mill and the draws slid one card).
-                    // (Counted once the played card has reached the graveyard, not at the very next checkpoint: that can be its zone prompt, before
-                    // its draw; DuelSim 2026-11-26, Pot of Greed drew a second Pot of Greed and the replay never dealt it.)
+                    // A copy our last answer played from the hand left it: one drawn in its place keeps the count
+                    // level. (Counted once the played card has reached the graveyard, not at the very next
+                    // checkpoint: that can be its zone prompt, before its draw)
                     if (before is { Key: var played } && played.Contains("@hand") && SearchActions.KeyCardId(played) is > 0 and var playedId)
                         playedFromHand = Canon(playedId);
                     if (playedFromHand > 0 && goneNow.Where(kv => Canon(kv.Key) == playedFromHand).Sum(kv => kv.Value) >
@@ -246,9 +244,9 @@ namespace BotTest.Game.AI.Search
                             else if (goneNow.GetValueOrDefault(id) > gone.GetValueOrDefault(id))
                                 mills.Add(id);
                         }
-                    // A draw card that shuffles first (Pot of Avarice: five monsters from the graveyard back into the deck, then two drawn): the
-                    // cards drawn may be ones that were in the graveyard a checkpoint ago, never in the deck we compared (live 2026-11-25, Machina
-                    // #98: Avarice drew Ryko and Card Trooper out of the five it returned; the lines drew at random and none reached the window).
+                    // A draw card that shuffles first (Pot of Avarice: five monsters from the graveyard back into
+                    // the deck, then two drawn): the cards drawn may be ones that were in the graveyard a
+                    // checkpoint ago, never in the deck we compared.
                     if (drawPending)
                         foreach (var (id, n) in handNow)
                             for (int more = n - hand.GetValueOrDefault(id) - forcedNow.GetValueOrDefault(id);
@@ -326,41 +324,35 @@ namespace BotTest.Game.AI.Search
                 // Cards that left their hand by this checkpoint: what turned up beyond that came from the deck (a mill).
                 int handLeft = Math.Max(0, theirHandBefore - view.EnemyHandCount);
                 theirHandBefore = view.EnemyHandCount;
-                // (Their hand cards we know count too: seen 2026-11-18, our Trap Dustshoot showed their whole hand, Battle Fader went back to
-                // their deck and was never on the field.)
-                // (Their known hand only as the last checkpoint has it: an earlier one can be stale, a card we thought in their hand that had gone
-                // back to their deck unseen; DuelSim 2026-11-26, a tagged-out Equeste "in hand" was dealt as their draw instead of Darius. A card
-                // they played since still counts, on the field or in the graveyard.)
+                // (Their hand cards we know count too) (Their known hand only as the last checkpoint has it: an
+                // earlier one can be stale, a card we thought in their hand that had gone back to their deck
+                // unseen)
                 var seen = Count(view.EnemyMonsters.Select(m => m.Code).Concat(view.EnemySpells.Select(s => s.Code)).Concat(view.EnemyGrave)
                     .Concat(view.EnemyBanished).Concat(ReferenceEquals(cp, checkpoints[^1]) ? view.EnemyKnownHand : Enumerable.Empty<int>()));
-                // Cards on the field first: they took the cards that left the hand, so what else turned up came from the deck (seen 2026-11-18:
-                // Armageddon Knight from hand, Plaguespreader Zombie from the deck by its effect).
+                // Cards on the field first: they took the cards that left the hand, so what else turned up came
+                // from the deck.
                 var onField = view.EnemyMonsters.Concat(view.EnemySpells).Where(c => c.Code > 0).Select(c => Canon(c.Code)).ToHashSet();
-                // A searcher or draw card that turned up added unseen cards to their hand, so more cards left it than the count shows (seen
-                // 2026-11-18: Machina Gearframe searched, and Cyber Dragon, discarded for Machina Fortress, was taken for a mill; Pot of Greed x2
-                // and Brain Control too).
-                // (A monster only counts when it's on the field: its search came with its summon. One that went straight to the graveyard was milled;
-                // DuelSim 2026-11-26: Machina Gearframe, milled by their Ryko, was dealt to their hand as if it had searched.)
+                // A searcher or draw card that turned up added unseen cards to their hand, so more cards left it
+                // than the count shows. (A monster only counts when it's on the field: its search came with its
+                // summon. One that went straight to the graveyard was milled)
                 bool battleRecruit = IsBattle(cp.Phase) && handLeft == 0;
                 foreach (var (code, n) in seen)
                     if (n > known.GetValueOrDefault(code) &&
                         ((SearchHost.Type(code) & 0x1) == 0 || onField.Contains(code) && !battleRecruit))
                         handLeft += (n - known.GetValueOrDefault(code)) * HandGain(code);
-                // Then a card whose text discards first: it's the one activated, so it claims a vanished set zone before the card it discarded
-                // (DuelSim 2026-11-26: their set Raigeki Break discarded Skill Successor; the zone went to Skill Successor and Raigeki to the hand).
+                // Then a card whose text discards first: it's the one activated, so it claims a vanished set zone
+                // before the card it discarded.
                 foreach (var (code, n) in seen.OrderBy(kv => onField.Contains(kv.Key) ? 0 : 1)
                              .ThenBy(kv => SearchHost.Available && SearchHost.Cards.Get(kv.Key)?.Text is { } text &&
                                            text.Contains("discard", StringComparison.OrdinalIgnoreCase) ? 0 : 1))
                     for (int extra = n - known.GetValueOrDefault(code); extra > 0; extra--)
                     {
                         known[code] = known.GetValueOrDefault(code) + 1;
-                        // Dealt as the id the real game showed, not the official one: a pre-errata card plays its own script (DuelSim
-                        // 2026-11-26: their Goyo Guardian, dealt as the official card, wanted an EARTH Tuner, and Plaguespreader Zombie's
-                        // synchro of it was never on offer in the line).
+                        // Dealt as the id the real game showed, not the official one: a pre-errata card plays its
+                        // own script.
                         int dealt = view.EnemyMonsters.Select(m => m.Code).Concat(view.EnemySpells.Select(s => s.Code)).Concat(view.EnemyGrave)
                             .Concat(view.EnemyBanished).Concat(view.EnemyKnownHand).FirstOrDefault(id => id > 0 && Canon(id) == code) is > 0 and var shown &&
-                            // ...only an id the card data has: Omega's +20 ids aren't in it (live 2026-11-27, Miracle Vayu #029: Kinka-byo dealt as
-                            // 45452244 was a blank card, no Tuner, and their Mist Wurm synchro never came).
+                            // ...only an id the card data has: Omega's +20 ids aren't in it.
                             (shown == code || SearchHost.Cards.Get(shown) != null) ? shown : code;
                         if (Token(code))
                             continue;
@@ -387,9 +379,9 @@ namespace BotTest.Game.AI.Search
                                 v.EnemySpells[at] = v.EnemySpells[at] with { Code = spell.Code };
                             continue;
                         }
-                        // A monster that turned up in their graveyard (or banished), never seen on the field, while one of their set monsters from the
-                        // start left its zone: that set monster, destroyed face-down (DuelSim 2026-11-26: their set Lyla, run over by our attack, was
-                        // dealt to their hand or deck, and the set body the replay put there went to the graveyard instead).
+                        // A monster that turned up in their graveyard (or banished), never seen on the field, while
+                        // one of their set monsters from the start left its zone: that set monster, destroyed
+                        // face-down.
                         if ((SearchHost.Type(code) & 0x1) != 0 && view.EnemyGrave.Concat(view.EnemyBanished).Any(id => Canon(id) == code) &&
                             !view.EnemyMonsters.Any(m => m.Code > 0 && Canon(m.Code) == code) &&
                             setMonsterZones.Where(z => !view.EnemyMonsters.Any(m => m.Sequence == z && (m.Code <= 0 || !FaceUp(m.Position))))
@@ -403,8 +395,8 @@ namespace BotTest.Game.AI.Search
                                 continue;
                             }
                         }
-                        // A spell/trap that turned up in their graveyard (or banished) while one of their set cards from the start left its zone:
-                        // that set card (seen 2026-11-18: their set Trap Dustshoot, used in the Draw Phase, was an inert card in the replay).
+                        // A spell/trap that turned up in their graveyard (or banished) while one of their set cards
+                        // from the start left its zone: that set card.
                         int vanished = (SearchHost.Type(code) & 0x6) == 0 ? -1
                             : setSpellZones.Where(z => !view.EnemySpells.Any(s => s.Sequence == z && (s.Code <= 0 || !FaceUp(s.Position)))).DefaultIfEmpty(-1).First();
                         if (vanished >= 0 && !view.EnemySpells.Any(s => s.Code > 0 && Canon(s.Code) == code))
@@ -417,8 +409,7 @@ namespace BotTest.Game.AI.Search
                                 continue;
                             }
                         }
-                        // In the graveyard or banished with their hand no smaller for it: from the deck (seen 2026-11-18: their Ryko milled Laquari,
-                        // Equeste and Bottomless Trap Hole, which the replay dealt into their hand and set).
+                        // In the graveyard or banished with their hand no smaller for it: from the deck.
                         bool gone = view.EnemyGrave.Concat(view.EnemyBanished).Any(id => Canon(id) == code) &&
                                     !view.EnemyMonsters.Concat(view.EnemySpells).Any(c => c.Code > 0 && Canon(c.Code) == code) &&
                                     !view.EnemyKnownHand.Any(id => Canon(id) == code);
@@ -436,9 +427,8 @@ namespace BotTest.Game.AI.Search
                             milled.Add(dealt);
                             continue;
                         }
-                        // A monster face-up now with no card left their hand for it: their effect summoned it from the deck (a Gladiator Beast
-                        // tag-out, a recruit). It stays in their deck for that pick (DuelSim 2026-11-26: Equeste tagged out into a Laquari; the
-                        // replay dealt that Laquari into their hand, the deck had none, and the tag-out summoned something else).
+                        // A monster face-up now with no card left their hand for it: their effect summoned it from
+                        // the deck (a Gladiator Beast tag-out, a recruit). It stays in their deck for that pick.
                         if (handLeft == 0 && (SearchHost.Type(code) & 0x1) != 0 && onField.Contains(code))
                         {
                             // (Already in their deck's rest, from the deck read: that copy is it.)
@@ -471,8 +461,9 @@ namespace BotTest.Game.AI.Search
                 later.InsertRange(afterDraw, milled);
             }
             v.EnemyDeckTop.InsertRange(0, later);
-            // Our picks of their unseen hand cards (Trap Dustshoot's): the stand-ins for their unknown hand are inert spells, so the pick had
-            // nothing to take and never came (seen 2026-11-18). A plain monster stands in for each card we picked.
+            // Our picks of their unseen hand cards (Trap Dustshoot's): the stand-ins for their unknown hand are
+            // inert spells, so the pick had nothing to take and never came. A plain monster stands in for each card
+            // we picked.
             int handPicks = checkpoints.Count(cp => cp.Answer is { Key: var key } && key.StartsWith("pick:") && key[5..].Split('+').Contains("0@hand"));
             for (int i = 0; i < handPicks && v.EnemyKnownHand.Count < v.EnemyHandCount; i++)
                 v.EnemyKnownHand.Add(SearchView.UnknownSetMonster);
@@ -603,8 +594,9 @@ namespace BotTest.Game.AI.Search
                         }
                         if (ReplayKeys.Packet(prompt.Data, cp.Answer) is not { } packet)
                         {
-                            // A pick Omega asked one card at a time (select/unselect) and the engine all at once (a sum: Machina Fortress's discard,
-                            // fusion materials; seen 2026-11-18 live): the cards that really moved, and Omega's other prompts of that pick are passed.
+                            // A pick Omega asked one card at a time (select/unselect) and the engine all at once (a
+                            // sum: Machina Fortress's discard, fusion materials): the cards that really moved, and
+                            // Omega's other prompts of that pick are passed.
                             if (Mcts.IsPick(prompt.State) && prompt.State != cp.State)
                             {
                                 int after = k;
@@ -617,15 +609,14 @@ namespace BotTest.Game.AI.Search
                                     return (whole, false, null);
                                 }
                             }
-                            // The same board, but not the window the real game answered (seen 2026-11-18: Mirror Force not on offer yet, the window
-                            // came before their attack): declined, and the checkpoint waits for the next one.
+                            // The same board, but not the window the real game answered: declined, and the
+                            // checkpoint waits for the next one.
                             if (Mcts.Passive(prompt) is { } wait && _extra++ < MaxExtraPerGap)
                                 return (wait, false, null);
                             return (null, false, $"our answer ({cp.Answer.Label}) not on offer at {prompt.State}");
                         }
-                        // Our attack as Omega ran it: its server attacks with the first attacker on offer (the lowest zone) whatever index we
-                        // sent (memory: server attack order; live 2026-11-27, Blackwing Hybrid #089: "attack with Brionac", Goyo in M1 attacked for
-                        // 2800, and the replay's Brionac hit for 2300).
+                        // Our attack as Omega ran it: its server attacks with the first attacker on offer (the
+                        // lowest zone) whatever index we sent (memory: server attack order).
                         if (prompt.Data is BattleCmdData ourBattle && cp.Answer.Key.StartsWith("attack:", StringComparison.Ordinal) &&
                             SearchActions.FirstAttacker(ourBattle) is { ID: > 0 } serverAttacker)
                             packet = SearchActions.Packet((int)BattleAction.Attack, serverAttacker.ActionIndex![(int)BattleAction.Attack]);
@@ -638,7 +629,7 @@ namespace BotTest.Game.AI.Search
                         _moves.Add($"(we declined a {prompt.State}: the line has {Difference(Key(prompt.State, host), Key(prompt.State, checkpoints[_next].View))})");
                         return (skip, false, null);
                     }
-                    // A pick the real game made for us (a lone tribute, seen 2026-11-18: Thestalos over the Emissary token): what really moved.
+                    // A pick the real game made for us (a lone tribute): what really moved.
                     if (Mcts.IsPick(prompt.State) && _extra++ < MaxExtraPerGap && _r.OutcomePick(prompt.Data, host, _next, 0) is { } picked)
                         return (picked, false, null);
                     // Prompts the real game answers for us without asking (a zone, an order: Omega and DuelSim never show them): any answer.
@@ -734,7 +725,7 @@ namespace BotTest.Game.AI.Search
         private static string Key(BotState state, SearchView view) => DecisionKey.Of(state, view, Array.Empty<string>());
 
         /// <summary>A recorded answer that only declined (no chain, no effect): the line may not get that prompt at all.</summary>
-        // (A zone prompt counts too: Omega asks where a monster goes, the engine often places it itself; seen 2026-11-18, Thestalos's zone.)
+        // (A zone prompt counts too: Omega asks where a monster goes, the engine often places it itself)
         private static bool Declined(ReplayCheckpoint cp) =>
             cp.State == BotState.SelectPlace ||
             cp.Answer is { } a && (a.Key == "pass" || cp.State is BotState.SelectEffectYn or BotState.SelectYesNo && a.Key == "raw:00");
@@ -752,8 +743,8 @@ namespace BotTest.Game.AI.Search
                 ? new(theirAttack ? 1 : 0, attacker, target) : null;
         }
 
-        // A card the chooser can't see (our face-down monster at their attack-target pick: id 0 in their view) matches by zone (DuelSim
-        // 2026-11-26: their attack on our set Ryko was "unavailable" in every line, so no line reached the windows after it).
+        // A card the chooser can't see (our face-down monster at their attack-target pick: id 0 in their view)
+        // matches by zone.
         private static bool SameBattler(SearchView.BattleCard expected, SearchView.BattleCard actual, List<ViewCard> field) =>
             expected.Code <= 0 || actual.Code <= 0 ? expected.Zone == actual.Zone :
             Canon(expected.Code) == Canon(actual.Code) &&
@@ -796,10 +787,8 @@ namespace BotTest.Game.AI.Search
             return -1;
         }
 
-        /// <summary>
-        /// A chain window whose real chain had their card on it (ChainCard): the line's window must have that card as its last link too (live
-        /// 2026-11-24, Machina turn 8: the replay stopped at our window after XX-Saber Faultroll's special summon, same board and options as the
-        /// real one, before its revive targeting X-Saber Airbellum; with no graveyard target in the lines, D.D. Crow's rule held it).
+        /// <summary> A chain window whose real chain had their card on it (ChainCard): the line's window must have
+        /// that card as its last link too.
         /// </summary>
         private static bool SameChainLink(ReplayCheckpoint cp, DuelHost host) =>
             cp.State != BotState.SelectChain || cp.ChainCard <= 0 ||
@@ -817,17 +806,16 @@ namespace BotTest.Game.AI.Search
             var expected = real.Split('|');
             var hand = actual[3].Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
             var known = expected[3].Split(',', StringSplitOptions.RemoveEmptyEntries);
-            // The hidden card is the draw: every known card was in the hand as the turn started (not necessarily all of that hand: live
-            // 2026-11-25, Blackwing #39, Burial from a Different Dimension had left it earlier in the Draw Phase, and no line matched).
+            // The hidden card is the draw: every known card was in the hand as the turn started (not necessarily
+            // all of that hand).
             var startHand = Start.OwnHand.Select(Canon).ToList();
             if (hand.Count != known.Length + 1 ||
                 !known.All(id => int.TryParse(id, out int code) && startHand.Remove(Canon(code))) ||
                 !known.All(hand.Remove))
                 return false;
             actual[3] = expected[3];
-            // The options (a root's key has them, after the last '#'): the hidden card's own (live 2026-11-25: a drawn D.D. Crow offered as
-            // "? <effect of D.D. Crow>" in the Draw Phase, so no line ever matched the window) leave the real list, and the line's drawn card's
-            // leave the line's, unless a known copy in hand offers the same.
+            // The options (a root's key has them, after the last '#'): the hidden card's own leave the real list,
+            // and the line's drawn card's leave the line's, unless a known copy in hand offers the same.
             string Without(string key, Func<string, bool> drop)
             {
                 int hash = key.LastIndexOf('#');
@@ -906,9 +894,9 @@ namespace BotTest.Game.AI.Search
             SearchView.BattleCard? declaredAttacker)
         {
             var enemy = host.Summary(1);
-            // A chain window we only passed, their side already the same: the line may never offer it (the engine gives no window with nothing
-            // to chain), and Match skips it anyway; their moves aim at the checkpoint after it (DuelSim 2026-11-26: our window at Equeste's
-            // tag-out never came in the line, and their main prompt stood still toward it).
+            // A chain window we only passed, their side already the same: the line may never offer it (the engine
+            // gives no window with nothing to chain), and Match skips it anyway; their moves aim at the checkpoint
+            // after it.
             while (next < Checkpoints.Count - 1 && Checkpoints[next] is { State: BotState.SelectChain } passed && Declined(passed) && passed.View.AttackInProgress == null &&
                    NeedsFor(enemy, passed.View) is var passedNeeds && passedNeeds.UpMonsters.Count == 0 && passedNeeds.UpSpells.Count == 0 &&
                    passedNeeds.SetMonsters <= 0 && passedNeeds.SetSpells <= 0 && passedNeeds.Grave.Count == 0 &&
@@ -939,13 +927,9 @@ namespace BotTest.Game.AI.Search
                             !(action is MainAction.Summon or MainAction.SetMonster && battleDamage > 0 && code == CardId.Tragoedia) && card(code));
                         return o == null ? null : SearchActions.Packet(o.Response);
                     }
-                    // A card that can summon itself is special summoned (keeping the Normal Summon, as a player would: seen 2026-11-18, the replay
-                    // normal summoned Infernal Prodigy and then had no Normal Summon left for the real Raiza).
-                    // A plain spell already resolved into their graveyard by the checkpoint was played before its window, so first (DuelSim
-                    // 2026-11-26: they played Pot of Greed, then summoned Lyla; the replay summoned first, and at our chain window Pot wasn't in
-                    // their graveyard yet).
-                    // (Not a spell that summons: a Fusion's materials come first; DuelSim 2026-11-26, Overload Fusion banished the Peacekeeper they
-                    // had just summoned.)
+                    // A card that can summon itself is special summoned (keeping the Normal Summon, as a player
+                    // would). A plain spell already resolved into their graveyard by the checkpoint was played
+                    // before its window, so first. (Not a spell that summons: a Fusion's materials come first)
                     static bool PlainSpell(int c) => (SearchHost.Type(c) & 0x2) != 0 && (SearchHost.Type(c) & (0x20000 | 0x40000 | 0x80000)) == 0 &&
                         !(SearchHost.Cards.Get(c)?.Text ?? "").Contains("Summon", StringComparison.OrdinalIgnoreCase);
                     static bool UsesMaterials(int c) => (SearchHost.Cards.Get(c)?.Text ?? "").Contains("material", StringComparison.OrdinalIgnoreCase);
@@ -965,30 +949,28 @@ namespace BotTest.Game.AI.Search
                     var found = Pick(MainAction.Activate, c => PlainSpell(c) && needs.Grave.GetValueOrDefault(c) > 0 && needs.UpSpells.GetValueOrDefault(c) <= 0)
                                 ?? Pick(MainAction.SpSummon, c => needs.UpMonsters.GetValueOrDefault(c) > 0)
                                 ?? Pick(MainAction.Activate, c => needs.UpMonsters.GetValueOrDefault(c) > 0 && SummonsItself(c)) // an effect that summons itself
-                                // A flip summon before a Normal Summon: it keeps the Normal Summon too, and their set copy is the one that turns
-                                // up (live 2026-11-25, Blackwing #58: their set XX-Saber Darksoul was flipped; the replay normal summoned a Darksoul
-                                // from hand and kept a set monster the real game no longer had).
-                                // ...but a Normal Summon of another needed card goes first: a flip opens its effect's window, the checkpoint (DuelSim
-                                // 2026-11-26: they summoned Murmillo, then flipped Ryko; the replay flipped Ryko first and reached our pick without Murmillo).
+                                // A flip summon before a Normal Summon: it keeps the Normal Summon too, and their
+                                // set copy is the one that turns up....but a Normal Summon of another needed card
+                                // goes first: a flip opens its effect's window, the checkpoint.
                                 ?? Pick(MainAction.Summon, c => needs.UpMonsters.GetValueOrDefault(c) > 0 &&
                                     !options.Any(o => o.Key.StartsWith($"{(int)MainAction.Repos}:") && Canon(SearchActions.KeyCardId(o.Key)) == c) &&
                                     options.Any(o => o.Key.StartsWith($"{(int)MainAction.Repos}:") && needs.UpMonsters.GetValueOrDefault(Canon(SearchActions.KeyCardId(o.Key))) > 0))
                                 ?? Pick(MainAction.Repos, c => needs.UpMonsters.GetValueOrDefault(c) > 0) // a flip summon
                                 ?? Pick(MainAction.Summon, c => needs.UpMonsters.GetValueOrDefault(c) > 0)
-                                // A needed spell that summons (a Fusion spell) on offer: the cards known to have left their hand go to the field first as its
-                                // materials, then the spell; before any graveyard effect below (DuelSim 2026-11-26: Machina summoned Peacekeeper, then Overload
-                                // Fusion banished it for Chimeratech Overdragon; the replay used Plaguespreader's revive and put Overload back on their deck).
+                                // A needed spell that summons (a Fusion spell) on offer: the cards known to have
+                                // left their hand go to the field first as its materials, then the spell; before
+                                // any graveyard effect below.
                                 ?? (options.Any(o => o.Key.StartsWith($"{(int)MainAction.Activate}:") && NeededSummonSpell(Canon(SearchActions.KeyCardId(o.Key))))
                                     ? (UsesMaterials(options.Where(o => o.Key.StartsWith($"{(int)MainAction.Activate}:")).Select(o => Canon(SearchActions.KeyCardId(o.Key))).First(NeededSummonSpell))
                                         ? Pick(MainAction.Summon, Played) ?? Pick(MainAction.SpSummon, Played) ?? Pick(MainAction.SetMonster, Played) : null)
                                       ?? Pick(MainAction.Activate, NeededSummonSpell)
                                     : null)
-                                // An Extra Deck monster to appear that nothing summons directly: a graveyard effect that brings it out (Vayu's, seen
-                                // 2026-11-18: Blackwing Armed Wing).
+                                // An Extra Deck monster to appear that nothing summons directly: a graveyard effect
+                                // that brings it out (Vayu's).
                                 ?? (needs.UpMonsters.Keys.Any(ExtraDeckMonster) && options.FirstOrDefault(o => o.Key.StartsWith($"{(int)MainAction.Activate}:") && o.Key.Contains("@0.16.")) is { } fromGrave
                                     ? SearchActions.Packet(fromGrave.Response) : null)
-                                // A monster to appear that sits in their graveyard: a face-up monster's effect that revives from the graveyard
-                                // (seen 2026-11-24: XX-Saber Faultroll revived XX-Saber Emmersblade; the replay summoned Faultroll and went to battle).
+                                // A monster to appear that sits in their graveyard: a face-up monster's effect that
+                                // revives from the graveyard.
                                 ?? (needs.UpMonsters.Keys.Any(c => enemy.GraveCodes.Any(g => Canon(g) == c)) &&
                                     options.FirstOrDefault(o => o.Key.StartsWith($"{(int)MainAction.Activate}:") && o.Key.Contains("@0.4.") &&
                                                                 RevivesFromGrave(Canon(SearchActions.KeyCardId(o.Key)))) is { } revive
@@ -996,13 +978,11 @@ namespace BotTest.Game.AI.Search
                                 ?? Pick(MainAction.Activate, c => needs.UpSpells.GetValueOrDefault(c) > 0 || needs.Grave.GetValueOrDefault(c) > 0)
                                 ?? (needs.SetMonsters > 0 ? Pick(MainAction.SetMonster, c => !needs.Any(c)) ?? Pick(MainAction.SetMonster, _ => true) : null)
                                 ?? (needs.SetSpells > 0 ? Pick(MainAction.SetSpell, c => c == SearchView.InertCard) ?? Pick(MainAction.SetSpell, c => !needs.Any(c)) : null)
-                                // A monster to go to defence by its own effect (Lyla, Lightsworn Sorceress destroying a spell/trap of ours): the
-                                // effect, not a plain position change (live 2026-11-25, Blackwing #19: Lyla's effect destroyed our set Icarus Attack;
-                                // the replay turned her to defence and our Icarus stayed).
+                                // A monster to go to defence by its own effect (Lyla, Lightsworn Sorceress
+                                // destroying a spell/trap of ours): the effect, not a plain position change.
                                 ?? Pick(MainAction.Activate, c => needs.Defense.GetValueOrDefault(c) > 0 && TurnsItselfToDefence(c))
                                 ?? WrongPosition();
-                    // A face-up monster in the wrong position: only the copy that needs it (seen 2026-11-18: with two Machina Gearframes, the
-                    // replay turned the one already in attack position to defence).
+                    // A face-up monster in the wrong position: only the copy that needs it.
                     byte[]? WrongPosition()
                     {
                         foreach (var card in idle.ReposableCards ?? Array.Empty<DynamicCard>())
@@ -1021,8 +1001,8 @@ namespace BotTest.Game.AI.Search
                     // Nothing visible left to do, but a known card of theirs left the hand by the checkpoint: it was played on the way (a material
                     // gone again by then). Set first: a summoned one would have shown face-up at a window.
                     bool Played(int c) => needs.Placed.GetValueOrDefault(c) > 0 && c != SearchView.InertCard && c != SearchView.UnknownSetMonster;
-                    // ...unless an Extra Deck monster still has to appear: the played card was its material, summoned face-up first (live
-                    // 2026-11-27, Miracle Vayu #029: Kinka-byo Normal Summoned into their Mist Wurm synchro; the replay set it).
+                    // ...unless an Extra Deck monster still has to appear: the played card was its material,
+                    // summoned face-up first.
                     found ??= (needs.UpMonsters.Keys.Any(ExtraDeckMonster) ? Pick(MainAction.Summon, Played) : null)
                               ?? Pick(MainAction.SetMonster, Played) ?? Pick(MainAction.Summon, Played) ?? Pick(MainAction.SpSummon, Played)
                               ?? Pick(MainAction.Activate, Played) ?? Pick(MainAction.SetSpell, Played);
@@ -1038,15 +1018,15 @@ namespace BotTest.Game.AI.Search
                         DuelPhase.End => "end",
                         _ => null,
                     };
-                    // The line's board is the checkpoint's already and nothing is left to do: the real game's next prompt of ours came as the turn
-                    // moved on (seen 2026-11-18: they set Shield Warrior, and our next prompt came in their End Phase).
-                    // ...unless that prompt is a chain window in this phase: they used an effect whose result isn't on the board yet (an ignition
-                    // effect of a card on their field): its activation.
-                    // The card the real chain had on it first (ChainCard: Faultroll's revive, not another monster's effect).
+                    // The line's board is the checkpoint's already and nothing is left to do: the real game's next
+                    // prompt of ours came as the turn moved on....unless that prompt is a chain window in this
+                    // phase: they used an effect whose result isn't on the board yet (an ignition effect of a card
+                    // on their field): its activation. The card the real chain had on it first (ChainCard:
+                    // Faultroll's revive, not another monster's effect).
                     bool FieldEffect(SearchActions.Choice<IdleCmdResponse> o) =>
                         o.Key.StartsWith($"{(int)MainAction.Activate}:") && (o.Key.Contains("@0.4.") || o.Key.Contains("@0.8."));
-                    // ...also when all the line still lacks is graveyard cards out of their deck, their hand no smaller: the effect's cost milled them
-                    // (live 2026-11-25: their Card Trooper sent 3 cards at the start of Main Phase 1; the replay waited for them and missed).
+                    // ...also when all the line still lacks is graveyard cards out of their deck, their hand no
+                    // smaller: the effect's cost milled them.
                     bool onlyMilled = !same && needs.Grave.Count > 0 && needs.UpMonsters.Count == 0 && needs.UpSpells.Count == 0 &&
                         needs.Defense.Count == 0 && needs.Attack.Count == 0 && needs.SetMonsters <= 0 && needs.SetSpells <= 0 &&
                         needs.Placed.Keys.All(needs.Grave.ContainsKey) && enemy.Hand == cp.View.EnemyHandCount;
@@ -1106,9 +1086,9 @@ namespace BotTest.Game.AI.Search
                     var activate = options.FirstOrDefault(o => o.Key.StartsWith("bact:") && needs.Any(Canon(SearchActions.KeyCardId(o.Key))));
                     if (activate != null)
                         return (SearchActions.Packet(activate.Response), null);
-                    // Our window in their Battle Phase with nothing on the board to show for it: their attack declaration (live Omega never
-                    // marks their attackers; seen 2026-11-18: Mirror Force offered as Blue Thunder T-45 attacked, the replay never attacked).
-                    // With no attacker recorded, try an eligible attacker. OutcomePick reconstructs its target.
+                    // Our window in their Battle Phase with nothing on the board to show for it: their attack
+                    // declaration (live Omega never marks their attackers). With no attacker recorded, try an
+                    // eligible attacker. OutcomePick reconstructs its target.
                     if (matched && cp.State == BotState.SelectChain && IsBattle(cp.Phase) &&
                         options.FirstOrDefault(o => o.Key.StartsWith("attack:") &&
                             attacked.GetValueOrDefault(Canon(SearchActions.KeyCardId(o.Key))) == 0) is { } declared)
@@ -1117,10 +1097,9 @@ namespace BotTest.Game.AI.Search
                         attacked[code] = attacked.GetValueOrDefault(code) + 1;
                         return (SearchActions.Packet(declared.Response), null);
                     }
-                    // Their side is the checkpoint's (bar monsters of theirs the battle sends to the graveyard) but ours isn't yet, and our next
-                    // prompt is in this Battle Phase: what's left is an attack's outcome on our side (live 2026-11-25, Machina #119: their attack
-                    // flipped our set Ryko and its target pick came next; the line's Ryko was still face-down, so the boards never "matched" and
-                    // the replay stood still). Their biggest attacker that hasn't attacked yet declares it.
+                    // Their side is the checkpoint's (bar monsters of theirs the battle sends to the graveyard) but
+                    // ours isn't yet, and our next prompt is in this Battle Phase: what's left is an attack's
+                    // outcome on our side. Their biggest attacker that hasn't attacked yet declares it.
                     if (!matched && cp.State is BotState.SelectChain or BotState.SelectCard && IsBattle(cp.Phase) && IsBattle(host.Phase) &&
                         TheirSideAwaitsBattle(needs, enemy) &&
                         options.Where(o => o.Key.StartsWith("attack:") && attacked.GetValueOrDefault(Canon(SearchActions.KeyCardId(o.Key))) == 0)
@@ -1130,9 +1109,9 @@ namespace BotTest.Game.AI.Search
                         attacked[code] = attacked.GetValueOrDefault(code) + 1;
                         return (SearchActions.Packet(outcome.Response), null);
                     }
-                    // Our next prompt is still in the Battle Phase and nothing of theirs is left to attack: they ended the battle; its end step gives
-                    // the window, and what it still needs comes from end-of-battle effects (DuelSim 2026-11-26: Mirror Force took both Laquari, then
-                    // the Battle Phase ended; Equeste's tag-out at the end of the Battle Phase. The replay stood still both times).
+                    // Our next prompt is still in the Battle Phase and nothing of theirs is left to attack: they
+                    // ended the battle; its end step gives the window, and what it still needs comes from
+                    // end-of-battle effects.
                     if (cp.State is BotState.SelectChain or BotState.SelectCard or BotState.SelectEffectYn && IsBattle(cp.Phase) && IsBattle(host.Phase) &&
                         !options.Any(o => o.Key.StartsWith("attack:")) &&
                         (options.FirstOrDefault(o => o.Key == "main2") ?? options.FirstOrDefault(o => o.Key == "end")) is { } leave)
@@ -1196,23 +1175,23 @@ namespace BotTest.Game.AI.Search
                                 (SetForGraveOnly(cards[i], needs) || needs.UpSpells.ContainsKey(Canon(cards[i].ID)))) &&
                             !FieldMonsterOnlyToGrave(cards[i], needs))
                             return (BitConverter.GetBytes(i), null);
-                    // A face-down monster still to appear on their side: their monster's effect that summons from the deck brings it (DuelSim
-                    // 2026-11-26: their flipped Super-Nimble Mega Hamster set a Ryko from the deck; the replay never used Hamster's effect).
+                    // A face-down monster still to appear on their side: their monster's effect that summons from
+                    // the deck brings it.
                     if (needs.SetMonsters > 0)
                         for (int i = 0; i < cards.Length; i++)
                             if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&
                                 (SearchHost.Cards.Get(cards[i].ID)?.Text ?? "").Contains("from your Deck", StringComparison.OrdinalIgnoreCase) &&
                                 (SearchHost.Cards.Get(cards[i].ID)?.Text ?? "").Contains("Special Summon", StringComparison.OrdinalIgnoreCase))
                                 return (BitConverter.GetBytes(i), null);
-                    // A card of theirs in the graveyard the checkpoint has banished: its graveyard effect banishes it (DuelSim 2026-11-26: Shield
-                    // Warrior saved Equeste from our attack; the replay never chained it and Equeste was destroyed).
+                    // A card of theirs in the graveyard the checkpoint has banished: its graveyard effect banishes
+                    // it.
                     var lineBanished = Count(host.BanishedCodes(1));
                     var banishedNeed = Count(cp.View.EnemyBanished).Where(kv => kv.Value > lineBanished.GetValueOrDefault(kv.Key)).Select(kv => kv.Key).ToHashSet();
                     for (int i = 0; i < cards.Length; i++)
                         if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.Grave && banishedNeed.Contains(Canon(cards[i].ID)))
                             return (BitConverter.GetBytes(i), null);
-                    // Their trigger that changes only our side (Raiza's bounce): a face-up card of theirs on the field, not a card from their hand
-                    // or a set one (seen 2026-11-18: their Mystical Space Typhoon chained from hand to their own Pot of Greed in the replay).
+                    // Their trigger that changes only our side (Raiza's bounce): a face-up card of theirs on the
+                    // field, not a card from their hand or a set one.
                     if (TheirEffectOnUs(host, cp, needs))
                         for (int i = 0; i < cards.Length; i++)
                             if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.MonsterZone && (cards[i].Position & 0x5) != 0)
@@ -1221,17 +1200,14 @@ namespace BotTest.Game.AI.Search
                 }
                 case SelectEffectYnData yn:
                 {
-                    // A trigger that sends a card from their deck to the graveyard: only when the checkpoint's graveyard has a card their field
-                    // in the line can't account for (DuelSim 2026-11-26: the real Armageddon Knight sent nothing; the replay's "yes" sent a
-                    // dealt Gorz and the line left the real game).
+                    // A trigger that sends a card from their deck to the graveyard: only when the checkpoint's
+                    // graveyard has a card their field in the line can't account for.
                     if (DeckToGrave(Canon(yn.EffectCard.ID)) &&
                         !needs.Grave.Keys.Any(code => !enemy.Monsters.Any(m => Canon(m.Code) == code) && !enemy.SpellCodes.Any(s => Canon(s.Code) == code)))
                         return (new byte[] { 0 }, null);
-                    // ...also in our turn, when a monster still has to appear on their side: their trigger brings it (DuelSim 2026-11-26: their
-                    // Gladiator Beast tagged out into Laquari in our Battle Phase; the replay declined the tag-out).
-                    // ...and in their turn, a reviving trigger in an earlier phase than the checkpoint's while a monster still has to appear (live
-                    // 2026-11-27, Miracle Vayu #025: Kinka-byo's Normal Summon revived a tuner in Main Phase 1 for their Stardust synchro, the
-                    // checkpoint in the Battle Phase; the replay declined it).
+                    // ...also in our turn, when a monster still has to appear on their side: their trigger brings
+                    // it....and in their turn, a reviving trigger in an earlier phase than the checkpoint's while a
+                    // monster still has to appear.
                     bool earlierRevive = host.TurnPlayer == 1 && host.Phase < cp.Phase && needs.UpMonsters.Count > 0 &&
                                          RevivesFromGrave(Canon(yn.EffectCard.ID));
                     return (new[] { (byte)(TheirEffectOnUs(host, cp, needs) || OwnTrigger(host, cp) || earlierRevive ||
@@ -1281,8 +1257,8 @@ namespace BotTest.Game.AI.Search
                 targets.Any(t => Canon(t) == Canon(card.ID)));
         }
 
-        /// <summary>A face-up monster of theirs whose only need is another face-up copy: it's already there, so its effect makes nothing
-        /// the checkpoint wants (seen 2026-11-18: the replay chained the on-field Machina Gearframe's equip for the second Gearframe).</summary>
+        /// <summary>A face-up monster of theirs whose only need is another face-up copy: it's already there, so its
+        /// effect makes nothing the checkpoint wants.</summary>
         private static bool AlreadyUp(DynamicCard card, Needs needs)
         {
             int code = Canon(card.ID);
@@ -1290,10 +1266,9 @@ namespace BotTest.Game.AI.Search
                    needs.Grave.GetValueOrDefault(code) <= 0 && needs.UpSpells.GetValueOrDefault(code) <= 0;
         }
 
-        /// <summary>
-        /// A face-up monster of theirs whose only need is the graveyard, its effect not one that sends itself there (a tribute or send of "this
-        /// card"): using the effect doesn't get it there, a destruction does (live 2026-11-25, Machina #83: the replay chained Goyo Guardian's
-        /// take-control trigger because Goyo was to reach the graveyard; our Machina Fortress's destroy put it there in the real game).
+        /// <summary> A face-up monster of theirs whose only need is the graveyard, its effect not one that sends
+        /// itself there (a tribute or send of "this card"): using the effect doesn't get it there, a destruction
+        /// does.
         /// </summary>
         private static bool FieldMonsterOnlyToGrave(DynamicCard card, Needs needs)
         {
@@ -1304,9 +1279,8 @@ namespace BotTest.Game.AI.Search
                      System.Text.RegularExpressions.Regex.IsMatch(text, @"(tribute|send) this card", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
         }
 
-        /// <summary>A set spell/trap of theirs the checkpoint only has in the graveyard: before an earlier phase's summons and sets are made, it
-        /// waits (seen 2026-11-18: the replay fired their Trap Dustshoot in the Draw Phase; the real game used it as the Battle Phase began,
-        /// after Machina Fortress and Machina Gearframe were summoned).</summary>
+        /// <summary>A set spell/trap of theirs the checkpoint only has in the graveyard: before an earlier phase's
+        /// summons and sets are made, it waits.</summary>
         private static bool SetForGraveOnly(DynamicCard card, Needs needs)
         {
             int code = Canon(card.ID);
@@ -1314,20 +1288,18 @@ namespace BotTest.Game.AI.Search
                    needs.Grave.GetValueOrDefault(code) > 0 && needs.UpSpells.GetValueOrDefault(code) <= 0;
         }
 
-        /// <summary>
-        /// Their effect on offer (a trigger) is the one the real game used: in their own turn, in the checkpoint's phase, with their side as the
-        /// checkpoint has it but ours not (seen 2026-11-18: Raiza's return of our set Solemn Judgment, which changes only our side).
+        /// <summary> Their effect on offer (a trigger) is the one the real game used: in their own turn, in the
+        /// checkpoint's phase, with their side as the checkpoint has it but ours not.
         /// </summary>
         private static bool TheirEffectOnUs(DuelHost host, ReplayCheckpoint cp, Needs needs) =>
             host.TurnPlayer == 1 && host.Phase == cp.Phase &&
-            // (Their graveyard may still differ: a trigger can fill it, seen 2026-11-18: Ryko's mill.)
+            // (Their graveyard may still differ: a trigger can fill it)
             needs.UpMonsters.Count == 0 && needs.UpSpells.Count == 0 && needs.SetMonsters <= 0 && needs.SetSpells <= 0 &&
             Key(BotState.SelectChain, host) != Key(BotState.SelectChain, cp.View);
 
-        /// <summary>
-        /// A monster in their hand the checkpoint has face-up (and nowhere else new), at a chain window in their own Main Phase: they summon it
-        /// at their main prompt instead (seen 2026-11-18: the replay chained D.D. Crow's discard effect, in their Main and Draw Phases, the real game normal summoned it).
-        /// Outside their Main Phase a hand monster that turns up face-up summoned itself (Gorz, Battle Fader).
+        /// <summary> A monster in their hand the checkpoint has face-up (and nowhere else new), at a chain window
+        /// in their own Main Phase: they summon it at their main prompt instead. Outside their Main Phase a hand
+        /// monster that turns up face-up summoned itself (Gorz, Battle Fader).
         /// </summary>
         private static bool SummonedInstead(DynamicCard card, Needs needs, DuelHost host)
         {
@@ -1338,16 +1310,15 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary>Their own turn, the checkpoint in the line's phase, and the board not yet the checkpoint's: their triggers are used.</summary>
-        // (An end-of-battle trigger is asked as the game moves on to Main Phase 2, the window it opens still read as the Battle Phase: DuelSim
-        // 2026-11-26, Darius's tag-out was declined there and our window at it never came.)
+        // (An end-of-battle trigger is asked as the game moves on to Main Phase 2, the window it opens still read
+        // as the Battle Phase)
         private static bool OwnTrigger(DuelHost host, ReplayCheckpoint cp) =>
             host.TurnPlayer == 1 && (IsBattle(cp.Phase) ? IsBattle(host.Phase) || host.Phase == (int)DuelPhase.Main2 : cp.Phase == host.Phase) &&
             Key(BotState.SelectChain, host) != Key(BotState.SelectChain, cp.View);
 
-        /// <summary>
-        /// A set card of theirs the checkpoint has in their graveyard, which our own answers on the way there destroy: one of our recorded
-        /// picks up to that checkpoint takes a face-down card (seen 2026-11-18: our Ryko destroyed their set Torrential Tribute; the replay had
-        /// them activate it to get it into the graveyard). Not activated then.
+        /// <summary> A set card of theirs the checkpoint has in their graveyard, which our own answers on the way
+        /// there destroy: one of our recorded picks up to that checkpoint takes a face-down card. Not activated
+        /// then.
         /// </summary>
         private bool DestroyedByUs(DynamicCard card, Needs needs, int next)
         {
@@ -1431,8 +1402,8 @@ namespace BotTest.Game.AI.Search
                 var tOurHand = Count(t.OwnHand);
                 var lOurHand = Count(lines[0].HandCodes);
                 var chosen = new List<byte>();
-                // Their hand cards the checkpoint has in their graveyard first: a cost or discard sends one there, not the card they still play
-                // (DuelSim 2026-11-26: Machina Fortress's discard took Card Trooper, which they then normal summoned, not Peacekeeper).
+                // Their hand cards the checkpoint has in their graveyard first: a cost or discard sends one there,
+                // not the card they still play.
                 var order = Enumerable.Range(0, cards.Length).OrderBy(i =>
                 {
                     var at = cards[i].CurrentCoordinates;
@@ -1452,8 +1423,8 @@ namespace BotTest.Game.AI.Search
                         break;
                     var at = cards[i].CurrentCoordinates;
                     int side = at.Controller == 0 ? player : 1 - player; // the prompt sees the board from the picking player's side
-                    // Our hand card in their pick is hidden from them (Trap Dustshoot's pick, seen 2026-11-18: the line sent back a random card):
-                    // the engine knows it, from our side.
+                    // Our hand card in their pick is hidden from them (Trap Dustshoot's pick): the engine knows it,
+                    // from our side.
                     int id = cards[i].ID > 0 || side != 0 ? cards[i].ID
                         : host.CardAt(0, 0, at.Location, at.Sequence)?.ID ?? 0;
                     int code = Canon(id);

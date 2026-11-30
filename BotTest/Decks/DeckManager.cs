@@ -27,10 +27,10 @@ namespace BotTest.Decks
     /// <summary>
     /// Manages deck names and hashes, providing access to deck data and options.
     /// </summary>
-    /// <remarks>
-    /// Every Master Duel bot deck holds 3x Pot of Greed (55144522), new decks included (user, 2026-11-12): add them to a new
-    /// hash with <c>DuelSim deck-edit &lt;hash&gt; +55144522 +55144522 +55144522</c>, no need to rebuild the deck on Omega.
-    /// The bots activate Pot of Greed at the first chance (DeckBotBrain.RefineIdleAsync), then search afresh.
+    /// <remarks> Every Master Duel bot deck holds 3x Pot of Greed (55144522), new decks included: add them to a new
+    /// hash with <c>DuelSim deck-edit &lt;hash&gt; +55144522 +55144522 +55144522</c>, no need to rebuild the deck
+    /// on Omega. The bots activate Pot of Greed at the first chance (DeckBotBrain.RefineIdleAsync), then search
+    /// afresh.
     /// </remarks>
     public static class DeckManager
     {

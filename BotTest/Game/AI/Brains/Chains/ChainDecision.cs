@@ -27,7 +27,7 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         private async Task RecordChainHoldsAsync(DecisionContext<SelectChainData> context, int answer)
         {
-            _holds.RemoveAll(h => h.Prefix == "chain:"); // a chain window's holds are its own
+            _holds.ClearChain();
             var phase = (DuelPhase)context.Header.CurrentPhase;
             await HoldEarlyStatChangesAsync(context, phase); // Chains/Rules/StatBoostInDamageStep.cs
             await HoldWabokuOnOwnTurnAsync(context, phase);  // Chains/Rules/WabokuOwnTurn.cs
@@ -64,7 +64,7 @@ namespace BotTest.Game.AI.Brains
 
         private async Task<int> OnSelectChainCoreAsync(DecisionContext<SelectChainData> context, CancellationToken ct)
         {
-            // Our Goyo Guardian taking the monster it destroyed: always (seen 2026-11-10: Vayu passed on taking Card Trooper).
+            // Our Goyo Guardian taking the monster it destroyed: always.
             if (OwnTakeControlTrigger(context) is int takeControl)
                 return takeControl;
             await PrepareContextAsync(context, ct);

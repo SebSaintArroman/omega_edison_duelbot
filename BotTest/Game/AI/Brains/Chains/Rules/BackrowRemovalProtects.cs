@@ -8,12 +8,10 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// RULE deck.backrow-removal-protects: our spell/trap removal (MST, Dust Tornado, Heavy Storm) clears the way for our monsters, in our
-    /// Main Phase 1 before a summon or an attack; anywhere else it's held (user, 2026-11-26: "spell and trap removal should be used to protect
-    /// your monsters (before summoning big things/before attacking), not just randomly destroy things"; seen: MST at their set card in their
-    /// Draw Phase). Not held: a doomed card (it's used anyway), a face-up card of theirs that matters (deck.mst-into-continuous), and Machina
-    /// Jinzo's own Future Fusion in the Draw Phase.
+    /// <summary> RULE deck.backrow-removal-protects: our spell/trap removal (MST, Dust Tornado, Heavy Storm) clears
+    /// the way for our monsters, in our Main Phase 1 before a summon or an attack; anywhere else it's held. Not
+    /// held: a doomed card (it's used anyway), a face-up card of theirs that matters (deck.mst-into-continuous),
+    /// and Machina Jinzo's own Future Fusion in the Draw Phase.
     /// </summary>
     public abstract partial class DeckBotBrain
     {

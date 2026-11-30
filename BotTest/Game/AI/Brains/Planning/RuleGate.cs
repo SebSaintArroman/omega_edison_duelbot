@@ -8,14 +8,14 @@ using OmegaBotWrapper.Struct;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// The rule gate (user, 2026-11-26: "there should categorically not be any way of the bot ignoring our rules"): every answer of ours,
-    /// whatever produced it (a plan's step, the search, the brain, a routine), is checked before it's sent against the search's rule filter
-    /// at the real prompt: the turn is replayed from its start to this prompt (TurnStartSearchAsync, a short check run) and the answer must
-    /// be on offer after the filter in most of the lines that reach it (SearchOutcome.RuleAllows). The board there is the real one as we
-    /// know it: their face-down cards stay unknown, so a step planned in a line where they were already revealed can't pass on that.
-    /// An answer the rules leave out is replaced by the search's best among the allowed ones. When no line reaches the prompt (a replay
-    /// miss) the answer can't be checked: logged red and flagged with the replay issues.
+    /// <summary> The rule gate: every answer of ours, whatever produced it (a plan's step, the search, the brain, a
+    /// routine), is checked before it's sent against the search's rule filter at the real prompt: the turn is
+    /// replayed from its start to this prompt (TurnStartSearchAsync, a short check run) and the answer must be on
+    /// offer after the filter in most of the lines that reach it (SearchOutcome.RuleAllows). The board there is the
+    /// real one as we know it: their face-down cards stay unknown, so a step planned in a line where they were
+    /// already revealed can't pass on that. An answer the rules leave out is replaced by the search's best among
+    /// the allowed ones. When no line reaches the prompt (a replay miss) the answer can't be checked: logged red
+    /// and flagged with the replay issues.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -102,8 +102,8 @@ namespace BotTest.Game.AI.Brains
                 FlagReplayIssue(bot, $"search: RULE GATE UNCHECKED: no line reached this {state} (replay miss); {Label(answers, key)} goes as it is");
                 return null;
             }
-            // Another copy of the same card in the same kind of place (two Treeborn Frogs in the graveyard: keys differ by their places) counts
-            // as the same answer (DuelSim 2026-11-26: the gate "replaced" a Treeborn Frog pick with the other Treeborn Frog).
+            // Another copy of the same card in the same kind of place (two Treeborn Frogs in the graveyard: keys
+            // differ by their places) counts as the same answer.
             bool Allows(string k) => check.RuleAllows(k) ||
                 (check.RootRuleAllowed?.Keys.Any(other => other != k && SameKindOfPlace(other, k) && check.RuleAllows(other)) ?? false);
             string Had(string k) => $"on offer after the rules in {check.RootRuleAllowed?.GetValueOrDefault(k) ?? 0} of {check.RootRuleArrivals} lines, " +
@@ -113,8 +113,8 @@ namespace BotTest.Game.AI.Brains
                 bot.LogNote($"search: rule gate: {Label(answers, key)} passes ({Had(key)})");
                 return null;
             }
-            // Never offered by the line's engine at all (in any copy): not a rule's removal but a key the line doesn't have (DuelSim 2026-11-26:
-            // their face-down card, keyed differently in the rebuild, was "left out", and the gate made Dark Armed Dragon destroy itself).
+            // Never offered by the line's engine at all (in any copy): not a rule's removal but a key the line
+            // doesn't have.
             bool Offered(string k) => check.RootEngineOffered is { } engine &&
                 (engine.GetValueOrDefault(k) > 0 || engine.Any(kv => kv.Value > 0 && kv.Key != k && SameKindOfPlace(kv.Key, k)));
             if (!Offered(key))
@@ -136,6 +136,8 @@ namespace BotTest.Game.AI.Brains
             string replacement = (fullSearch != null ? BestByScore(fullSearch, prior, allowed)?.Key : null) ?? BestByScore(check, prior, allowed)?.Key ?? prior;
             Interlocked.Increment(ref RuleGateReplaced);
             bot.LogNote($"search: RULE GATE: {Label(answers, key)} is left out by the rules at this prompt ({Had(key)}); playing {Label(answers, replacement)} instead");
+            var report = fullSearch?.Stat(replacement) != null ? fullSearch : check;
+            LogBreakdowns(bot, report, replacement, options.ToHashSet());
             if (_searchLine != null || _plan != null)
                 DropPlan(bot, "its step failed the rule gate");
             var replacementAnswer = answers.First(a => a.Key == replacement).Answer;

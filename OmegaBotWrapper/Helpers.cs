@@ -176,9 +176,9 @@ namespace OmegaBotWrapper
         /// <returns>True if the card is an extra deck card, false otherwise</returns>
         public static bool IsExtraCard(this DynamicCard card) => card.HasType(CardType.Fusion) || card.HasType(CardType.Synchro) || card.HasType(CardType.Xyz) || card.HasType(CardType.Link);
         /// <summary>
-        /// The card database's alias for an id (Omega sends alternate-art ids, and leaves a card's alias empty in some prompts, e.g.
-        /// a search from the deck: Machina Gearframe came as 42940424 with no alias, and the Peacekeeper search missed it,
-        /// 2026-11-10). Set by the host when a card database is loaded; 0 when unknown.
+        /// The card database's alias for an id (Omega sends alternate-art ids, and leaves a card's alias
+        /// empty in some prompts, e.g. a search from the deck: Machina Gearframe came as 42940424 with no alias,
+        /// and the Peacekeeper search missed it). Set by the host when a card database is loaded; 0 when unknown.
         /// </summary>
         public static Func<int, int>? AliasResolver { get; set; }
 

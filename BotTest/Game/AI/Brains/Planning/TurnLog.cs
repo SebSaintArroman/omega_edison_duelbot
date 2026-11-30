@@ -11,11 +11,11 @@ using static BotTest.Game.AI.CardId;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// The turn as it really happened, for the search to replay from its start (plan "the search makes every decision", step 1;
-    /// user, 2026-11-18: "it should rebuild from the start of my turn and play my turn through exactly as it was to the current point"):
-    /// the board as the turn began (taken on the first poll that shows the new turn, before anything else is answered), then one
-    /// checkpoint per prompt of ours this turn, whoever's turn it is: the prompt, the board as we saw it, and the answer we sent.
-    /// Step 1 only records and logs them (to check they're complete); the replay comes next.
+    /// The turn as it really happened, for the search to replay from its start (plan "the search makes
+    /// every decision", step 1): the board as the turn began (taken on the first poll that shows the new turn,
+    /// before anything else is answered), then one checkpoint per prompt of ours this turn, whoever's turn it is:
+    /// the prompt, the board as we saw it, and the answer we sent. Step 1 only records and logs them (to check
+    /// they're complete); the replay comes next.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -80,8 +80,8 @@ namespace BotTest.Game.AI.Brains
             // The first poll of a new turn still shows the last turn's End Phase (or no phase on turn 1): nothing drawn yet.
             // Turn 1 has no draw at all, so its snapshot is always a "before the draw" one.
             bool beforeDraw = header.CurrentTurn == 1 || header.CurrentPhase == 0 || (DuelPhase)header.CurrentPhase == DuelPhase.End;
-            // Live Omega's first view of a turn is usually its Draw Phase, the card already drawn (seen 2026-11-18: 117 live decisions had no
-            // turn-start replay). The draw is taken back out (the plan's late snapshot), so the rebuilt turn draws it again.
+            // Live Omega's first view of a turn is usually its Draw Phase, the card already drawn. The draw is
+            // taken back out (the plan's late snapshot), so the rebuilt turn draws it again.
             if (!beforeDraw && (DuelPhase)header.CurrentPhase == DuelPhase.Draw)
             {
                 bool oursNow = header.CurrentPlayer == 0;
@@ -107,8 +107,8 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         private static string UndoDraw(SearchView view, bool ours, List<int>? lastHand, int lastTheirHand)
         {
-            // Omega's first view of the Draw Phase can come before the draw itself (seen 2026-11-18 live: the snapshot still had 5 cards, a card
-            // not drawn was taken back, and every replay of the turn was a card short): only a hand that grew since we last saw it has drawn.
+            // Omega's first view of the Draw Phase can come before the draw itself: only a hand that grew since we
+            // last saw it has drawn.
             if (!ours)
             {
                 if (lastTheirHand >= 0 && view.EnemyHandCount <= lastTheirHand)
@@ -125,9 +125,7 @@ namespace BotTest.Game.AI.Brains
                 var gained = view.OwnHand.Where(id => !left.Remove(id)).ToList();
                 if (gained.Count == 0)
                     return "our hand hasn't grown since we last saw it: not drawn yet";
-                // No larger, and no single card to call the draw: not drawn yet. Seen 2026-11-26 live, every duel going second: the turn 2
-                // snapshot still had the 5 opening cards (turn 1 had shown them as other ids), one was taken back, and each replay of
-                // the turn was a card short from its first checkpoint.
+                // No larger, and no single card to call the draw: not drawn yet.
                 if (gained.Count != 1 && view.OwnHand.Count <= lastHand.Count)
                     return $"our hand isn't larger than when we last saw it ({view.OwnHand.Count} cards): not drawn yet";
                 if (gained.Count == 1)
@@ -139,9 +137,9 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
-        /// At every prompt of ours, before anything answers it (the wrapper's PromptArrived: the brain, a plan's step, a replay alike; seen
-        /// 2026-11-18: Gearframe's trigger and search, answered by "following its line", were missing from the record): a checkpoint, once
-        /// per prompt (the wrapper's field generation; a prompt still unanswered isn't recorded twice).
+        /// At every prompt of ours, before anything answers it (the wrapper's PromptArrived: the brain, a
+        /// plan's step, a replay alike): a checkpoint, once per prompt (the wrapper's field generation; a prompt
+        /// still unanswered isn't recorded twice).
         /// </summary>
         public async Task PromptArrivedAsync(DuelBotWrapper bot, BotStateHeader header, BotState state)
         {
@@ -194,9 +192,9 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
-        /// Their chain link at this window, when the server reported its targets: the card of theirs whose chain targets include a card in
-        /// their graveyard, and those cards (codes). The replay reaches the window only with that card on the chain (TurnReplay.SameChainLink;
-        /// live 2026-11-24: D.D. Crow against XX-Saber Faultroll's revive was searched at the window after Faultroll's summon). (0, null): none.
+        /// Their chain link at this window, when the server reported its targets: the card of theirs
+        /// whose chain targets include a card in their graveyard, and those cards (codes). The replay reaches the
+        /// window only with that card on the chain (TurnReplay.SameChainLink). (0, null): none.
         /// </summary>
         private async Task<(int Card, IReadOnlyList<int>? Targets)> TheirChainLinkAsync(SearchView view, DuelBotWrapper bot)
         {
@@ -212,8 +210,8 @@ namespace BotTest.Game.AI.Brains
                 if (targets.Count > 0)
                     return (card.ID, targets);
             }
-            // Nothing on their card: the graveyard cards' own "targeted by" lists, with the card they just activated as the link (live
-            // 2026-11-25: Debris Dragon's revive of Dandylion reported no target; the replay then picked Lonefire Blossom).
+            // Nothing on their card: the graveyard cards' own "targeted by" lists, with the card they just
+            // activated as the link.
             if ((await TheirGraveTargetsAsync(bot)) is { Count: > 0 } marked)
             {
                 var (activated, _) = await ActivatedNowAsync();
@@ -251,10 +249,9 @@ namespace BotTest.Game.AI.Brains
         // The last live standing's numbers, for the strategic state log line.
         private string? _lastStanding;
 
-        /// <summary>
-        /// Our LP / card advantage standing now (StandingState): both sides' whole card advantage scores as the search counts them
-        /// (user, 2026-11-24: "it should be the total card advantage score"). Live: from the decision's view with the search's own
-        /// evaluator; the search twin: its line's position (SearchStanding). Base when it can't be worked out.
+        /// <summary> Our LP / card advantage standing now (StandingState): both sides' whole card advantage scores
+        /// as the search counts them. Live: from the decision's view with the search's own evaluator; the search
+        /// twin: its line's position (SearchStanding). Base when it can't be worked out.
         /// </summary>
         private async Task<TagRules.BotStrategicState> StandingAsync(DuelBotWrapper bot)
         {
@@ -310,7 +307,7 @@ namespace BotTest.Game.AI.Brains
             return (ours, theirs);
         }
 
-        // ------------------------------------------------------------------ temporary monsters (user, 2026-11-18)
+        // ------------------------------------------------------------------ temporary monsters
 
         // Sirocco the Dawn activated this turn (its target pick still to come), and its target: our monster zone that alone may attack.
         private int _siroccoPending = -1;
@@ -334,16 +331,13 @@ namespace BotTest.Game.AI.Brains
         protected bool IsReturnerJinzo(DynamicCard card) =>
             card.CurrentCoordinates.Controller == 0 && card.IsCode(Jinzo) && _returnerJinzoZones.Contains(card.CurrentCoordinates.Sequence);
 
-        /// <summary>
-        /// A monster of ours that leaves soon whatever we do (user, 2026-11-18: "laquari was summoned from darius. that should put it in the
-        /// category of 'temporary' monster like the jinzo's from returner ... don't try and protect those kinds of monsters"): Returner's Jinzo,
-        /// and the monster our face-up Darius revived (its card target: back to the deck when Darius leaves). Counted as expendable.
+        /// <summary> A monster of ours that leaves soon whatever we do: Returner's Jinzo, and the monster our
+        /// face-up Darius revived (its card target: back to the deck when Darius leaves). Counted as expendable.
         /// </summary>
         protected bool IsTemporaryMonster(DynamicCard card) =>
             IsReturnerJinzo(card) ||
-            // Theirs, borrowed until the End Phase (Brain Control, Change of Heart, Mind Control): expendable (user, 2026-11-18: "give all cards
-            // borrowed from me the expendable tag (if they're borrowed, not if they're taken for good like goyo guardian)").
-            card.CurrentCoordinates.Controller == 0 && card.Owner == 1 && _activatedThisTurn.Overlaps(TemporaryControlIds) ||
+            // Theirs, borrowed until the End Phase (Brain Control, Change of Heart, Mind Control): expendable.
+            card.CurrentCoordinates.Controller == 0 && card.Owner == 1 && _activations.Cards.Overlaps(TemporaryControlIds) ||
             _ownMonsters.Any(darius => darius.IsCode(CardId.GladiatorBeastDarius) && darius.IsFaceup() &&
                                        (darius.TargetCards ?? Array.Empty<CardCoordinate>()).Any(t => t.Location == (byte)CardLocation.MonsterZone &&
                                            t.Controller == 0 && t.Sequence == card.CurrentCoordinates.Sequence));
@@ -395,7 +389,7 @@ namespace BotTest.Game.AI.Brains
             var now = (await GetBotMonsterCardsAsync(onlyFaceUp: true)).Where(c => c.ID > 0).Select(c => c.ID).ToList();
             if (_main2Summons.Turn != header.CurrentTurn)
                 _main2Summons = (header.CurrentTurn, new List<int>());
-            // (The duel's first turn counts too: no battle possible; user, 2026-11-18.)
+            // (The duel's first turn counts too: no battle possible)
             if (((DuelPhase)header.CurrentPhase == DuelPhase.Main2 || header.CurrentTurn == 1 && (DuelPhase)header.CurrentPhase == DuelPhase.Main1) &&
                 _ownMonsterCodes != null)
             {
@@ -412,8 +406,7 @@ namespace BotTest.Game.AI.Brains
         /// <summary>At each prompt: Returner's Jinzo found after Returner was used, and zones no longer holding a Jinzo forgotten.</summary>
         private async Task TrackTemporaryMonstersAsync()
         {
-            // Vayu's synchro (live 2026-11-27, Blackwing Hybrid #045: the rebuilt Armed Wing lost Vayu's negation, pierced Versago for 1900;
-            // the real one dealt nothing): found after Vayu's effect resolved, forgotten once a different card is in its zone.
+            // Vayu's synchro: found after Vayu's effect resolved, forgotten once a different card is in its zone.
             if (_vayuSynchroZones.Count > 0 || _monstersBeforeVayu != null)
             {
                 var faceUp = (await GetBotMonsterCardsAsync(onlyFaceUp: true)).Where(m => m.ID > 0)
@@ -539,9 +532,10 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
-        /// A chain window of ours in their turn, through the search (plan step 3; user, 2026-11-18: "the search should handle all decisions"):
-        /// every line rebuilds their turn from its start and replays it as it really went to this window, then plays on to the end of our next
-        /// turn (our draw there a blank card). Null: the brain's answer stands (no snapshot, one answer, or no line reached the window).
+        /// A chain window of ours in their turn, through the search (plan step 3): every line rebuilds
+        /// their turn from its start and replays it as it really went to this window, then plays on to the end of
+        /// our next turn (our draw there a blank card). Null: the brain's answer stands (no snapshot, one answer,
+        /// or no line reached the window).
         /// </summary>
         private async Task<int?> TurnStartChainAsync(DecisionContext<SelectChainData> context, int brainIndex, CancellationToken ct)
         {
@@ -647,9 +641,10 @@ namespace BotTest.Game.AI.Brains
             if (checkBudgetMs == null)
                 bot.LogNote($"search: from the turn's start: replaying {checkpoints.Count - 1} prompt(s) of ours this turn to this {rootState}, " +
                         $"lines to the end of {(ours ? "their next turn" : "our next turn (our draw a blank card)")}");
-            // The turn's tree, reused while nothing new came out (user, 2026-11-18): the cards the replay deals are the same as when the tree was
-            // built, so its earlier lines through this decision still hold; the search continues from this decision's node. Something new
-            // (their card revealed, our deck's card seen): a fresh tree, as the old lines played on other guesses.
+            // The turn's tree, reused while nothing new came out: the cards the replay deals are the same as when
+            // the tree was built, so its earlier lines through this decision still hold; the search continues from
+            // this decision's node. Something new (their card revealed, our deck's card seen): a fresh tree, as the
+            // old lines played on other guesses.
             string dealt = replay.DescribeStart();
             MctsTree tree;
             MctsNode root;
@@ -678,8 +673,8 @@ namespace BotTest.Game.AI.Brains
             {
                 async Task<SearchOutcome?> RunOnce(int? budgetOrNull)
                 {
-                    // The stopping loop's focus (ThinkUntilSureAsync: moves short of lines get the next run's lines) applies here too
-                    // (line-time audit 2026-11-25: without it, 59 turn-start decisions ran into the 30 s limit with a move starved of lines).
+                    // The stopping loop's focus (ThinkUntilSureAsync: moves short of lines get the next run's
+                    // lines) applies here too.
                     var settings = new SearchSettings(BudgetMs: budgetOrNull ?? SearchBudgetMs, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                         FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
                     var search = new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, SearchBrains(bot), holds)
@@ -729,11 +724,9 @@ namespace BotTest.Game.AI.Brains
 
         // ------------------------------------------------------------------ the line behind a chain answer, followed (their turn)
 
-        /// <summary>
-        /// The line behind the last chain answer searched from the turn's start: the tree node after that answer, and what the replay dealt
-        /// then. Later chain windows this turn play its steps while nothing new was revealed (user, 2026-11-24: "the search that committed to
-        /// skipping mirror force *because* of kalut should have been able to pre-commit the later decision to using kalut ... no new
-        /// information was revealed - the line should've been followed").
+        /// <summary> The line behind the last chain answer searched from the turn's start: the tree node after that
+        /// answer, and what the replay dealt then. Later chain windows this turn play its steps while nothing new
+        /// was revealed.
         /// </summary>
         private (int Turn, string Dealt, MctsNode Node)? _theirTurnLine;
 
@@ -838,16 +831,15 @@ namespace BotTest.Game.AI.Brains
 
         private static readonly object ReplayIssuesLock = new();
 
-        /// <summary>
-        /// A replay issue (a REPLAY MISS: a line that couldn't follow the real game to a decision): noted in the duel log, and flagged in
-        /// replay-issues.jsonl beside the duel logs (user, 2026-11-18: "every time the search hits a replay issue also flag it in a separate
-        /// file"; reviewed and fixed with each comments review), with the log file and decision it belongs to.
+        /// <summary> A replay issue (a REPLAY MISS: a line that couldn't follow the real game to a decision): noted
+        /// in the duel log, and flagged in replay-issues.jsonl beside the duel logs, with the log file and decision
+        /// it belongs to.
         /// </summary>
         private void FlagReplayIssue(DuelBotWrapper bot, string note) => FlagForReview(bot, "replay-issues.jsonl", note);
 
-        /// <summary>
-        /// The missed replay's input, for DuelSim replay-check (user, 2026-11-25): duel-logs/replays/&lt;log&gt;_&lt;decision&gt;.json. Null when it
-        /// couldn't be written. <paramref name="rootState"/> null: an end-of-turn audit (every checkpoint answered).
+        /// <summary> The missed replay's input, for DuelSim replay-check:
+        /// duel-logs/replays/&lt;log&gt;_&lt;decision&gt;.json. Null when it couldn't be written. <paramref
+        /// name="rootState"/> null: an end-of-turn audit (every checkpoint answered).
         /// </summary>
         /// <summary>A mid-chain replan's miss (MidChainSearchAsync), saved as SaveReplayDump does: duel-logs/replays/&lt;log&gt;_&lt;decision&gt;_midchain.json.</summary>
         private string? SaveMidChainDump(DuelBotWrapper bot, string note, int turn, BotState rootState, IEnumerable<string> options, ReplayDump.MidChainDto midChain)
@@ -899,8 +891,7 @@ namespace BotTest.Game.AI.Brains
                     ["deck"] = bot.DeckName,
                     ["turn"] = _currentHeader.CurrentTurn,
                     ["log"] = bot.DuelLog?.CurrentLogPath,
-                    // The decision being made: the log numbers it when it's answered, one after the last (seen 2026-11-18: every flag pointed at
-                    // the decision before).
+                    // The decision being made: the log numbers it when it's answered, one after the last.
                     ["decision"] = bot.DuelLog?.DecisionCount + 1,
                     ["issue"] = note,
                 };

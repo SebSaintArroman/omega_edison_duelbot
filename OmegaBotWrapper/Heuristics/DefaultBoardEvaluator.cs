@@ -7,6 +7,49 @@ namespace OmegaBotWrapper.Heuristics
     /// </summary>
     public class DefaultBoardEvaluator : IBoardEvaluator
     {
+        public enum Weight
+        {
+            MonsterCount,
+            InvincibleBattleTarget,
+            AttackDelta,
+            BattleFloodgate,
+            BattleDangerPenalty,
+            AttackPositionTarget,
+            DefensePositionTarget,
+            OtherPositionTarget,
+            WinningBattle,
+            TiedBattlePenalty,
+            LosingBattlePenalty,
+            RemovalFloodgate,
+            RemovalDanger,
+            RemovalInvincibility,
+            AvoidRemovalTargetPenalty
+        }
+
+        public static int DefaultWeight(Weight weight) => weight switch
+        {
+            Weight.MonsterCount => 200,
+            Weight.InvincibleBattleTarget => -20000,
+            Weight.AttackDelta => 10,
+            Weight.BattleFloodgate => 8000,
+            Weight.BattleDangerPenalty => 2000,
+            Weight.AttackPositionTarget => 1500,
+            Weight.DefensePositionTarget => 800,
+            Weight.OtherPositionTarget => 250,
+            Weight.WinningBattle => 5000,
+            Weight.TiedBattlePenalty => 500,
+            Weight.LosingBattlePenalty => 10000,
+            Weight.RemovalFloodgate => 10000,
+            Weight.RemovalDanger => 4000,
+            Weight.RemovalInvincibility => 2000,
+            Weight.AvoidRemovalTargetPenalty => 12000,
+            _ => throw new ArgumentOutOfRangeException(nameof(weight))
+        };
+
+        private readonly Func<Weight, int> _weight;
+
+        public DefaultBoardEvaluator(Func<Weight, int>? weight = null) => _weight = weight ?? DefaultWeight;
+
         public virtual int EvaluateBoardValue(FieldInfo? field)
         {
             if (!field.HasValue)
@@ -15,7 +58,7 @@ namespace OmegaBotWrapper.Heuristics
             int ownMonsterCount = field.Value.OwnSide.MonsterZones?.Count(zone => zone.Cards?.Length > 0) ?? 0;
             int enemyMonsterCount = field.Value.EnemySide.MonsterZones?.Count(zone => zone.Cards?.Length > 0) ?? 0;
             int lifeDelta = field.Value.OwnSide.LifePoints - field.Value.EnemySide.LifePoints;
-            return lifeDelta + ((ownMonsterCount - enemyMonsterCount) * 200);
+            return lifeDelta + ((ownMonsterCount - enemyMonsterCount) * _weight(Weight.MonsterCount));
         }
 
         public virtual bool CanDetectLethal(FieldInfo? field, DynamicCard attacker)
@@ -49,29 +92,29 @@ namespace OmegaBotWrapper.Heuristics
             int attackDelta = attacker.Attack - defenderPower;
 
             if (cardEvaluator.IsInvincibleMonster(defender))
-                return -20_000;
+                return _weight(Weight.InvincibleBattleTarget);
 
-            int score = attackDelta * 10;
+            int score = attackDelta * _weight(Weight.AttackDelta);
 
             if (cardEvaluator.IsFloodgate(defender))
-                score += 8_000;
+                score += _weight(Weight.BattleFloodgate);
 
             if (cardEvaluator.IsDangerousMonster(defender))
-                score -= 2_000;
+                score -= _weight(Weight.BattleDangerPenalty);
 
             if (defender.IsFaceup() && defender.IsAttack())
-                score += 1_500;
+                score += _weight(Weight.AttackPositionTarget);
             else if (defender.IsDefense())
-                score += 800;
+                score += _weight(Weight.DefensePositionTarget);
             else
-                score += 250;
+                score += _weight(Weight.OtherPositionTarget);
 
             if (attackDelta > 0)
-                score += 5_000;
+                score += _weight(Weight.WinningBattle);
             else if (attackDelta == 0)
-                score -= 500;
+                score -= _weight(Weight.TiedBattlePenalty);
             else
-                score -= 10_000;
+                score -= _weight(Weight.LosingBattlePenalty);
 
             return score;
         }
@@ -84,16 +127,16 @@ namespace OmegaBotWrapper.Heuristics
             int score = target.GetRealPower();
 
             if (cardEvaluator.IsFloodgate(target))
-                score += 10_000;
+                score += _weight(Weight.RemovalFloodgate);
 
             if (cardEvaluator.IsDangerousMonster(target))
-                score += 4_000;
+                score += _weight(Weight.RemovalDanger);
 
             if (cardEvaluator.IsInvincibleMonster(target))
-                score += 2_000;
+                score += _weight(Weight.RemovalInvincibility);
 
             if (cardEvaluator.ShouldAvoidTargeting(target))
-                score -= 12_000;
+                score -= _weight(Weight.AvoidRemovalTargetPenalty);
 
             return score;
         }

@@ -158,13 +158,12 @@ namespace OmegaBotWrapper
         // The last select/unselect prompt we answered with one card: its list, hint and the index we picked.
         private (DynamicCard[] Cards, int Hint, byte Picked)? _lastUnselect;
 
-        /// <summary>
-        /// Omega's select/unselect of DECK cards (seen 2026-11-24, Future Fusion's FMATERIAL: Card Trooper, Returner x2, Gearframe x3,
-        /// Cyber Dragon x2, Jinzo x2, Fortress, Force) re-sends the first list cut short by one after each pick instead of the list
-        /// without the picked card: the codes no longer match the indexes the server reads, and the bot "picked Jinzo - Returner"
-        /// seven times while the server sent the Gearframes, Cyber Dragons, Jinzos, Fortress and Force. Deck cards all sit at
-        /// sequence 255, so the list can't be checked by position: when a prompt is the previous one's list cut short by one (same
-        /// hint, all in the deck) and we picked one card from it, the real list is the previous one without that card.
+        /// <summary> Omega's select/unselect of DECK cards re-sends the first list cut short by one after each pick
+        /// instead of the list without the picked card: the codes no longer match the indexes the server reads, and
+        /// the bot "picked Jinzo - Returner" seven times while the server sent the Gearframes, Cyber Dragons,
+        /// Jinzos, Fortress and Force. Deck cards all sit at sequence 255, so the list can't be checked by
+        /// position: when a prompt is the previous one's list cut short by one (same hint, all in the deck) and we
+        /// picked one card from it, the real list is the previous one without that card.
         /// </summary>
         private SelectUnselectCardData RepairStaleUnselectList(SelectUnselectCardData data)
         {

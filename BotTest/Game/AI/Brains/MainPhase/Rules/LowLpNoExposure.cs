@@ -12,11 +12,8 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.low-lp-no-exposure (summon side)
-        /// At low LP a monster that would be a lethal hole in attack position isn't summoned (round-robin 3; 2026-11-13: Substitoad
-        /// summoned at 100 LP "because 100 beats their strongest attacker, 0", and an 800 attacker killed us through it).
-        /// Takes those monsters out of the summon options.
+        /// <summary> RULE deck.low-lp-no-exposure (summon side) At low LP a monster that would be a lethal hole in
+        /// attack position isn't summoned. Takes those monsters out of the summon options.
         /// </summary>
         private void NoSummonIntoLowLpExposure(SummonSituation s, (int MaxAttack, string Why)? exposure)
         {

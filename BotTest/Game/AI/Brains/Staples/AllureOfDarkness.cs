@@ -19,10 +19,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>What Allure's banish pick looks at: our hand, field and graveyard.</summary>
         protected sealed record AllureView(List<DynamicCard> Hand, List<DynamicCard> OurMonsters, List<int> GraveIds);
 
-        /// <summary>
-        /// Allure of Darkness' banish from the hand, lower = banished first: the DARK least useful with the cards we have now,
-        /// not a fixed order (user, 2026-11-13: "it should depend on which is most useful with the other current cards you
-        /// have"; Allure is a staple, so this is shared):
+        /// <summary> Allure of Darkness' banish from the hand, lower = banished first: the DARK least useful with
+        /// the cards we have now, not a fixed order:
         ///  - a spare copy first;
         ///  - Gorz needs an empty field: cheap with monsters out;
         ///  - Dark Armed Dragon: the right banish when the graveyard has too many DARKs to ever trim back to 3 (DadStuck), a
@@ -53,11 +51,9 @@ namespace BotTest.Game.AI.Brains
         }
 
 
-        /// <summary>
-        /// DARK monsters in our graveyard, and how many our graveyard can trim off (a Vayu with a partner banishes 2,
-        /// Plaguespreader leaving it 1, Necro Gardna banishing itself 1, a Blizzard revive target 1). Dark Armed Dragon is
-        /// stuck when the DARKs minus the trims are still above 3 (user, 2026-11-13: then banishing DAD to Allure is right;
-        /// at or near 3 it's a much worse choice).
+        /// <summary> DARK monsters in our graveyard, and how many our graveyard can trim off (a Vayu with a partner
+        /// banishes 2, Plaguespreader leaving it 1, Necro Gardna banishing itself 1, a Blizzard revive target 1).
+        /// Dark Armed Dragon is stuck when the DARKs minus the trims are still above 3.
         /// </summary>
         protected static (int Darks, int Trims) DadTrimRoom(IEnumerable<int> graveIds)
         {

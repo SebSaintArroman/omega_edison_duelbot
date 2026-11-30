@@ -1,5 +1,5 @@
 using BotTest.Game.AI.Brains;
-using BotTest.Web;
+using BotTest.Decks;
 using DuelSim.Data;
 using DuelSim.Engine;
 using DuelSim.Match;
@@ -22,7 +22,8 @@ public static class Program
                          [--seed N] [--keep-duels]
                                        tune the base deck's parameters: <name>-1 = champion, <name>-2 = challenger
           DuelSim run ... [--tuning-a FILE] [--tuning-b FILE]   (each side's own tuning values: bot-tuning.txt format, only the numbers it changes)
-          DuelSim tuning [--list [FILE.json]]   tidy bot-tuning*.txt; --list: every tunable with its range and step (default tuning/params.json)
+          DuelSim tuning [--list [FILE.json]]   list tunables and ranges; tidies a legacy file only when DUELBOT_TUNING selects one
+          DuelSim scoring-table FILE.csv    migrate legacy tuning into complete deck/state columns
           DuelSim params <variant>     what a tuned variant changes vs its base deck
           DuelSim list                 list the decks that have bots
           DuelSim check                load the engine, card database and scripts, and report versions
@@ -42,7 +43,6 @@ public static class Program
             if (Tuning.BrainParams.FindBrain(d.Factory()) is { } brain)
                 if (brain is BotTest.Game.AI.Brains.DeckBotBrain deckBrain) deckBrain.ApplyTuning(); else BotTest.Game.AI.Brains.Tuning.ApplyTo(brain);
         BotTest.Game.AI.Brains.RuleGates.DefaultCost("deck.heavy-storm"); // lists every rule's hold cost
-        _ = BotTest.Game.AI.Brains.DeckExplosiveness.ByType.Count; // and every deck type's explosiveness
     }
 
     /// <summary>
@@ -91,15 +91,15 @@ public static class Program
     {
         var paths = SimPaths.Discover();
         var console = Console.Out;
-        BotTest.Game.AI.Brains.Tuning.EnsureLoaded(); // bot-tuning.txt: every weight and threshold, before any bot or search reads one
+        BotTest.Game.AI.Brains.Tuning.EnsureLoaded();
         if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
         {
             console.WriteLine(Usage);
             return 0;
         }
-        // No dead-time search (user, 2026-11-11: given up on; it never matched the board the turn started from): the turn-start
-        // search (4 s in total on the first decision of each turn) prepares the turn, in DuelSim as live.
-        // --dead-time MS brings back a simulated once-per-turn dead-time search for testing.
+        // No dead-time search: the turn-start search (4 s in total on the first decision of each turn) prepares the
+        // turn, in DuelSim as live. --dead-time MS brings back a simulated once-per-turn dead-time search for
+        // testing.
         BotTest.Game.AI.Brains.DeckBotBrain.DeadTimePlanning = false;
         BotTest.Game.AI.Brains.DeckBotBrain.SimulatedDeadTimeMs =
             int.TryParse(Option2(args, "--dead-time", ""), out int deadMs) && deadMs >= 0 ? deadMs : 0;
@@ -189,10 +189,9 @@ public static class Program
                     if (c.RealDefense >= 1500 && c.RealDefense > c.Attack) return 0.4; // wall
                     return 0.1;
                 }
-                // Input: the downloaded lists (an array; main / extra as id arrays), or the bot's data file itself (an object
-                // with "decks"; main / extra as {id: count}), so the data can be rebuilt and extended without the download.
-                // --with-bots adds every Master Duel bot list (user, 2026-11-10: "add all the bot lists to the central list of
-                // decks ... don't remove the existing ones": their lists aren't standard, and the bots should meet many lists).
+                // Input: the downloaded lists (an array; main / extra as id arrays), or the bot's data file itself
+                // (an object with "decks"; main / extra as {id: count}), so the data can be rebuilt and extended
+                // without the download. --with-bots adds every Master Duel bot list.
                 var sources = new List<(string Type, int Id, int Placement, List<int> Main, List<int> Extra)>();
                 static List<int> Ids(System.Text.Json.JsonElement deck, string section)
                 {
@@ -219,9 +218,10 @@ public static class Program
                     {
                         ["Vayu"] = "Vayu Turbo", ["MachinaControl"] = "Machina Control", ["MachinaJinzo"] = "Machina Jinzo",
                         ["HeroFrog"] = "Hero Frog", ["Blackwing"] = "Blackwing", ["GladiatorControl"] = "Gladiator Beast",
-                        // A Blackwing variant leaning into Vayu (user, 2026-11-10: "basically it's blackwings"): predicted as Blackwing.
+                        // A Blackwing variant leaning into Vayu: predicted as Blackwing.
                         ["BlackwingHybrid"] = "Blackwing",
-                        // Not Machina Control: a Jinzo / Dark Armed Dragon push deck (user, 2026-11-10), its own type for the predictor.
+                        // Not Machina Control: a Jinzo / Dark Armed Dragon push deck, its own type for the
+                        // predictor.
                     };
                     var scriptStore = new ScriptStore(paths.Scripts, paths.CustomScripts);
                     int botId = 900000;
@@ -338,9 +338,11 @@ public static class Program
                 foreach (var name in args.Skip(1).Where(a => !a.StartsWith("--")))
                 {
                     // A card id instead of a deck name: just that card.
-                    var ids = int.TryParse(name, out int single)
+                    var definition = int.TryParse(name, out int single) ? null : MatchRunner.FindDeck("MasterDuel", name);
+                    using var scoring = definition == null ? default : ScoringTable.Use(definition.DeckId);
+                    var ids = definition == null
                         ? new[] { single }
-                        : DeckCode.Decode(name, MatchRunner.FindDeck("MasterDuel", name).Factory().DeckHash, sc, ss) is var list
+                        : DeckCode.Decode(name, definition.Factory().DeckHash, sc, ss) is var list
                             ? list.Main.Concat(list.Extra).ToArray() : Array.Empty<int>();
                     console.WriteLine($"=== {name} ===");
                     console.WriteLine($"{"card",-42} {"ATK",5} {"held",5} {"field",5} {"grave",5}  {"tapered",7} {"corr",4} {"on field adds",13}  why (on the field)");
@@ -431,8 +433,16 @@ public static class Program
                     FocusRoots: args.Contains("--focus") ? Option2(args, "--focus", "").Split(',') : null,
                     FocusLines: int.Parse(Option2(args, "--focus-lines", "200")));
                 // The deck brain's own goals and card values, as in a real search.
-                var deckBrain = Tuning.BrainParams.FindBrain(MatchRunner.FindDeck("MasterDuel", benchDeck).Factory()) as BotTest.Game.AI.Brains.DeckBotBrain;
                 var benchDef = MatchRunner.FindDeck("MasterDuel", benchDeck);
+                var deckBrain = Tuning.BrainParams.FindBrain(benchDef.Factory()) as DeckBotBrain;
+                using var scoring = ScoringTable.Use(benchDef.DeckId);
+                string stateName = Option2(args, "--state", view.StrategicState.ToString());
+                if (!Enum.TryParse(stateName, ignoreCase: true, out TagRules.BotStrategicState benchState) || !Enum.IsDefined(benchState))
+                {
+                    console.WriteLine($"Unknown strategic state '{stateName}'.");
+                    return 1;
+                }
+                using var strategicState = StateTuning.Use(benchState);
                 Func<BotTest.Game.AI.Search.SearchBrain>? brains = deckBrain == null ? null
                     : () => new BotTest.Game.AI.Search.SearchBrain(deckBrain, benchDef.DeckName, benchDef.Factory().DeckHash, !args.Contains("--no-brain"));
                 var evaluator = new BoardEvaluator(new CardValues(view.OwnGrave, view.EnemyGrave),
@@ -469,7 +479,7 @@ public static class Program
                 }
                 var tree = new BotTest.Game.AI.Search.MctsTree { Label = "bench" };
                 BotTest.Game.AI.Search.Mcts NewSearch() => new(view, tree, tree.Root, root, null, Array.Empty<int>(), settings, evaluator, brains)
-                    { Suggestions = deckBrain == null ? null : deckBrain.PlanSuggestions, UsedEffects = usedEffects };
+                    { Suggestions = deckBrain == null ? null : deckBrain.PlanSuggestions, UsedEffects = usedEffects, State = benchState };
                 int repeat = int.Parse(Option2(args, "--repeat", "1"));
                 for (int r = 1; r < repeat; r++)
                 {
@@ -549,13 +559,42 @@ public static class Program
                 return 0;
             }
 
+            case "scoring-table":
+            {
+                if (args.Length != 2)
+                {
+                    console.WriteLine("Usage: DuelSim scoring-table FILE.csv");
+                    return 1;
+                }
+                var snapshots = new Dictionary<string, Dictionary<string, double>>(StringComparer.Ordinal);
+                TuningProfile.Use(new TuningProfile("legacy migration", new(StringComparer.Ordinal)));
+                foreach (var definition in DeckCatalog.Definitions)
+                {
+                    var brain = (DeckBotBrain)Tuning.BrainParams.FindBrain(definition.Factory())!;
+                    var values = new Dictionary<string, double>(StringComparer.Ordinal);
+                    brain.CaptureTuning(values);
+                    foreach (var (key, number) in BotTest.Game.AI.Brains.Tuning.Statics())
+                    {
+                        values[key] = Convert.ToDouble(number.BaseValue);
+                        foreach (var state in StateTuning.States)
+                            values[StateTuning.Key(key, state)] = Convert.ToDouble(number.ValueInState(state));
+                    }
+                    snapshots.Add(definition.DeckId, values);
+                }
+                using var stream = new FileStream(args[1], FileMode.CreateNew);
+                using var writer = new StreamWriter(stream);
+                ScoringTable.Write(writer, snapshots);
+                console.WriteLine($"Wrote scoring table for {snapshots.Count} decks.");
+                return 0;
+            }
+
             case "tuning":
             {
-                // DuelSim tuning: lists every tunable number in bot-tuning.txt (the static ones, each deck brain's own, every rule's
-                // hold cost); numbers already in the file keep their values. Run it after adding numbers to the code.
+                // Register the tunable schema before exporting it or tidying an explicitly selected legacy file.
                 RegisterAllTunables();
                 BotTest.Game.AI.Brains.Tuning.Tidy();
-                console.WriteLine($"tuning file: {BotTest.Game.AI.Brains.Tuning.FilePath}");
+                if (BotTest.Game.AI.Brains.Tuning.FilePath is { } legacy)
+                    console.WriteLine($"legacy tuning file: {legacy}");
                 // --list FILE: every tunable number for self-play tuning (key, kind, value, range, step), as JSON.
                 if (args.Contains("--list"))
                 {

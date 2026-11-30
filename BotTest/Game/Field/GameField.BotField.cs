@@ -331,23 +331,6 @@ namespace BotTest.Game.Field
             return handCards.Any(card => card.ID == cardId);
         }
 
-        /// <summary>
-        /// Checks if there is a card with the specified id in the bot's monster zone
-        /// </summary>
-        /// <param name="attribute">Card ID to check (e.g., card.ID.IsCode(id))</param>
-        /// <returns>True if a card with the specified card id is found in the bot's monster zone</returns>
-        public async Task<bool> HasCardInBotMonsterZone(int cardId)
-        {
-            var monsterCards = await GetCardsInLocation(CardLocation.MonsterZone);
-            return monsterCards.Any(card => card.IsCode(cardId));
-        }
-
-        public async Task<bool> HasCardInBotSpellZone(int cardId)
-        {
-            var spellTrapCards = await GetCardsInLocation(CardLocation.SpellZone);
-            return spellTrapCards.Any(card => card.IsCode(cardId));
-        }
-
         public byte[] FilterSelectableCardsById(SelectCardData selectCardData, int cardId)
         {
             ConsoleUtils.PrintColored("[override][OnSelectCard] - FilterSelectableCardsById");

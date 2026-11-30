@@ -8,16 +8,15 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Staple spells that deal with a monster, shared by every deck (user, 2026-11-13: "move this to generic brain, it's a
-    /// staple"; round-robin 36, 47). Deck brains call <see cref="TryMonsterStaplesAsync"/> after their own rules for these
-    /// cards (Hero Frog Monarchs keeps its Monarch-tribute uses of Brain Control first).
+    /// <summary> Staple spells that deal with a monster, shared by every deck. Deck brains call <see
+    /// cref="TryMonsterStaplesAsync"/> after their own rules for these cards (Hero Frog Monarchs keeps its
+    /// Monarch-tribute uses of Brain Control first).
     /// </summary>
     public abstract partial class DeckBotBrain
     {
 
-        // "When this card is destroyed" (any way, not only by battle): Card Trooper's draw. Destroying it by card effect
-        // gives them its payoff (user, 2026-11-13: "just don't use it on card trooper please lol").
+        // "When this card is destroyed" (any way, not only by battle): Card Trooper's draw. Destroying it by card
+        // effect gives them its payoff.
         private static readonly System.Text.RegularExpressions.Regex DestroyedAnyWayPayoffText = new(
             @"(when|if) this card is destroyed(,|\s+and sent)(?![^.]*by battle)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -32,10 +31,9 @@ namespace BotTest.Game.AI.Brains
             return null;
         }
 
-        /// <summary>
-        /// Smashing Ground destroys their face-up monster with the highest DEF. Used when that monster is a big threat (IsBigThreatAsync),
-        /// or Dupe Frog, whose lock it breaks (user, 2026-11-13). Never on a monster that pays off whenever it's destroyed (Card
-        /// Trooper's draw).
+        /// <summary> Smashing Ground destroys their face-up monster with the highest DEF. Used when that monster is
+        /// a big threat (IsBigThreatAsync), or Dupe Frog, whose lock it breaks. Never on a monster that pays off
+        /// whenever it's destroyed (Card Trooper's draw).
         /// </summary>
         private async Task<IdleCmdResponse?> TrySmashingGroundAsync(DecisionContext<IdleCmdData> context)
         {
@@ -58,10 +56,8 @@ namespace BotTest.Game.AI.Brains
             return smash.MainActivateFromIndex();
         }
 
-        /// <summary>
-        /// Whether Smashing Ground is worth it now, and why (null reason: no face-up monster of theirs). Not worth it on a monster that
-        /// pays off whenever it's destroyed, nor on one that isn't a big threat (user, 2026-11-26: "waste of smashing ground - it should
-        /// only be used when I have a threat").
+        /// <summary> Whether Smashing Ground is worth it now, and why (null reason: no face-up monster of theirs).
+        /// Not worth it on a monster that pays off whenever it's destroyed, nor on one that isn't a big threat.
         /// </summary>
         private async Task<(bool Use, string? Why)> SmashingGroundVerdictAsync(DecisionContext<IdleCmdData> context)
         {
@@ -73,9 +69,10 @@ namespace BotTest.Game.AI.Brains
             if (await CardDatabase.GetAsync(hit.ID) is DBCardInfo info && DestroyedAnyWayPayoffText.IsMatch(info.CardText ?? ""))
                 return (false, $"their highest DEF is {CardNames.Get(hit.ID)}, which pays off whenever it's destroyed");
             bool locks = await TextMatchesAsync(hit.ID, AttackLockText);
-            // A threat by the bot's usual test (IsBigThreatAsync: the Threat tag, ATK over our bar, Extra Deck, a bouncer, beats a monster of
-            // ours worth keeping, a strong effect), not "we can't attack over it": with no monster of ours, that's every monster (user,
-            // 2026-11-26). A lock (Dupe Frog) still counts: it forces our attacks onto it (user, 2026-11-13).
+            // A threat by the bot's usual test (IsBigThreatAsync: the Threat tag, ATK over our bar, Extra Deck, a
+            // bouncer, beats a monster of ours worth keeping, a strong effect), not "we can't attack over it": with
+            // no monster of ours, that's every monster. A lock (Dupe Frog) still counts: it forces our attacks onto
+            // it.
             if (!locks && !await IsBigThreatAsync(hit))
                 return (false, $"no threat: their highest DEF, {CardNames.Get(hit.ID)} ({hit.GetRealPower()}), isn't a big threat");
             return (true, $"{CardNames.Get(hit.ID)} ({hit.GetRealPower()}, highest DEF {topDef}): " +
@@ -83,12 +80,12 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
-        /// Smashing Ground's hold whatever the brain chose (its flow can pick a play before it reaches the staples; seen 2026-11-26: the
-        /// brain set Ryko, the search fired Smashing Ground on Versago with no hold). Not when its flow already recorded it.
+        /// Smashing Ground's hold whatever the brain chose (its flow can pick a play before it reaches
+        /// the staples). Not when its flow already recorded it.
         /// </summary>
         private async Task HoldSmashingGroundAsync(DecisionContext<IdleCmdData> context)
         {
-            if (!TryGetActivable(context.StateData, SmashingGround, out _) || _holds.Any(h => h.Rule == DeckRules.SmashingGround))
+            if (!TryGetActivable(context.StateData, SmashingGround, out _) || Holds.Any(h => h.Rule == DeckRules.SmashingGround))
                 return;
             if (await SmashingGroundVerdictAsync(context) is (false, string why))
             {
@@ -98,9 +95,8 @@ namespace BotTest.Game.AI.Brains
             }
         }
 
-        /// <summary>
-        /// Brain Control (pay 800 LP: take a face-up monster of theirs that can be Normal Summoned until the End Phase).
-        /// Worth the card when the monster then (round-robin 36):
+        /// <summary> Brain Control (pay 800 LP: take a face-up monster of theirs that can be Normal Summoned until
+        /// the End Phase). Worth the card when the monster then:
         ///  1. makes lethal with our attackers;
         ///  2. becomes tribute for a Level 5-6 in hand, or synchro material with our face-up tuner (they lose it for good);
         ///  3. destroys another of their monsters in battle that none of ours beats.

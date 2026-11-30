@@ -29,7 +29,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
     /// </summary>
     public sealed class MachinaBotBrain : DeckBotBrain
     {
-        // ------------------------------------------------------------------ tunable numbers (bot-tuning-Machina.txt, user 2026-11-16)
+        // ------------------------------------------------------------------ tunable numbers
 
         [Tunable("The search's value for Jinzo in our graveyard (Machina Jinzo list: Jinzo - Returner revives it), card units.")]
         public static readonly Tuned<double> GraveJinzoValue = new(0.4);
@@ -42,17 +42,15 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         [Tunable("Machina Fortress destroyed by battle: what it gains, the killer's threat + this share of its own (it comes back).")]
         public static readonly Tuned<double> FortressDeathOwnShare = new(0.5);
 
-        // XX-Saber Gottoms is in the Extra Deck for one card: Tytannial, Princess of Camellias (user, 2026-11-10: "it should only go
-        // for gottoms if the opponent has tytannial on the field, that's the only reason it's in there"; then: "this isn't a hard
-        // rule ... just make them strong suggestions"). The brain doesn't summon it otherwise; a planner line that does pays the
-        // suggestion cost, and the play search may still pick it when it clearly wins.
-        // Whether Future Fusion would be a finishing push at the last main-phase decision (for the planner's suggestion cost).
+        // XX-Saber Gottoms is in the Extra Deck for one card: Tytannial, Princess of Camellias. The brain doesn't
+        // summon it otherwise; a planner line that does pays the suggestion cost, and the play search may still
+        // pick it when it clearly wins. Whether Future Fusion would be a finishing push at the last main-phase
+        // decision (for the planner's suggestion cost).
         private bool _futureFusionFinishes;
 
         private bool TytannialOut => OpponentMonsters.Any(m => m.IsFaceup() && m.IsCode(CardId.FairyCheerGirl));
 
-        // Or to get over a monster none of ours beats, that Gottoms' 3100 does (user, 2026-11-10: "you could pick gottoms for
-        // example to get over a monster with between 2600-3000 atk").
+        // Or to get over a monster none of ours beats, that Gottoms' 3100 does.
         private bool GottomsGetsOver(IEnumerable<DynamicCard> ours) =>
             OpponentMonsters.Any(m => m.IsFaceup() && m.GetRealPower() is >= 2600 and < 3100 &&
                                       !ours.Any(own => own.IsFaceup() && own.IsAttack() && own.Attack > m.GetRealPower()));
@@ -180,33 +178,29 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             // Holding a single set back for Heavy Storm lost in both rounds it was tested (fired vs skipped: -3.5 points
             // over 2,500 duels, -4.2 over 2,000): off. (The many-sets Storm hold was neutral: -1.1, +1.4; it stays.)
             Rules.Set(DeckRules.HoldSetForStorm, 0);
-            // Setting Jinzo - Returner is a weak play: only now and then (user, 2026-11-10).
+            // Setting Jinzo - Returner is a weak play: only now and then.
             Rules.Set(MachinaRules.ReturnerSet, 0.3);
         }
 
-        // Round 1 (2026-11-09, 2,500 duels, v0): hold-for-bigger-attacker (+11.4 points fired vs skipped), compulsory-on-
-        // attack (+3.4) and lyla-destroy (+2.4) graduated to always firing.
-        // Round 2 (2026-11-09, 2,000 duels, v2): graduated to always firing: fortress-banish-risk (+9.2), trap-dustshoot
-        // (+8.2), cheap-into-face-down (+5.7), weak-dont-attack-directly (+3.0; +0.1 in round 1), crash-for-battle-payoff
-        // (+1.7); chain-bait neutral (-1.3), kept as designed.
+        // Round 1: hold-for-bigger-attacker (+11.4 points fired vs skipped), compulsory-on- attack (+3.4) and
+        // lyla-destroy (+2.4) graduated to always firing. Round 2: graduated to always firing: fortress-banish-risk
+        // (+9.2), trap-dustshoot (+8.2), cheap-into-face-down (+5.7), weak-dont-attack-directly (+3.0; +0.1 in
+        // round 1), crash-for-battle-payoff (+1.7); chain-bait neutral (-1.3), kept as designed.
         private static readonly string[] ExplorationRules = Array.Empty<string>();
 
         /// <summary>Fire rate of the rules under test (see ExplorationRules).</summary>
         [Tunable("Fire rate of the rules under test (see ExplorationRules).")]
         private static readonly Tuned<double> ExplorationRate = new(0.75);
 
-        // Version history (DuelSim records it per duel): 1 = 2026-11-09 first versioned build (after the 2,000-duel rerun
-        // batch: exploration rules, Phoenix / Gearframe / Catastor / Crow / Gorz fixes, side-aware planned targets).
-        // 2 = round 1 tuning. 3 = round 2 tuning (above). 4 = user's notes: Fortress from hand always
-        // discards itself, Gearframe Normal Summoned before Fortress, Ryko's flip not on our own card; shared: floaters attacked.
-        public override int BrainVersion => 14; // v14: turn-start searches send their lines to moves short of them; replays draw the real cards (pre-errata ids); borrowed monsters may change position in the lines (shared). v13: Returners target different Jinzos; Future Fusion's wipe costs our turn-end field (this turn and next). v12: DAD effect with spare DARKs (main phase + priority window); Returner crash/set rules. v11: Jinzo - Returner a value set with a Jinzo in the GY; traps negated under Jinzo (shared)
+        // Recorded in duel results to identify the strategy version.
+        public override int BrainVersion => 14;
 
         /// <summary>
         /// Play search setup: Machina Fortress in hand with other Machines to discard for it (8+ Levels in all) comes out
         /// next turn.
         /// </summary>
-        // The MCTS's card values for this deck (user, 2026-11-11): a Fortress in the graveyard comes back (discarding, or Force),
-        // and in the Jinzo list a Jinzo in the graveyard is what Jinzo - Returner revives.
+        // The MCTS's card values for this deck: a Fortress in the graveyard comes back (discarding, or Force), and
+        // in the Jinzo list a Jinzo in the graveyard is what Jinzo - Returner revives.
         internal override double SearchCardBonus(int code, BotTest.Game.AI.Brains.CardPlace place) =>
             place != BotTest.Game.AI.Brains.CardPlace.Grave ? 0
             : Variant == MachinaVariant.Jinzo && Search.SearchHost.Is(code, CardId.Jinzo) ? GraveJinzoValue
@@ -224,11 +218,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
 
         protected override bool HandlesStapleChains => true;
         protected override bool HandlesStapleIdle => true;
-        // Jinzo - Returner set with a Jinzo in the graveyard: destroyed, it revives that Jinzo (user, 2026-11-10: setting it
-        // beat summoning it face-up; it isn't a blocker, it's the Jinzo engine). Without a Jinzo there, it's only a 1400 wall.
-        // Also with a Jinzo in hand: the set Returner is its tribute next turn (and, tributed, revives a Jinzo from the GY).
-        // Not a strong play (user, 2026-11-10: "setting it isn't very strong so don't do that much"): rolled once per turn
-        // at the ReturnerSet rule's chance (set low in the constructor).
+        // Jinzo - Returner set with a Jinzo in the graveyard: destroyed, it revives that Jinzo. Without a Jinzo
+        // there, it's only a 1400 wall. Also with a Jinzo in hand: the set Returner is its tribute next turn (and,
+        // tributed, revives a Jinzo from the GY). Not a strong play: rolled once per turn at the ReturnerSet rule's
+        // chance (set low in the constructor).
         protected override int[] ValueSetIds => (_lastGraveJinzos > 0 || _jinzoInHand) && ReturnerSetRolled() ? ValueSetsWithReturner : ValueSets;
 
         private int _returnerSetTurn = -1;
@@ -253,11 +246,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
 
         // ------------------------------------------------------------------ Future Fusion's wipe (MachinaJinzo)
 
-        /// <summary>Machina Jinzo only: MST may target our own Future Fusion in the Draw Phase (user, 2026-11-24). No other deck.</summary>
+        /// <summary>Machina Jinzo only: MST may target our own Future Fusion in the Draw Phase. No other
+        /// deck.</summary>
         internal override bool SearchMstOwnFutureFusion => Variant == MachinaVariant.Jinzo;
 
-        /// <summary>A deck send of a Jinzo card (Armageddon Knight, Dark Grepher): Jinzo - Returner when a Jinzo is in our graveyard (it revives
-        /// that Jinzo), else Jinzo (Returner's revive target later). User, 2026-11-27.</summary>
+        /// <summary>A deck send of a Jinzo card (Armageddon Knight, Dark Grepher): Jinzo - Returner when a Jinzo is
+        /// in our graveyard (it revives that Jinzo), else Jinzo (Returner's revive target later).</summary>
         private static int[] JinzoSendOrder(bool jinzoInGrave) =>
             jinzoInGrave ? new[] { CardId.JinzoReturner, CardId.Jinzo } : new[] { CardId.Jinzo, CardId.JinzoReturner };
 
@@ -274,8 +268,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         private int _futureFusionTurn = -1;
         private int _futureFusionNoted = -1;
 
-        /// <summary>Our face-up Future Fusion: remember the turn it turned up (its activation), and on our next turn note that everything
-        /// on our field is lost at the Standby Phase after it (user, 2026-11-24).</summary>
+        /// <summary>Our face-up Future Fusion: remember the turn it turned up (its activation), and on our next
+        /// turn note that everything on our field is lost at the Standby Phase after it.</summary>
         private async Task TrackFutureFusionAsync(DecisionContext<IdleCmdData> context, int turn)
         {
             if (Variant != MachinaVariant.Jinzo)
@@ -296,11 +290,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             }
         }
 
-        /// <summary>
-        /// MachinaJinzo: Future Fusion's second Standby Phase summons Chimeratech Overdragon, which sends all our other cards to the graveyard
-        /// (user, 2026-11-24). On the turn it's activated, and on our next turn (when the wipe is still to come), every card on our field
-        /// as the turn ends is lost, each costing its value by the board scorer (user: "cost them as their value by the card scorer");
-        /// Future Fusion itself doesn't count. Only while it's still on our field.
+        /// <summary> MachinaJinzo: Future Fusion's second Standby Phase summons Chimeratech Overdragon, which sends
+        /// all our other cards to the graveyard. On the turn it's activated, and on our next turn (when the wipe is
+        /// still to come), every card on our field as the turn ends is lost, each costing its value by the board
+        /// scorer; Future Fusion itself doesn't count. Only while it's still on our field.
         /// </summary>
         internal override Func<int, bool>? SearchFieldLostAfterTurn(DuelSim.Engine.SideSummary ownAtTurnEnd, IReadOnlyCollection<int> activatedThisTurn)
         {
@@ -337,14 +330,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             OpponentMemory.Observe(enemyMonsters);
             await RefreshRewardOnDestroyAsync(enemyMonsters);
 
-            // Future Fusion stays in the deck brains, staple or not: each deck plays it its own way (user, 2026-11-12: "other
-            // decks will use future fusion very differently ... it should live exclusively in the deck brains").
-            // Future Fusion: a finishing move only (user, 2026-11-10). Its first Standby Phase sends every Jinzo / Returner and
-            // a Fortress or two to the graveyard for a huge push; its second summons Chimeratech Overdragon, which sends all our
-            // other cards (and so itself) to the graveyard. So only when the push over the next two turns should end the game:
-            // their life points within reach, or their board and hand nearly empty. Otherwise it's held (the search may still).
-            // No Jinzo - Returner left in the deck: Future Fusion is never activated (user, 2026-11-24), the search included
-            // (DeckIdleMoveAllowedAsync below).
+            // Future Fusion stays in the deck brains, staple or not: each deck plays it its own way. Future Fusion:
+            // a finishing move only. Its first Standby Phase sends every Jinzo / Returner and a Fortress or two to
+            // the graveyard for a huge push; its second summons Chimeratech Overdragon, which sends all our other
+            // cards (and so itself) to the graveyard. So only when the push over the next two turns should end the
+            // game: their life points within reach, or their board and hand nearly empty. Otherwise it's held (the
+            // search may still). No Jinzo - Returner left in the deck: Future Fusion is never activated, the search
+            // included (DeckIdleMoveAllowedAsync below).
             if (TryGetActivable(state, CardId.FutureFusion, out _) && !await ReturnerLeftInDeckAsync(context.Bot))
             {
                 Note(context, "Future Fusion held: no Jinzo - Returner left in the deck");
@@ -358,8 +350,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 string? finish = oppLp <= 4000 ? $"their {oppLp} LP are within a two-turn push"
                     : theirField <= 1 && theirHand <= 2 ? $"they're nearly out of cards ({theirField} on the field, {theirHand} in hand)"
                     : null;
-                // Main Phase 1 only: its materials land in the graveyard at once, and only this turn's Battle Phase uses them before
-                // their turn (user, 2026-11-12: "no point activating future fusion in mp2 ever - use it in mp1").
+                // Main Phase 1 only: its materials land in the graveyard at once, and only this turn's Battle Phase
+                // uses them before their turn.
                 if ((DuelPhase)context.Header.CurrentPhase != DuelPhase.Main1)
                     finish = null;
                 _futureFusionFinishes = finish != null;
@@ -393,8 +385,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             // 1. Free card advantage (Charge of the Light Brigade: shared).
             if (await TryFreeCardAdvantageAsync(context, state) is IdleCmdResponse free) return Played(free);
 
-            // 1b. Dark Armed Dragon's effect: banish a spare DARK from the graveyard, destroy one of their cards. Always with a
-            // spare one (user, 2026-11-10: "this should always be used really if you have any expendable darks in grave").
+            // 1b. Dark Armed Dragon's effect: banish a spare DARK from the graveyard, destroy one of their cards.
+            // Always with a spare one.
             if (TryGetActivable(state, CardId.DarkArmedDragon, out var dadEffect) &&
                 dadEffect.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&
                 await DadSpareWhyAsync() is string dadWhy && Rule(MachinaRules.DadEffect))
@@ -414,7 +406,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             if (await TryBackrowRemovalAsync(context, state, enemySpells.Count,
                     botSpells.Count(card => card.ID > 0 && !card.IsCode(CardId.HeavyStorm))) is IdleCmdResponse backrow)
                 return Played(backrow);
-            // Shared monster staples (Smashing Ground, Brain Control; round-robin 36, 47).
+            // Shared monster staples (Smashing Ground, Brain Control).
             if (await TryMonsterStaplesAsync(context) is IdleCmdResponse monsterStaple)
                 return Played(monsterStaple);
 
@@ -536,11 +528,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 return null;
             }
 
-            // Gearframe first when the Normal Summon is free: it searches another Fortress (or Force), which the Fortress
-            // can then discard, instead of Gearframe itself being discarded (user rule, 2026-11-09). Fortress still comes
-            // this turn, after it.
-            // Registers a hold, so a search line summoning Fortress first pays for it (2026-11-24: without one the search replaced
-            // the brain's Gearframe with a Fortress first, 0.34 card units better, discarding Jinzo - Returner).
+            // Gearframe first when the Normal Summon is free: it searches another Fortress (or Force), which the
+            // Fortress can then discard, instead of Gearframe itself being discarded. Fortress still comes this
+            // turn, after it. Registers a hold, so a search line summoning Fortress first pays for it.
             if (!NormalSummonUsed(context.Header) && TryGetSummonable(state, CardId.MachinaGearframe, out _) && Rule(MachinaRules.GearframeBeforeFortress))
             {
                 Note(context, "Machina Fortress waits: Normal Summon Gearframe first (it searches; then Fortress discards the search)");
@@ -559,8 +549,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             {
                 var self = fromHand[0];
                 var others = handMachines.Where(card => card.CurrentCoordinates.Sequence != self.CurrentCoordinates.Sequence).ToList();
-                // Any other Machine first, then Machina Force, Gearframe last (user, 2026-11-12: "any other machine discard
-                // would've been better than force ... except gearframe, force was preferable to gearframe").
+                // Any other Machine first, then Machina Force, Gearframe last.
                 var cheap = others.Where(card => !card.IsCode(CardId.MachinaForce) && !card.IsCode(CardId.MachinaGearframe))
                     .OrderBy(card => JinzoSetUp(card, jinzoInGrave) != null ? -1 : StaplePriorityIndex(FortressFodder, card)).FirstOrDefault();
                 var gearframe = others.FirstOrDefault(card => card.IsCode(CardId.MachinaGearframe));
@@ -590,8 +579,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             var bigger = enemyMonsters.Where(card => card.IsFaceup() && card.IsAttack() && card.Attack >= 2500 && !BouncesAttacker(card) &&
                                                      !DestroysAttributeInBattle(card.ID, FortressAttribute))
                 .OrderByDescending(card => card.Attack).FirstOrDefault();
-            // Only when it can crash this turn: in Main Phase 2 the "answer" was a summon that never attacked (2026-11-17, the free Gearframe
-            // attack: every Battle Phase line then summoned Fortress in Main Phase 2 for a crash it couldn't make, and looked worse for it).
+            // Only when it can crash this turn: in Main Phase 2 the "answer" was a summon that never attacked.
             bool crashThisTurn = (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase && context.Header.CurrentTurn > 1;
             string? answer = bigger.ID > 0 && crashThisTurn
                 ? $"it crashes into {CardNames.Get(bigger.ID)} ({bigger.Attack}) and its trigger destroys it"
@@ -611,27 +599,25 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             if (canAttackNow && noAttackerOfOurs && pressure.ID > 0 && await TheirClockOnUsAsync() != BoardAssessment.NoClock &&
                 Rule(MachinaRules.FortressForPressure))
                 developing = $"they have pressure on us ({CardNames.Get(pressure.ID)} {pressure.Attack}) and our turn would only be a flip set: Fortress answers it this turn";
-            // "No attacker out" is a Main Phase 1 reason: there Fortress develops and attacks. A Main Phase 2 summon (Fortress,
-            // Vayu, any spend) is a bad idea in most scenarios (user, 2026-11-13, said several times): the only time is a
-            // high chance we die next turn, which usually only shows after the battle went wrong. Otherwise the usual spend
+            // "No attacker out" is a Main Phase 1 reason: there Fortress develops and attacks. A Main Phase 2
+            // summon (Fortress, Vayu, any spend) is a bad idea in most scenarios: the only time is a high chance we
+            // die next turn, which usually only shows after the battle went wrong. Otherwise the usual spend
             // weighing decides (it already discounts a summon that can't attack this turn).
             else if (noAttackerOfOurs && ((DuelPhase)context.Header.CurrentPhase != DuelPhase.Main2 || await WeLoseNextTurnAsync()) &&
                      Rule(MachinaRules.FortressWhenNoBoard))
                 developing = (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main2
                     ? "their board is likely lethal next turn through what we have: we need the body now"
                     : "we have no attacker out: building a board beats holding";
-            // MachinaJinzo: the discard itself pays (Jinzo to the GY for Returner, or Returner reviving Jinzo): a little more
-            // ready to summon (user, 2026-11-10).
-            // Only when Fortress attacks this turn: otherwise the set-up can wait for a turn it does (user, 2026-11-12, a turn-1
-            // Fortress for it: "unnecessary to summon fortress this early - falls into the wasting resources category").
+            // MachinaJinzo: the discard itself pays (Jinzo to the GY for Returner, or Returner reviving Jinzo): a
+            // little more ready to summon. Only when Fortress attacks this turn: otherwise the set-up can wait for
+            // a turn it does.
             if (developing == null && canAttackNow && summon.CurrentCoordinates.Location == (byte)CardLocation.Hand && fodder != 0 &&
                 hand.FirstOrDefault(card => card.IsCode(fodder)) is { ID: > 0 } discard && JinzoSetUp(discard, jinzoInGrave) is string setUp)
                 developing = setUp;
-            // A costly discard (Machina Force, Gearframe, or several Machines) waits while something cheaper develops instead:
-            // Armageddon Knight's Normal Summon (free, and it sends a DARK for later; user, 2026-11-12: "summon armageddon
-            // should be used in preference of a fortress with a costly discard"), Cyber Dragon's free special summon, or a
-            // Normal Summon that beats their attacker (user, 2026-11-12: "didnt need to discard jinzo and cydra - could've just
-            // summoned cydra and attacked with it"). Not when Fortress answers a big monster, or holding loses.
+            // A costly discard (Machina Force, Gearframe, or several Machines) waits while something cheaper
+            // develops instead: Armageddon Knight's Normal Summon (free, and it sends a DARK for later), Cyber
+            // Dragon's free special summon, or a Normal Summon that beats their attacker. Not when Fortress answers
+            // a big monster, or holding loses.
             bool costlyDiscard = lastResort || fodder == CardId.MachinaForce || fodder == CardId.MachinaGearframe;
             string? cheaper = null;
             bool cheaperAnswers = false; // it beats their attacker too: as good an answer, even when we would lose otherwise
@@ -655,14 +641,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 Hold(CardId.MachinaFortress, MainAction.SpSummon, MachinaRules.KnightBeforeCostlyFortress);
                 return null;
             }
-            // A less expensive answer first (user, 2026-11-24: "there should be a 'can I answer this with a less expensive option'
-            // check here ... it should have decided that the gearframe in hand answered the board better than fortress and used that
-            // instead. when its lifepoints are high and neither person has much card advantage on the other, it should play a little
-            // more conservatively"). Seen: turn 2, 8000 LP each, 6 cards each, their board one set monster and one set card;
-            // Fortress came out discarding Jinzo - Returner when Gearframe alone handled the set monster.
-            // Not when Fortress answers a big monster by crashing, wins this turn, or holding loses. Tied to the generic Conservative
-            // strategic state (StandingState: high LP, cards even; user, 2026-11-24: "tie that conservative play to a state").
-            // Its rule fires only in the Conservative state (StateTuning: [InStates("Conservative")]): checked before the costlier tests.
+            // A less expensive answer first. Seen: turn 2, 8000 LP each, 6 cards each, their board one set monster
+            // and one set card; Fortress came out discarding Jinzo - Returner when Gearframe alone handled the set
+            // monster. Not when Fortress answers a big monster by crashing, wins this turn, or holding loses. Tied
+            // to the generic Conservative strategic state (StandingState: high LP, cards even). Its rule fires only
+            // in the Conservative state (StateTuning: [InStates("Conservative")]): checked before the costlier
+            // tests.
             if (answer == null && Rules.Probability(MachinaRules.CheaperAnswerFirst, StrategicState) >= 0.5 &&
                 CheaperAnswer(context, state, botMonsters, enemyMonsters) is string cheapAnswer &&
                 !await FortressWinsNowAsync(botMonsters, enemyMonsters) && !await WeLoseNextTurnAsync() &&
@@ -703,7 +687,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             _fortressPlan = (context.Header.CurrentTurn, summon.CurrentCoordinates.Location == (byte)CardLocation.Hand,
                 summon.CurrentCoordinates.Sequence, fodder);
             Note(context, $"special summon Machina Fortress {plan}: {why}");
-            // Summoned to crash into their monster: that attack is the plan (round-robin 1: it went into Lyla instead).
+            // Summoned to crash into their monster: that attack is the plan.
             if (answer != null && why.Contains(answer) && canAttackNow)
                 CommitAttack(context.Header.CurrentTurn, CardId.MachinaFortress, bigger, $"Machina Fortress was summoned to crash into {CardNames.Get(bigger.ID)}");
             return summon.SpecialSummon();
@@ -807,8 +791,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             }
             else if (Array.FindIndex(cards, card => card.IsCode(CardId.MachinaFortress)) is int handFortress and >= 0)
             {
-                // No plan (the summon didn't come through TryFortressAsync): a Fortress summoned from hand always discards
-                // itself + one other Machine, never several other monsters (seen 2026-11-09: three discards, no Fortress).
+                // No plan (the summon didn't come through TryFortressAsync): a Fortress summoned from hand always
+                // discards itself + one other Machine, never several other monsters.
                 Note(context, "no Fortress plan: discard a Fortress itself first");
                 picks.Add(handFortress);
             }
@@ -837,8 +821,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         /// <summary>
         /// Machina Fortress's cost as the server asks it: select/unselect, one card per prompt ("Select/unselect 1-4 for
         /// DISCARD"), not a sum selection. The same plan as OnSelectSumAsync: Fortress itself, then the planned Machine, then
-        /// the cheapest only while short; once the Levels reach 8 the prompt lets us finish (minimum 0) and we do. Seen
-        /// 2026-11-10 (and before): Peacekeeper, then Card Trooper, then Gearframe discarded, never the Fortress itself.
+        /// the cheapest only while short. Once the Levels reach 8, finish when the prompt allows zero further picks.
         /// </summary>
         public override async Task<IList<byte>?> OnSelectUnselectCardAsync(DecisionContext<SelectUnselectCardData> context, CancellationToken ct = default)
         {
@@ -916,11 +899,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 return (null, false);
             var setters = (state.MonsterSetableCards ?? Array.Empty<DynamicCard>())
                 .Where(card => card.IsCode(CardId.SuperNimbleMegaHamster, CardId.RykoLightswornHunter)).ToList();
-            // Hamster's flip is a Special Summon: worth nothing while Kristya (or any lock) is up (user, 2026-11-13).
+            // Hamster's flip is a Special Summon: worth nothing while Kristya (or any lock) is up.
             if (SpecialSummonLockedBy is string lockedBy && setters.RemoveAll(card => card.IsCode(CardId.SuperNimbleMegaHamster)) > 0)
                 Note(context, $"not Super-Nimble Mega Hamster: its flip summons, and {lockedBy} stops Special Summons");
-            // Not our Ryko into a face-down that may be theirs: it flips first and destroys ours (user, 2026-11-13).
-            // (The same bar as playing around Ryko: LikelyRyko.)
+            // Not our Ryko into a face-down that may be theirs: it flips first and destroys ours. (The same bar as
+            // playing around Ryko: LikelyRyko.)
             var maybeRyko = enemyMonsters.FirstOrDefault(card => !card.IsFaceup() && card.CurrentCoordinates.Location != 0 && LikelyRyko(card));
             if (maybeRyko.CurrentCoordinates.Location != 0 && setters.RemoveAll(card => card.IsCode(CardId.RykoLightswornHunter)) > 0)
             {
@@ -1157,9 +1140,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             var unions = (state.ActivableCards ?? Array.Empty<DynamicCard>())
                 .Where(card => card.IsCode(CardId.MachinaGearframe, CardId.MachinaPeacekeeper) &&
                                card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone).ToList();
-            // Our face-up Cyber Phoenix negates the effects of spells/traps that target a Machine, the union's equip
-            // included (user, 2026-11-13: "never equip gearframe while you have cyber phoenix on field"). An equipped union
-            // comes off instead: back as a monster it can attack, where equipped it does nothing.
+            // Our face-up Cyber Phoenix negates the effects of spells/traps that target a Machine, the union's
+            // equip included. An equipped union comes off instead: back as a monster it can attack, where equipped
+            // it does nothing.
             var phoenix = botMonsters.FirstOrDefault(card => card.IsFaceup() && card.IsCode(CardId.CyberPhoenix));
             if (phoenix.ID > 0)
             {
@@ -1182,9 +1165,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             }
             foreach (var union in unions)
             {
-                // Not a monster that wants to die (Cyber Phoenix draws, Peacekeeper searches, a battle-death payoff):
-                // protecting it only stops its payoff (user, 2026-11-13: "it's useless protecting an expendable card which
-                // you want to get destroyed!").
+                // Not a monster that wants to die (Cyber Phoenix draws, Peacekeeper searches, a battle-death
+                // payoff): protecting it only stops its payoff.
                 var host = botMonsters
                     .Where(card => card.ID > 0 && card.IsFaceup() && IsMachine(card) && card.CurrentCoordinates.Sequence != union.CurrentCoordinates.Sequence &&
                                    !card.IsCode(CardId.MachinaFortress, CardId.MachinaGearframe, CardId.MachinaPeacekeeper) &&
@@ -1194,9 +1176,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 double threat = 0; // the chance the protection matters (0: a non-protection reason)
                 var without = botMonsters.Where(card => card.CurrentCoordinates.Sequence != union.CurrentCoordinates.Sequence).ToList();
                 bool hasHost = host.ID > 0;
-                // The Cyber Dragon safety equip waits for Main Phase 2 when there's a battle ahead: Chimeratech comes on their
-                // turn, and both attack first (user, 2026-11-12: "could've done that equip in mp2, and then you would've got to
-                // attack with both monsters").
+                // The Cyber Dragon safety equip waits for Main Phase 2 when there's a battle ahead: Chimeratech
+                // comes on their turn, and both attack first.
                 if (hasHost && battleAhead && ChimeratechExposure(botMonsters) != null && ChimeratechExposure(without) == null &&
                     union.IsAttack() && Rule(MachinaRules.UnionEquipAfterBattle))
                 {
@@ -1274,9 +1255,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                    $"{(dPrison > 0 ? $", vs Dimensional Prison {dPrison:P0}" : "")}); it isn't crashing this turn";
         }
 
-        /// <summary>
-        /// Why a protection equip isn't worth it, or null (user, 2026-11-13: "that just reduces your total attack on field. and
-        /// you have unprotected fortresses either way so you're not any safer against ryko"):
+        /// <summary> Why a protection equip isn't worth it, or null:
         ///  - another monster of ours like the host stays unprotected (the removal just takes that one instead);
         ///  - the union's own attack this turn is worth more than the protection (threat chance x the host, in card units).
         /// </summary>
@@ -1338,7 +1317,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             {
                 Note(context, $"normal summon Jinzo - Returner to crash into {CardNames.Get(target.ID)} ({target.Attack}): destroyed, it revives " +
                               $"the Jinzo in the graveyard, which (2400) then kills {CardNames.Get(target.ID)}");
-                // Committed: the Battle Phase isn't skipped and the crash is made (an inconsistency otherwise; seen 2026-11-12).
+                // Committed: the Battle Phase isn't skipped and the crash is made (an inconsistency otherwise).
                 CommitAttack(context.Header.CurrentTurn, CardId.JinzoReturner, target,
                     $"Jinzo - Returner was summoned to crash into {CardNames.Get(target.ID)} and revive Jinzo");
                 return returner.NormalSummon();
@@ -1395,10 +1374,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             return new List<byte> { (byte)pick.Index };
         }
 
-        /// <summary>
-        /// The one reason to Normal Summon Jinzo - Returner (user, 2026-11-10): crash it into a face-up attack-position monster
-        /// that beats it (600) but not Jinzo (2400), with a Jinzo in the graveyard for its revival, which then attacks that
-        /// monster in the same Battle Phase. Main Phase 1 with a Battle Phase ahead only. Null when there's no such target.
+        /// <summary> The one reason to Normal Summon Jinzo - Returner: crash it into a face-up attack-position
+        /// monster that beats it (600) but not Jinzo (2400), with a Jinzo in the graveyard for its revival, which
+        /// then attacks that monster in the same Battle Phase. Main Phase 1 with a Battle Phase ahead only. Null
+        /// when there's no such target.
         /// </summary>
         private async Task<DynamicCard?> ReturnerCrashTargetAsync(DecisionContext<IdleCmdData> context, IdleCmdData state)
         {
@@ -1411,9 +1390,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 .FirstOrDefault();
         }
 
-        // A planner line that Normal Summons Jinzo - Returner without crashing it into something in the same line pays the
-        // suggestion cost (user, 2026-11-10: "the only time to normal returner would be to crash it into something"); setting
-        // it pays half ("setting it isn't very strong so don't do that much").
+        // A planner line that Normal Summons Jinzo - Returner without crashing it into something in the same line
+        // pays the suggestion cost; setting it pays half ("setting it isn't very strong so don't do that much").
         private static double ReturnerSuggestion(IReadOnlyList<Search.PlanStep> steps, int index)
         {
             string key = steps[index].Key;
@@ -1451,8 +1429,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             return await base.OtherAnswerToAsync(threat);
         }
 
-        // Equal-ATK crash trades lost games here (2,000-duel analysis, 2026-11-08): this deck's monsters are worth more
-        // than a 1-for-1 (and against Vayu a crashed synchro becomes a Vayu partner). Only expendable ones trade.
+        // Equal-ATK crash trades lost games here (2,000-duel analysis): this deck's monsters are worth more than a
+        // 1-for-1 (and against Vayu a crashed synchro becomes a Vayu partner). Only expendable ones trade.
         protected override bool AllowCrashTrade(DynamicCard attacker, DynamicCard target) => IsExpendable(attacker);
 
         // Compulsory on our own monster: Gearframe is great back in hand (Normal Summon it again for another search);
@@ -1552,17 +1530,16 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
 
         private int _jinzoTurn = -1, _temporaryJinzos, _lastFieldJinzos, _lastGraveJinzos;
 
-        /// <summary>
-        /// A Jinzo of ours that stays: our traps can't be activated while it's out, so setting them only exposes them. Not one
-        /// Jinzo - Returner brought back this turn: it's destroyed in our End Phase, and the traps are live on their turn
-        /// (user, 2026-11-10).
+        /// <summary> A Jinzo of ours that stays: our traps can't be activated while it's out, so setting them only
+        /// exposes them. Not one Jinzo - Returner brought back this turn: it's destroyed in our End Phase, and the
+        /// traps are live on their turn.
         /// </summary>
         private bool JinzoLocksOurTraps => _lastFieldJinzos - _temporaryJinzos > 0;
 
         /// <summary>
-        /// MachinaJinzo only: why discarding this card (a hand Fortress' cost) sets the Jinzo engine up, or null: Jinzo, with no
-        /// Jinzo in the GY yet, becomes Jinzo - Returner's revive target. (Not Returner itself: discarded for Fortress its
-        /// trigger doesn't activate, user 2026-11-10; it's an ordinary discard.)
+        /// MachinaJinzo only: why discarding this card (a hand Fortress' cost) sets the Jinzo engine up,
+        /// or null: Jinzo, with no Jinzo in the GY yet, becomes Jinzo - Returner's revive target. (Not Returner
+        /// itself: discarded for Fortress its trigger doesn't activate)
         /// </summary>
         private string? JinzoSetUp(DynamicCard discard, bool jinzoInGrave) =>
             Variant == MachinaVariant.Jinzo && discard.IsCode(CardId.Jinzo) && !jinzoInGrave
@@ -1574,8 +1551,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         protected override bool GoneByTheirTurn(DynamicCard card) =>
             card.IsCode(CardId.Jinzo) && _temporaryJinzos > 0 && _temporaryJinzos >= _lastFieldJinzos;
 
-        // Under our lasting Jinzo, traps are worth less (dead until they remove it), not nothing (user, 2026-11-10: "you can still
-        // set traps ... your opponent might remove it"): one a turn at most, so the hand isn't dumped into a dead backrow.
+        // Under our lasting Jinzo, traps are worth less (dead until they remove it), not nothing: one a turn at
+        // most, so the hand isn't dumped into a dead backrow.
         private IdleCmdData WithoutTrapsUnderJinzo(DecisionContext<IdleCmdData> context, IdleCmdData state)
         {
             if (!JinzoLocksOurTraps || !(state.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(card => card.HasType(CardType.Trap)))
@@ -1594,7 +1571,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         private async Task<bool> ReturnerLeftInDeckAsync(DuelBotWrapper bot) =>
             (await OwnDeckLeftAsync(bot)).Any(id => Search.SearchHost.Is(id, CardId.JinzoReturner));
 
-        /// <summary>The search's lines: Future Fusion is never activated with no Jinzo - Returner left in the deck (user, 2026-11-24).</summary>
+        /// <summary>The search's lines: Future Fusion is never activated with no Jinzo - Returner left in the
+        /// deck.</summary>
         protected override async Task<bool> DeckIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move)
         {
             if (move.Action != MainAction.Activate ||
@@ -1653,7 +1631,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
 
         public override async Task<int> OnSelectChainAsync(DecisionContext<SelectChainData> context, CancellationToken ct = default)
         {
-            // Our Goyo Guardian taking the monster it destroyed: always (seen 2026-11-10: Vayu passed on taking Card Trooper).
+            // Our Goyo Guardian taking the monster it destroyed: always.
             if (OwnTakeControlTrigger(context) is int takeControl)
                 return takeControl;
             var state = context.StateData;
@@ -1663,12 +1641,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             await PrepareContextAsync(context, ct);
             bool botTurn = IsOwnTurn(context.Header);
 
-            // Ryko's flip destroys a card on the field: with nothing of theirs there it would hit our own (seen 2026-11-09).
+            // Ryko's flip destroys a card on the field: with nothing of theirs there it would hit our own.
             bool theirCards = (await GetEnemyMonsterCardsAsync()).Count + (await GetEnemySpellCardsAsync()).Count > 0;
-            // Our own monsters' optional triggers (Gearframe / Peacekeeper searches, Hamster's flip, Ryko).
-            // (Not a union's equip: Gearframe / Peacekeeper on the field offered in a chain window is their equip, not a
-            // trigger. Equipping is TryUnionEquip's call, and not before attacking: seen 2026-11-12, Gearframe equipped to
-            // Fortress in Main Phase 1 here and the lethal attack lost an attacker.)
+            // Our own monsters' optional triggers (Gearframe / Peacekeeper searches, Hamster's flip, Ryko). (Not a
+            // union's equip: Gearframe / Peacekeeper on the field offered in a chain window is their equip, not a
+            // trigger. Equipping is TryUnionEquip's call, and not before attacking)
             bool UnionEquip(DynamicCard card) => card.IsCode(CardId.MachinaGearframe, CardId.MachinaPeacekeeper) &&
                                                  card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone;
             int trigger = Array.FindIndex(options, card => card.IsCode(OwnTriggers) && card.CurrentCoordinates.Controller == 0 && !UnionEquip(card) &&
@@ -1685,8 +1662,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             if (dadIndex >= 0 && theirCards && await DadSpareWhyAsync() is string dadWhy && Rule(MachinaRules.DadEffect))
             {
                 Note(context, $"chain Dark Armed Dragon's effect: {dadWhy}");
-                // Its first use this turn takes a monster: a Bottomless / Torrential among their sets is chained in response
-                // anyway, so DAD takes two cards (user, 2026-11-12: "it should almost always target a monster the first time").
+                // Its first use this turn takes a monster: a Bottomless / Torrential among their sets is chained in
+                // response anyway, so DAD takes two cards.
                 if (_dadActivatedTurn != context.Header.CurrentTurn)
                     MonsterBeforeSetsTurn = context.Header.CurrentTurn;
                 _dadActivatedTurn = context.Header.CurrentTurn;
@@ -1699,9 +1676,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 MarkStapleActivated(CardId.CardTrooper);
                 return trooperIndex;
             }
-            // A set Jar of Greed / MST / Yata chained when the opponent's removal would hit it (shared bait rule). Before the
-            // candidate check below: Jar of Greed isn't a chain candidate, and it was passed while Lyla destroyed it (user,
-            // 2026-11-12: "missed a jar of greed chain when it was being destroyed. this should NEVER happen").
+            // A set Jar of Greed / MST / Yata chained when the opponent's removal would hit it (shared bait rule).
+            // Before the candidate check below: Jar of Greed isn't a chain candidate, and it was passed while Lyla
+            // destroyed it.
             if (options.Any(IsOurSetCard) &&
                 await TryChainBaitAsync(context) is int bait)
                 return bait;
@@ -1743,10 +1720,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         // Graveyard Jinzos (sequence) Jinzo - Returner's links already targeted in this turn and phase's chain.
         private (int Turn, int Phase, HashSet<int> Sequences) _returnerTargets = (-1, -1, new HashSet<int>());
 
-        /// <summary>
-        /// MachinaJinzo: Jinzo - Returner's revive target. Several Returners on one chain (Future Fusion sending them all at once)
-        /// each target a different Jinzo (user, 2026-11-24: "they should not target a jinzo that has already been targeted"): a
-        /// second link on the same Jinzo fizzles. One already targeted is picked only when no other is left.
+        /// <summary> MachinaJinzo: Jinzo - Returner's revive target. Several Returners on one chain (Future Fusion
+        /// sending them all at once) each target a different Jinzo: a second link on the same Jinzo fizzles. One
+        /// already targeted is picked only when no other is left.
         /// </summary>
         private IList<byte>? ReturnerTargetPick(DecisionContext<SelectCardData> context, List<(DynamicCard Card, int Index)> indexed, DHint hint)
         {
@@ -1837,10 +1813,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             {
                 if (indexed.Any(x => x.Card.IsCode(CardId.MachinaFortress, CardId.MachinaForce)))
                 {
-                    // User, 2026-11-17: "the only time you should ever search anything that's not fortress is when you already have
-                    // a fortress on field or in graveyard in which case you should search force ... or two fortress already in hand,
-                    // in which case still get force"; "peacekeeper is never the right search from gearframe". The other cards are
-                    // held, so the search's lines pay to pick them.
+                    // Prefer Fortress unless one is already on the field or in the Graveyard, or two are in hand.
+                    // Those cases prefer Force. Other picks incur a search hold.
                     var hand = await GetBotHandCardsAsync();
                     int fortressesInHand = hand.Count(card => card.IsCode(CardId.MachinaFortress));
                     bool fortressOnField = (await GetBotMonsterCardsAsync()).Any(card => card.IsCode(CardId.MachinaFortress));
@@ -1911,8 +1885,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             // Other discards, and Plaguespreader's cost (a hand card on top of the deck): what we lose least by.
             if (hint is DHint.DISCARD or DHint.TOGRAVE or DHint.TODECK && fromHand)
             {
-                // The End Phase hand-limit discard: a Fortress first (user, 2026-11-13: "discarded a fortress for bringing back
-                // from the grave later"): from the graveyard it still comes back with its own effect.
+                // The End Phase hand-limit discard: a Fortress first: from the graveyard it still comes back with
+                // its own effect.
                 bool handLimit = hint == DHint.DISCARD && (DuelPhase)context.Header.CurrentPhase == DuelPhase.End && context.Header.CurrentPlayer == 0;
                 var picks = indexed.OrderBy(x => handLimit && x.Card.IsCode(CardId.MachinaFortress) ? -1 : DiscardRank(x.Card)).Take(count).ToList();
                 if (handLimit && picks.Any(x => x.Card.IsCode(CardId.MachinaFortress)))

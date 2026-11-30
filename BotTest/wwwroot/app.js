@@ -301,7 +301,6 @@ function addReason(source, text, validator) {
     }
     const body = document.createElement("span");
     // A reason written as "headline || label: value || label: value" is laid out as a small table under its headline
-    // (user, 2026-11-17: "this is unreadable, please lay it out as a table").
     const rows = text.split(" || ");
     renderWithCardCodes(body, rows[0]);
     if (rows.length > 1) {
@@ -320,8 +319,7 @@ function addReason(source, text, validator) {
       body.append(table);
     }
     item.append(tag, body);
-    // The search's notes go in their own fold, closed by default (user, 2026-11-20: "hide all the search comments under another
-    // expandable section (default unexpanded)"). An override or an unplanned chain still flags the summary line.
+    // The search's notes go in their own fold, closed by default. An override or an unplanned chain still flags the summary line.
     if (source === "mcts" || source === "search") {
       searchNotes(list).append(item);
       return item;
@@ -355,9 +353,7 @@ function searchNotes(list) {
   return inner;
 }
 
-// Score breakdowns (user, 2026-11-20: "a complete breakdown of what went into the main decision ... nice and visual in a table";
-// "the full 'best' line it's following, with a confidence interval on each score"; "show the second best one to the right of the
-// best one, and give me a dropdown to replace viewing the second best one with any of the other options"). One "breakdown:" line
+// One "breakdown:" line
 // per move on offer, the played move first, then the others by score. Each card: positive parts, negative parts and the net (card
 // units, averaged over the move's lines, against the position at the decision), then the move's best line with a 95% interval on
 // each step's score, drawn as a range on one shared scale so the widening deeper down shows.
@@ -901,6 +897,53 @@ function renderComments(comments) {
       file.textContent = comment.line ? `${comment.logFile} · line ${comment.line}` : comment.logFile;
       item.append(file);
     }
+    const editor = document.createElement("textarea");
+    editor.value = comment.text;
+    editor.setAttribute("aria-label", "Edit saved comment");
+    editor.hidden = true;
+    const actions = document.createElement("div");
+    actions.className = "comment-meta";
+    const edit = document.createElement("button");
+    const cancel = document.createElement("button");
+    const remove = document.createElement("button");
+    for (const button of [edit, cancel, remove]) button.type = "button";
+    const setEditing = (editing) => {
+      editor.hidden = cancel.hidden = !editing;
+      text.hidden = editing;
+      edit.textContent = editing ? "Save changes" : "Edit";
+      if (editing) editor.focus();
+    };
+    cancel.textContent = "Cancel";
+    remove.textContent = "Delete";
+    setEditing(false);
+    const url = `/api/comments/${encodeURIComponent(comment.timestamp)}`;
+    async function change(method, body) {
+      edit.disabled = cancel.disabled = remove.disabled = true;
+      try {
+        const result = await fetchJson(url, { method, body });
+        await refreshComments();
+        commentStatus.dataset.state = "saved";
+        commentStatus.textContent = result.message;
+      } catch (error) {
+        commentStatus.dataset.state = "error";
+        commentStatus.textContent = error.message;
+        edit.disabled = cancel.disabled = remove.disabled = false;
+      }
+    }
+    edit.addEventListener("click", () => {
+      if (editor.hidden) setEditing(true);
+      else void change("PUT", JSON.stringify({ text: editor.value }));
+    });
+    cancel.addEventListener("click", () => {
+      editor.value = comment.text;
+      setEditing(false);
+      edit.focus();
+    });
+    remove.addEventListener("click", () => {
+      if (window.confirm("Delete this saved comment?")) void change("DELETE");
+    });
+    actions.append(edit, cancel, remove);
+    item.append(editor, actions);
     commentList.appendChild(item);
   }
 }

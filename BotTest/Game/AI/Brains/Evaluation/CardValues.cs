@@ -19,10 +19,9 @@ namespace BotTest.Game.AI.Brains
         double Held,
         /// <summary>In the graveyard: only cards that work from there (Vayu, Plaguespreader, Treeborn, Necro Gardna).</summary>
         double Grave,
-        /// <summary>
-        /// Gains from being set face-down: a flip effect (Ryko), or an effect when it's destroyed or sent to the graveyard
-        /// or works from there (Sangan, Card Trooper, Necro Gardna). Any other monster set is only a wall, and walls are
-        /// worth little (user, 2026-11-10).
+        /// <summary> Gains from being set face-down: a flip effect (Ryko), or an effect when it's destroyed or sent
+        /// to the graveyard or works from there (Sangan, Card Trooper, Necro Gardna). Any other monster set is only
+        /// a wall, and walls are worth little.
         /// </summary>
         bool LikesSet = false,
         /// <summary>How well it protects our monsters / life points from a set position when they attack or summon (0-1): a trap or
@@ -30,9 +29,10 @@ namespace BotTest.Game.AI.Brains
         /// Bottomless, Compulsory 0.8; Torrential, Raigeki Break, Icarus, Book of Moon 0.5). Only counts when there's something to
         /// protect (BoardEvaluator.ProtectionBonus).</summary>
         double Protects = 0,
-        /// <summary>What it can remove that's already on the field, at any time from a set position (user, 2026-11-16, "removes
-        /// threat"): Removes.Monster (Compulsory, Raigeki Break, Book of Moon), Removes.SpellTrap (Dust Tornado, MST), both
-        /// (Icarus Attack, Raigeki Break on a card), or None. Cards that only hit a summon or an attacker aren't here.</summary>
+        /// <summary>What it can remove that's already on the field, at any time from a set position:
+        /// Removes.Monster (Compulsory, Raigeki Break, Book of Moon), Removes.SpellTrap (Dust Tornado, MST), both
+        /// (Icarus Attack, Raigeki Break on a card), or None. Cards that only hit a summon or an attacker aren't
+        /// here.</summary>
         Removes Removes = Removes.None,
         /// <summary>Held without the effects valued by their targets (TargetEffects), which the search's hand value adds itself.</summary>
         double HeldUntargeted = 0,
@@ -59,9 +59,9 @@ namespace BotTest.Game.AI.Brains
                 Seed(id);
         }
 
-        // Values that don't depend on the graveyard, kept for every later search (scoring a card is the slow part of a
-        // new search: 2026-11-10 it took about a second per decision when every search started empty).
-        private static readonly ConcurrentDictionary<int, CardValue> Shared = new();
+        // Values that don't depend on the graveyard, kept for every later search (scoring a card is the slow part
+        // of a new search).
+        private static readonly ConcurrentDictionary<(int Code, TuningProfile? Profile, TagRules.BotStrategicState State), CardValue> Shared = new();
         private static readonly ConcurrentDictionary<int, bool> GraveDependent = new();
 
         public CardValue Get(int code, int side)
@@ -75,7 +75,7 @@ namespace BotTest.Game.AI.Brains
             });
             return dependent
                 ? _values.GetOrAdd((code, side), key => Compute(key.Code, _graves[key.Side]))
-                : Shared.GetOrAdd(code, c => Compute(c, Array.Empty<int>()));
+                : Shared.GetOrAdd((code, TuningProfile.Current, StateTuning.Current), key => Compute(key.Code, Array.Empty<int>()));
         }
 
         // A card whose value depends on what's in a graveyard (revivers, "add from your graveyard", graveyard counts).
@@ -93,9 +93,8 @@ namespace BotTest.Game.AI.Brains
             @"\bflip\b|this card is (destroyed|sent (from the field )?to the (graveyard|gy))|if this card is sent to the (graveyard|gy)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        // Set cards that protect (user, 2026-11-16: "traps should get a bonus if they're likely to protect that monster / your life
-        // points"): full protection stops the attack or takes the attacker on its attack; partial takes a monster on its summon or one
-        // monster at any time.
+        // Set cards that protect: full protection stops the attack or takes the attacker on its attack; partial
+        // takes a monster on its summon or one monster at any time.
         private static readonly System.Text.RegularExpressions.Regex ProtectsFully = new(
             @"negate (the|that) attack|end the battle phase|cannot declare an attack|cannot attack|declares an attack.{0,80}(destroy|banish|return)|" +
             @"attack position monsters? your opponent controls|cannot be destroyed by battle|inflict damage to your opponent equal to",
@@ -145,7 +144,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         [Tunable("A card that works from the graveyard is worth at least this there (card points), whatever its graveyard effects score.")]
-        public static readonly Tuned<double> GraveFloor = new(0); // user, 2026-11-17: the graveyard readings count as they are (Necro Gardna 0.5); was 1
+        public static readonly Tuned<double> GraveFloor = new(0); // the graveyard readings count as they are (Necro Gardna 0.5); was 1
         [Tunable("Vayu's own graveyard worth (card points; its pairing is scored by the Vayu / Blackwing brains on top). User, 2026-11-17: about as valuable in the GY as Plaguespreader, more than Necro Gardna.")]
         public static readonly Tuned<double> VayuGraveReading = new(0.8);
 
@@ -168,8 +167,9 @@ namespace BotTest.Game.AI.Brains
                 string text = card.CardText ?? "";
                 bool fromGrave = EffectEvaluator.HasGraveyardEffect(text) || EffectEvaluator.HasGraveyardPlay(text);
                 bool likesSet = fromGrave || LikesSetText.IsMatch(text);
-                // (The card's correction, on its CardRules entry, is already in both scores: EffectEvaluator adds it where it's scored.)
-                // The graveyard part of the card's correction (Versago, user 2026-11-26) adds to its graveyard value.
+                // (The card's correction, on its CardRules entry, is already in both scores: EffectEvaluator adds
+                // it where it's scored.) The graveyard part of the card's correction (Versago) adds to its
+                // graveyard value.
                 double graveValue = (vayu ? VayuGraveReading : fromGrave ? Math.Max(GraveFloor, inGrave) : 0) + CardRuleRegistry.GraveCorrectionFor(code);
                 return new CardValue(Math.Max(0, field), Math.Max(0, held), graveValue, likesSet, Protection(card.Type, card.CardText),
                     Removal(card.Type, card.CardText), Math.Max(0, heldUntargeted), targeted);

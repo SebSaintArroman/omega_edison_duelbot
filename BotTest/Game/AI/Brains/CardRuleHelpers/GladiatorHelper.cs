@@ -30,9 +30,8 @@ namespace BotTest.Game.AI.Brains
                 : opponent.Attack > own.Defense;
         }
 
-        /// <summary>
-        /// The AlwaysSet exception for Skill Successor and War Chariot (user, 2026-11-26): we have Raigeki Break (in hand or set) and no other
-        /// GoodDiscard card in hand than this one, so it stays in hand as the discard.
+        /// <summary> The AlwaysSet exception for Skill Successor and War Chariot: we have Raigeki Break (in hand or
+        /// set) and no other GoodDiscard card in hand than this one, so it stays in hand as the discard.
         /// </summary>
         internal static bool KeptForRaigeki(CardRuleRegistry.Context context, int self)
         {

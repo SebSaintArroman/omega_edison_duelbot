@@ -3,13 +3,11 @@ using System.Text;
 
 namespace OmegaBotWrapper.Logging
 {
-    /// <summary>
-    /// The score breakdown of one move on offer at a decision (user, 2026-11-20: "a complete breakdown of what went into the main decision
-    /// ... nice and visual in a table"; "the full 'best' line it's following, with a confidence interval on each score"; the alternative
-    /// moves with the same breakdown), from the search's note
-    /// "score breakdown|move|score|lines|loss rate|lethal exposure|name=value;...|role|score interval|step^step..." with each step
-    /// "label~us/them~now/next~score~interval~lines" (card units, 95% intervals, invariant numbers). The played move comes first, then the
-    /// others by score. The .log gets text tables; the AI Room page draws its own from the terminal's "breakdown:" lines.
+    /// <summary> The score breakdown of one move on offer at a decision, from the search's note "score
+    /// breakdown|move|score|lines|loss rate|lethal exposure|name=value;...|role|score interval|step^step..." with
+    /// each step "label~us/them~now/next~score~interval~lines" (card units, 95% intervals, invariant numbers). The
+    /// played move comes first, then the others by score. The.log gets text tables; the AI Room page draws its own
+    /// from the terminal's "breakdown:" lines.
     /// </summary>
     public sealed class ScoreBreakdown
     {

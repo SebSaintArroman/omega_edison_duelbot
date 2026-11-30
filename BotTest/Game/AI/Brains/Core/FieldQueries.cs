@@ -1,12 +1,7 @@
-using BotTest.Game.Field;
-using BotTest.Utils;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
-using OmegaBotWrapper.Heuristics;
-using OmegaBotWrapper.Logging;
 using OmegaBotWrapper.States;
 using OmegaBotWrapper.Struct;
-using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
@@ -17,15 +12,6 @@ namespace BotTest.Game.AI.Brains
     {
         protected virtual async Task<List<DynamicCard>> GetPlayerCardsInZoneAsync(CardLocation location, bool isOwnSide = true) =>
             (await CurrentField.GetPlayerCardsInZone(location, isOwnSide)).ToList();
-
-        protected virtual Task<int> GetPlayerSpellZoneCountAsync(CardLocation location = CardLocation.SpellZone) =>
-            CurrentField.GetPlayerSpellZoneCount(location);
-
-        protected virtual Task<bool> HasCardInBotMonsterZoneAsync(int cardId) =>
-            CurrentField.HasCardInBotMonsterZone(cardId);
-
-        protected virtual Task<bool> HasCardInBotSpellZoneAsync(int cardId) =>
-            CurrentField.HasCardInBotSpellZone(cardId);
 
         protected virtual Task<List<DynamicCard>> GetBotHandCardsAsync() =>
             CurrentField.GetBotHandCards();
@@ -48,35 +34,11 @@ namespace BotTest.Game.AI.Brains
         protected static bool TryGetSpecialSummon(IdleCmdData state, int cardId, out DynamicCard card) =>
             (state.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).TryGetByID(cardId, out card);
 
-        protected static bool TryGetSpellSettable(IdleCmdData state, int cardId, out DynamicCard card) =>
-            (state.SpellSetableCards ?? Array.Empty<DynamicCard>()).TryGetByID(cardId, out card);
-
-        protected static bool TryGetMonsterSettable(IdleCmdData state, int cardId, out DynamicCard card) =>
-            (state.MonsterSetableCards ?? Array.Empty<DynamicCard>()).TryGetByID(cardId, out card);
-
         protected static bool TryGetActivable(IdleCmdData state, int cardId, out DynamicCard card) =>
             (state.ActivableCards ?? Array.Empty<DynamicCard>()).TryGetByID(cardId, out card);
 
         protected static bool TryGetReposable(IdleCmdData state, int cardId, out DynamicCard card) =>
             (state.ReposableCards ?? Array.Empty<DynamicCard>()).TryGetByID(cardId, out card);
 
-        protected virtual async Task<DynamicCard> GetBestEnemyMonster(bool onlyFaceUp = false) =>
-            await CurrentField.GetBestEnemyMonster(onlyFaceUp);
-
-        protected virtual async Task<DynamicCard> GetBestEnemySpell(bool onlyFaceUp = false) =>
-            await CurrentField.GetBestEnemySpell(onlyFaceUp);
-
-        protected virtual async Task<DynamicCard> GetBestEnemyCard(bool onlyFaceUp = false) =>
-            await CurrentField.GetBestEnemyCard(onlyFaceUp);
-
-        protected static bool CanBuildLevel8Synchro(IdleCmdData state)
-        {
-            return (state.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(SwordsoulGrandmasterChixiao, BaxiaBrightnessOfTheYangZing, YaziEvilOfTheYangZing));
-        }
-
-        protected static bool CanBuildLevel10Synchro(IdleCmdData state)
-        {
-            return (state.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(SwordsoulSupremeSovereignChengying, BaronneDeFleur, SwordsoulSinisterSovereignQixingLongyuan));
-        }
     }
 }

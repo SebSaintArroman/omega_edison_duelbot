@@ -29,10 +29,8 @@ namespace BotTest.Game.AI.Brains
             @"cannot target (other )?monsters( you control)? for attacks?,? except (this card|this one)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// The monsters among theirs that we can actually attack: with a face-up attack lock out (Dupe Frog: "cannot target
-        /// other monsters for attacks, except this card"), only the lock monsters (round-robin 21: Armageddon Knight was sent
-        /// at "the unknown face-down", and the server offered only Dupe Frog, 2000 DEF, three turns running).
+        /// <summary> The monsters among theirs that we can actually attack: with a face-up attack lock out (Dupe
+        /// Frog: "cannot target other monsters for attacks, except this card"), only the lock monsters.
         /// </summary>
         protected async Task<List<DynamicCard>> AttackableTargetsAsync(List<DynamicCard> theirMonsters)
         {
@@ -47,9 +45,8 @@ namespace BotTest.Game.AI.Brains
             @"(destroyed|sent (from the field )?to the (graveyard|gy))[^.]{0,120}?\b(add|special summon|draw)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        // Monsters that can't be destroyed by battle once per turn (Gemini Soldier), and the ones we've battled this turn.
+        // Monsters that can't be destroyed by battle once per turn (Gemini Soldier).
         private readonly HashSet<int> _oncePerTurnBattleProtected = new();
-        private readonly HashSet<(int Turn, int Zone, int Id)> _battledThisTurn = new();
 
         // Always battle-proof (Blackwing Armor Master): "This card cannot be destroyed by battle". Its effect is off when
         // negated (a Vayu-summoned Armor Master), so check IsEffectNegated before relying on it.
@@ -80,15 +77,17 @@ namespace BotTest.Game.AI.Brains
             // Their Catastor-type monsters (destroy any monster of another Attribute they battle).
             await LearnBattleDestroyersAsync(opponents.Where(card => card.IsFaceup()).Select(card => card.ID));
             // Effect scores for attack targeting (TargetThreat), and once-per-turn battle protection.
-            if (opponents.Any(card => card.IsFaceup() && card.ID > 0 && !EffectPointsCache.ContainsKey(card.ID)))
+            var profile = TuningProfile.Current;
+            var state = StateTuning.Current;
+            if (opponents.Any(card => card.IsFaceup() && card.ID > 0 && !EffectPointsCache.ContainsKey((card.ID, profile, state))))
             {
                 var grave = (await CurrentField.GetBotField()).EnemySide.Grave ?? Array.Empty<int>();
-                foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !EffectPointsCache.ContainsKey(card.ID)))
+                foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !EffectPointsCache.ContainsKey((card.ID, profile, state))))
                 {
                     if (await CardDatabase.GetAsync(card.ID) is not DBCardInfo info)
                         continue;
                     var (score, _) = await EffectEvaluator.ScoreOnFieldAsync(card.ID, grave);
-                    EffectPointsCache[card.ID] = Math.Max(0, score - BoardEvaluator.AtkValue(info.Attack));
+                    EffectPointsCache[(card.ID, profile, state)] = Math.Max(0, score - BoardEvaluator.AtkValue(info.Attack));
                     if (OncePerTurnBattleProtectionText.IsMatch(info.CardText ?? ""))
                         _oncePerTurnBattleProtected.Add(card.ID);
                 }
@@ -212,7 +211,7 @@ namespace BotTest.Game.AI.Brains
                 return true;
             string text = card.Text;
             int flip = text.IndexOf("FLIP:", StringComparison.OrdinalIgnoreCase);
-            // No FLIP effect, nothing a flip can hit (2026-11-17: a set Honest, "return this card ... to your hand", read as Ryko 100%).
+            // No FLIP effect, nothing a flip can hit.
             if (flip < 0)
                 return false;
             string effect = text[flip..];
@@ -230,9 +229,9 @@ namespace BotTest.Game.AI.Brains
         private static readonly System.Text.RegularExpressions.Regex AttacksDirectlyText = new(
             @"can attack (your opponent )?directly", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// A monster that can attack directly (Jinzo - Returner): on Omega its attack is always a direct one, even into monsters, as Omega never
-        /// asks "attack directly?" (seen 2026-11-17: Returner, summoned to destroy Lyla, hit directly). It can't be planned to battle a monster.
+        /// <summary> A monster that can attack directly (Jinzo - Returner): on Omega its attack is always a direct
+        /// one, even into monsters, as Omega never asks "attack directly?". It can't be planned to battle a
+        /// monster.
         /// </summary>
         protected static bool AttacksOnlyDirectlyOnOmega(int code) =>
             code > 0 && Search.SearchHost.Available && Search.SearchHost.Cards.Get(code)?.Text is string text && AttacksDirectlyText.IsMatch(text);

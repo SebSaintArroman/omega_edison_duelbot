@@ -105,7 +105,7 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         public double? Explosiveness() =>
             HasListData ? LikelyTypes(int.MaxValue).Sum(t => t.Chance *
-                (DeckExplosiveness.ByType.TryGetValue(t.Type, out double tuned) ? tuned : ExplosivenessByType.GetValueOrDefault(t.Type, DefaultTypeExplosiveness))) : null;
+                DeckExplosiveness.Get(t.Type, ExplosivenessByType.GetValueOrDefault(t.Type, DefaultTypeExplosiveness))) : null;
 
         private static bool IsSpellTrap(int id) => Data.Value.Kinds.TryGetValue(id, out char k) && k is 'S' or 'Q' or 'T';
 
@@ -268,14 +268,13 @@ namespace BotTest.Game.AI.Brains
                         if (inHand - used > 0) _knownHand[id] = inHand - used; else _knownHand.Remove(id);
                     }
                 }
-                // Cards that left their public zones altogether while their hand grew went back to it (Grand Mole's own bounce,
-                // Compulsory Evacuation Device, Brionac, a card taken back from the graveyard: user, 2026-11-11): they stay
-                // known in hand until they show up again. Not Extra Deck monsters (they go back to the Extra Deck). (Not offset by
-                // zones turning to id 0: live Omega shows an empty zone as id 0 like a face-down card, so a card bounced to the
-                // hand looked like a Book of Moon and was missed: seen 2026-11-11, Honest.)
-                // The hand's change is offset by what they played from it in the same step: a face-up card new to their field that
-                // didn't come from their graveyard / banished (seen 2026-11-11: Honest bounced itself while Harvest Angel was
-                // summoned and Valhalla played, so the hand shrank and the bounce was missed).
+                // Cards that left their public zones altogether while their hand grew went back to it (Grand Mole's
+                // own bounce, Compulsory Evacuation Device, Brionac, a card taken back from the graveyard): they
+                // stay known in hand until they show up again. Not Extra Deck monsters (they go back to the Extra
+                // Deck). (Not offset by zones turning to id 0: live Omega shows an empty zone as id 0 like a
+                // face-down card, so a card bounced to the hand looked like a Book of Moon and was missed) The
+                // hand's change is offset by what they played from it in the same step: a face-up card new to their
+                // field that didn't come from their graveyard / banished.
                 int fromHand = 0;
                 if (_lastField != null)
                     foreach (var (id, count) in field)
@@ -293,9 +292,8 @@ namespace BotTest.Game.AI.Brains
                         int lost = count - now.GetValueOrDefault(id);
                         if (lost <= 0 || Data.Value.Kinds.TryGetValue(id, out char kind) && kind == 'X')
                             continue;
-                        // A card that returns itself to the deck (a Gladiator Beast's tag-out: "shuffle it into the Deck") went there, not to
-                        // the hand; the monster it brought out came from the deck (DuelSim 2026-11-26: a tagged-out Equeste stayed "in their hand",
-                        // and the search's replay drew it instead of their real draw).
+                        // A card that returns itself to the deck (a Gladiator Beast's tag-out: "shuffle it into the
+                        // Deck") went there, not to the hand; the monster it brought out came from the deck.
                         if (Search.SearchHost.Available && Search.SearchHost.Cards.Get(id)?.Text is { } text &&
                             System.Text.RegularExpressions.Regex.IsMatch(text, @"(return|shuffle) (this card|it) (in)?to the Deck", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                             continue;
@@ -305,9 +303,8 @@ namespace BotTest.Game.AI.Brains
                         if (grew <= 0)
                             break;
                     }
-                // A card set from a hand we know in full, when only one card in it could be that set: it's known on the field
-                // (user, 2026-11-11: "if you've seen my hand and there aren't any unknowns and it's the only card I could have
-                // played then it should remain known on the field"). It leaves the known hand.
+                // A card set from a hand we know in full, when only one card in it could be that set: it's known on
+                // the field. It leaves the known hand.
                 int knownCount = _knownHand.Values.Sum();
                 if (knownCount >= _lastHand && _lastHand > hand)
                 {
@@ -345,10 +342,8 @@ namespace BotTest.Game.AI.Brains
         private int _searchStamp = -1;
         private string _searchSource = "";
 
-        /// <summary>
-        /// They searched a card we didn't see (user, 2026-11-13: "their likely deck should be checked for all warrior-type
-        /// cards and the potential targets should all be considered high probability to be in their hand"): one of
-        /// <paramref name="candidates"/> is now in their hand, and a monster they set after it is likely that card.
+        /// <summary> They searched a card we didn't see: one of <paramref name="candidates"/> is now in their hand,
+        /// and a monster they set after it is likely that card.
         /// </summary>
         public void ObserveSearch(IEnumerable<int> candidates, string source)
         {
@@ -393,10 +388,9 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The cards we know are in their hand now (revealed, and not seen leaving it since), one entry per copy.</summary>
         public List<int> KnownHand() => _knownHand.SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).ToList();
 
-        /// <summary>
-        /// A card we just sent from their hand elsewhere (Trap Dustshoot to the deck): it leaves the known hand, and the hand
-        /// count we compare against drops by one, so the next read doesn't mistake it for a card played (seen 2026-11-11:
-        /// Freed stayed "known in their hand" after Dustshoot shuffled it away).
+        /// <summary> A card we just sent from their hand elsewhere (Trap Dustshoot to the deck): it leaves the
+        /// known hand, and the hand count we compare against drops by one, so the next read doesn't mistake it for
+        /// a card played.
         /// </summary>
         public void CardLeftHand(int id)
         {
@@ -432,8 +426,9 @@ namespace BotTest.Game.AI.Brains
         // Copies of a card we know they have (seen out in the open, or known in hand).
         private int Known(int id) => _seen.GetValueOrDefault(id) + _knownHand.GetValueOrDefault(id);
 
-        // Per list, its unseen settable cards (weighted), valid while the read is unchanged (built with the weights): describing
-        // a zone asks for it once per candidate card, so recomputing it each time made a decision take ~100 ms (2026-11-10).
+        // Per list, its unseen settable cards (weighted), valid while the read is unchanged (built with the
+        // weights): describing a zone asks for it once per candidate card, so recomputing it each time made a
+        // decision take ~100 ms.
         private readonly Dictionary<(ListDeck Deck, bool Monster), double> _settableCache = new();
 
         private double RemainingSettable(ListDeck deck, bool monster, Func<int, double> weightOf)
@@ -506,10 +501,8 @@ namespace BotTest.Game.AI.Brains
         }
 
         // Unseen copies of a card in one list (in their deck, hand or set), not counting known hand cards.
-        /// <summary>
-        /// The main-deck cards of their likeliest list not yet seen (nor known in their hand): what their deck holds, for the search's deck
-        /// searches and summons from the deck (user, 2026-11-26: a tag-out or recruiter can only follow the real game with real cards there).
-        /// Empty without list data.
+        /// <summary> The main-deck cards of their likeliest list not yet seen (nor known in their hand): what their
+        /// deck holds, for the search's deck searches and summons from the deck. Empty without list data.
         /// </summary>
         public List<int> RemainingDeck()
         {
@@ -546,19 +539,15 @@ namespace BotTest.Game.AI.Brains
             MonsterSetWeights.Count > 0 ? MonsterSetWeights.GetValueOrDefault(id)
             : Data.Value.Kinds.TryGetValue(id, out char k) ? k switch { 'F' or 'f' => 1.0, 'M' => SetWeightPlainMonster, _ => 0 } : 0;
 
-        /// <summary>
-        /// Traps can't be activated right now (a face-up Jinzo, either side's, or Royal Decree): a set trap is no threat,
-        /// so only their quick-play spells can answer (none at all if their lists run none). Set by the brain with each
-        /// backrow read (user, 2026-11-10).
+        /// <summary> Traps can't be activated right now (a face-up Jinzo, either side's, or Royal Decree): a set
+        /// trap is no threat, so only their quick-play spells can answer (none at all if their lists run none). Set
+        /// by the brain with each backrow read.
         /// </summary>
         public bool TrapsNegated { get; set; }
 
         private static bool IsTrap(int id) => Data.Value.Kinds.TryGetValue(id, out char k) && k == 'T';
 
-        /// <summary>
-        /// A deck read that never changes (a search copy's: it observes nothing): its chances are cached (2026-11-17: with face-downs no
-        /// longer leaked, the search copies worked them out from every deck list at every decision of every line, and the search crawled
-        /// at 10 lines a second).
+        /// <summary> A deck read that never changes (a search copy's: it observes nothing): its chances are cached.
         /// </summary>
         public bool Frozen { get; set; }
         private readonly System.Collections.Concurrent.ConcurrentDictionary<(bool Monster, int Zone, int Id), double?> _frozenChances = new();
@@ -600,9 +589,9 @@ namespace BotTest.Game.AI.Brains
                 }
                 chance += weight * p;
             }
-            // A monster set after an unseen search (Reinforcement of the Army): likely the searched card (user, 2026-11-13: "DD
-            // Warrior Lady is also commonly a card that gets set"). The searched card against the rest of the hand they set
-            // from, each weighted by how likely it is to be set.
+            // A monster set after an unseen search (Reinforcement of the Army): likely the searched card. The
+            // searched card against the rest of the hand they set from, each weighted by how likely it is to be
+            // set.
             if (monster && _searched != null && stamps.TryGetValue(zone, out int setStamp) && setStamp > _searchStamp)
             {
                 var shares = SearchShares();
@@ -650,9 +639,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The likeliest identities of their set card in this spell/trap zone (for the log).</summary>
         public string DescribeSetZone(int zone, int top = 3) => Describe(monster: false, zone, top);
 
-        /// <summary>
-        /// What their face-down monster in this zone likely is, with each card's chance (1% and up), for the play search to deal one
-        /// per line (user, 2026-11-16: "weigh by likely sets only from deck read"). Empty without list data.
+        /// <summary> What their face-down monster in this zone likely is, with each card's chance (1% and up), for
+        /// the play search to deal one per line. Empty without list data.
         /// </summary>
         public List<(int Id, double Chance)> LikelyMonsterZone(int zone, int top = 12)
         {
@@ -781,10 +769,9 @@ namespace BotTest.Game.AI.Brains
         /// draws) is a main-deck monster they can normal summon (Level 4 or lower) with at least that ATK: what they can
         /// attack with next turn. Per list they're likely on, hypergeometric over the cards not yet seen. Null without list data.
         /// </summary>
-        /// <summary>
-        /// Their next attacker as the sitting-duck check assumes it (user, 2026-11-18): the biggest Level 4-or-lower monster still in the
-        /// deck they're most likely on (they summon it and attack), and the biggest Level 5-6 one (summoned instead when they have a monster
-        /// to tribute). 0 when none; null without list data.
+        /// <summary> Their next attacker as the sitting-duck check assumes it: the biggest Level 4-or-lower monster
+        /// still in the deck they're most likely on (they summon it and attack), and the biggest Level 5-6 one
+        /// (summoned instead when they have a monster to tribute). 0 when none; null without list data.
         /// </summary>
         public (int Normal, int Tribute)? BiggestAttackers(Func<int, (int Attack, int Level)?> stats)
         {
@@ -806,10 +793,8 @@ namespace BotTest.Game.AI.Brains
             return (normal, tribute);
         }
 
-        /// <summary>
-        /// The highest DEF among the Level 4-or-lower monsters left in their likeliest list: what a face-down monster of theirs is assumed to
-        /// be against a piercing attack (user, 2026-11-25: "assume their highest defence position normal summon in decklist if face down").
-        /// Null without list data.
+        /// <summary> The highest DEF among the Level 4-or-lower monsters left in their likeliest list: what a
+        /// face-down monster of theirs is assumed to be against a piercing attack. Null without list data.
         /// </summary>
         public int? HighestSetDefense()
         {
@@ -827,19 +812,18 @@ namespace BotTest.Game.AI.Brains
         }
 
         public double[]? AttackerChances(int[] thresholds, int unknownCards, Func<int, (int Attack, int Level)?> stats, int maxLevel = 4) =>
-            // A frozen read (a search copy's) asks the same question at every decision of every line (2026-11-17 profile: a sixth of
-            // the brain's time in the lines). The thresholds are a fixed array, so its identity is part of the key.
+            // A frozen read (a search copy's) asks the same question at every decision of every line. The
+            // thresholds are a fixed array, so its identity is part of the key.
             Frozen
                 ? _frozenAttackers.GetOrAdd((thresholds, unknownCards, maxLevel), _ => AttackerChancesCore(thresholds, unknownCards, stats, maxLevel))?.ToArray()
                 : AttackerChancesCore(thresholds, unknownCards, stats, maxLevel);
 
         private readonly System.Collections.Concurrent.ConcurrentDictionary<(int[] Thresholds, int Unknown, int MaxLevel), double[]?> _frozenAttackers = new();
 
-        /// <summary>
-        /// As <see cref="AttackerChances"/>, but a monster that's a threat on its effect (<paramref name="effectThreat"/>: a bouncer, a
-        /// strong effect) counts at every threshold whatever its ATK: the chance their unknown cards hold a threat (user, 2026-11-24).
-        /// A tagged threat (<paramref name="taggedThreat"/>: the Threat tag, Machina Fortress, Archlord Kristya) counts at any level too:
-        /// those are special summoned (user, 2026-11-24: "main deck threat-tag monsters should count").
+        /// <summary> As <see cref="AttackerChances"/>, but a monster that's a threat on its effect (<paramref
+        /// name="effectThreat"/>: a bouncer, a strong effect) counts at every threshold whatever its ATK: the
+        /// chance their unknown cards hold a threat. A tagged threat (<paramref name="taggedThreat"/>: the Threat
+        /// tag, Machina Fortress, Archlord Kristya) counts at any level too: those are special summoned.
         /// </summary>
         public double[]? ThreatChances(int[] thresholds, int unknownCards, Func<int, (int Attack, int Level)?> stats, Func<int, bool> effectThreat,
             Func<int, bool> taggedThreat) =>
@@ -874,9 +858,7 @@ namespace BotTest.Game.AI.Brains
                     if (left > 0)
                         attackers.Add((tagged || effectThreat != null && effectThreat(id) ? int.MaxValue : s.Attack, left));
                 }
-                // Their Extra Deck's attackers (user, 2026-11-25, Machina #135: Gearframe left in attack position at 900 LP, in reach of a
-                // 2700+ attacker; the main deck had none, XX-Saber Gottoms has 3100): the biggest left, made with
-                // BoardEvaluator.ExtraDeckAttackerChance.
+                // Their Extra Deck's attackers: the biggest left, made with BoardEvaluator.ExtraDeckAttackerChance.
                 int extraBest = 0;
                 foreach (var id in deck.Extra.Keys)
                     if (stats(id) is { } s && s.Attack > extraBest && Remaining(deck, id) > 0)

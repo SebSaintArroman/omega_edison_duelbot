@@ -14,9 +14,8 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        // Their monster zones we saw battling this turn (their turn number): Omega never marks their attackers, and the battler is gone by
-        // the time a trigger after the battle asks us (seen 2026-11-18: Ryko, flipped by Chimeratech Fortress Dragon's attack, destroyed that
-        // same Chimeratech: "the one that had attacked", while the other Chimeratech and Machina Fortress were still to come).
+        // Their monster zones we saw battling this turn (their turn number): Omega never marks their attackers, and
+        // the battler is gone by the time a trigger after the battle asks us.
         private (int Turn, HashSet<int> Zones) _theirAttackedZones = (-1, new HashSet<int>());
         private (int Turn, HashSet<(int Zone, int Id)> Monsters) _opponentBeforeTheirTurn = (-1, new());
         private int _opponentSummonedAndAttackedWithThreat = -1;

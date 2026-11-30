@@ -19,8 +19,6 @@ namespace BotTest.Game.AI.Brains
         /// A small hold on Compulsory Evacuation Device in their turn's chain windows before the attack comes, unless the brain chose it here
         /// (saving our own monster) or it's doomed (HeroFrog's Draw Phase clear marks its backrow doomed). There are plenty of reasons to use it
         /// early, so this is only a nudge; the big cost is on bouncing a monster that comes straight back from the hand (BounceSelfSummoner.cs).
-        /// User, 2026-11-25 (Machina #108, Compulsory in their Draw Phase on Faultroll): "the hold should be large against a monster that has a
-        /// special summon effect from hand (like fortress or faultroll) if it's outside the attacking window, and small for everything else".
         /// </summary>
         private async Task HoldCompulsoryBeforeAttackAsync(DecisionContext<SelectChainData> context, int answer)
         {

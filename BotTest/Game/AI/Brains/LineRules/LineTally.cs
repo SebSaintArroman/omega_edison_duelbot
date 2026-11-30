@@ -6,10 +6,9 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// The line penalties that depend on a sequence of our moves within our turn (user, 2026-11-13: rules whose hold only
-    /// guessed what would happen later are checked against what the line actually does). Each line starts from the real
-    /// turn's TurnRecord, so lines started later in the turn count the same history as the reused tree's older lines.
+    /// <summary> The line penalties that depend on a sequence of our moves within our turn. Each line starts from
+    /// the real turn's TurnRecord, so lines started later in the turn count the same history as the reused tree's
+    /// older lines.
     /// <list type="number">
     /// <item>Lyla's effect in Main Phase 1, then the Battle Phase: LineRules.LylaBeforeBattleCost (weak: Lyla clearing the way for a push is
     /// better than her post-battle gamble).</item>
@@ -78,9 +77,8 @@ namespace BotTest.Game.AI.Brains
         private static readonly int[] JinzoIds = { Jinzo };
         private static readonly int[] ReturnerIds = { JinzoReturner };
 
-        /// <summary>
-        /// Each cost (positive) or bonus (negative) this tally adds to a line, by the rule's name: the score breakdown in the log (user,
-        /// 2026-11-20: "a complete breakdown of what went into the main decision"). Null: nothing recorded.
+        /// <summary> Each cost (positive) or bonus (negative) this tally adds to a line, by the rule's name: the
+        /// score breakdown in the log. Null: nothing recorded.
         /// </summary>
         public Action<string, double>? Charged { get; set; }
 
@@ -114,10 +112,8 @@ namespace BotTest.Game.AI.Brains
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> DrawCards = new();
 
-        /// <summary>
-        /// Whether this card's text has a draw the player activates (Pot of Greed, Upstart Goblin, Allure of Darkness...). A draw in a
-        /// sentence that starts from the card's own destruction doesn't count (live 2026-11-25: Card Trooper's death draw made its mill
-        /// "a draw effect on offer", so every main move after the mill paid DrawLaterCost and ending the turn beat attacking).
+        /// <summary> Whether this card's text has a draw the player activates (Pot of Greed, Upstart Goblin, Allure
+        /// of Darkness...). A draw in a sentence that starts from the card's own destruction doesn't count.
         /// </summary>
         internal static bool Draws(int code) => code > 0 && DrawCards.GetOrAdd(code, id =>
             SearchHost.Available && SearchHost.Cards.Get(id) is { } info &&
@@ -131,7 +127,7 @@ namespace BotTest.Game.AI.Brains
 
         internal static readonly int[] ReturnFromTheDifferentDimension = { CardId.ReturnFromTheDifferentDimension };
         internal static readonly int[] TrapDustshoot = { CardId.TrapDustshoot };
-        internal static readonly int[] JarOfGreed = { CardId.JarOfGreed, LegacyOfYataGarasu }; // and Legacy of Yata-Garasu: the same rules always (user, 2026-11-19)
+        internal static readonly int[] JarOfGreed = { CardId.JarOfGreed, LegacyOfYataGarasu }; // and Legacy of Yata-Garasu: the same rules always
         internal static readonly int[] Gorz = { GorzTheEmissaryOfDarkness };
 
         /// <summary>Our pick for an effect that destroys (any turn): each of our own cards picked costs LineRules.OwnDestroyCost.</summary>
@@ -168,19 +164,18 @@ namespace BotTest.Game.AI.Brains
             var cards = chain.SelectableCards ?? Array.Empty<OmegaBotWrapper.Struct.DynamicCard>();
             if (index < 0 || index >= cards.Length || cards[index].CurrentCoordinates.Controller != 0 || !IsTrap(Canonical(cards[index].ID)))
                 return 0;
-            // Return from the Different Dimension on their turn costs, unless it's about to be destroyed (user, 2026-11-19).
+            // Return from the Different Dimension on their turn costs, unless it's about to be destroyed.
             if (Is(cards[index].ID, ReturnFromTheDifferentDimension))
             {
                 var at = cards[index].CurrentCoordinates;
-                // Even against an attack (user, 2026-11-19: "add the return their turn cost even if it is answering an attack too"): only a
-                // Return about to be destroyed is free.
+                // Even against an attack: only a Return about to be destroyed is free.
                 if (doomed(at.Location, at.Sequence))
                     return 0;
                 note?.Invoke($"  (Return from the Different Dimension on their turn, not about to be destroyed: -{LineRules.ReturnTheirTurnCost:0.#})");
                 return Charge("Return from the Different Dimension on their turn", LineRules.ReturnTheirTurnCost);
             }
-            // Jar of Greed (user, 2026-11-19): on their turn only when it's about to be destroyed, or against an attack with Jar our only card
-            // and Gorz in hand (clearing the field for Gorz).
+            // Jar of Greed: on their turn only when it's about to be destroyed, or against an attack with Jar our
+            // only card and Gorz in hand (clearing the field for Gorz).
             if (Is(cards[index].ID, JarOfGreed))
             {
                 var at = cards[index].CurrentCoordinates;
@@ -188,6 +183,14 @@ namespace BotTest.Game.AI.Brains
                     return 0;
                 note?.Invoke($"  (Jar of Greed on their turn, not about to be destroyed nor clearing the field for Gorz: -{LineRules.JarTheirTurnCost:0.#})");
                 return Charge("Jar of Greed on their turn", LineRules.JarTheirTurnCost);
+            }
+            if (Canonical(cards[index].ID) is CardId.CallOfTheHaunted or CardId.RaigekiBreak)
+            {
+                var at = cards[index].CurrentCoordinates;
+                if (doomed(at.Location, at.Sequence) || attacking ||
+                    Canonical(cards[index].ID) == CardId.CallOfTheHaunted && phase == (int)DuelPhase.End)
+                    return 0;
+                return Charge("Trap used before an attack or removal", LineRules.EarlyTrapCost);
             }
             // Trap Dustshoot fires at the earliest chance (its own rule and DustshootBonus): never charged for being early.
             if (!eventless || phase == (int)OmegaBotWrapper.Enum.DuelPhase.End || Is(cards[index].ID, TrapDustshoot))
@@ -248,15 +251,14 @@ namespace BotTest.Game.AI.Brains
                     var cards = chain.SelectableCards ?? Array.Empty<OmegaBotWrapper.Struct.DynamicCard>();
                     if (index < 0 || index >= cards.Length)
                         return 0;
-                    // A mandatory trigger isn't a use we chose (2026-11-24 live: Lyla's End Phase mill cleared her from the idle summons,
-                    // so "summon Lyla, set, end the turn" never paid the idle charge and beat her attack and effect).
+                    // A mandatory trigger isn't a use we chose.
                     if (!chain.Forced)
                         _idleSummons.Remove(Canonical(cards[index].ID));
                     if (Is(cards[index].ID, ReturnerIds) && cards[index].CurrentCoordinates.Location == (byte)OmegaBotWrapper.Enum.CardLocation.Grave)
                         _returnerRevived = true;
-                    // A monster's effect used in the window it gets (the priority window after its summon), not later: almost always
-                    // right (user, 2026-11-15), so it wins the ties. Not Lyla (her effect waits for the Battle Phase), not a union
-                    // equip (chained to Fortress's summon, a Bottomless takes both).
+                    // A monster's effect used in the window it gets (the priority window after its summon), not
+                    // later: almost always right, so it wins the ties. Not Lyla (her effect waits for the Battle
+                    // Phase), not a union equip (chained to Fortress's summon, a Bottomless takes both).
                     int code = cards[index].ID;
                     // Lyla's effect offered in a chain window (after her summon) counts like her idle activation.
                     if (!_battle && Is(code, Lyla) && cards[index].CurrentCoordinates is
@@ -299,20 +301,19 @@ namespace BotTest.Game.AI.Brains
             string? key = SearchActions.Idle(data).FirstOrDefault(c => SearchActions.Packet(c.Response).AsSpan().SequenceEqual(packet))?.Key;
             int code = key != null ? SearchActions.KeyCardId(key) : 0;
             double cost = 0;
-            // A draw effect on offer that this move isn't: draws come first, so the rest of the turn is played with the new
-            // cards (user, 2026-11-13: "prioritise effects that draw earlier in the turn, so that the lines can play out as
-            // early as possible"). Small: a rule holding a draw back (Upstart Goblin waiting for lethal) still wins.
-            // Main Phase 1: our monsters' effects on offer now (Grepher's discard, a Blackwing's ignition), and their battle-removal threat.
+            // A draw effect on offer that this move isn't: draws come first, so the rest of the turn is played with
+            // the new cards. Small: a rule holding a draw back (Upstart Goblin waiting for lethal) still wins. Main
+            // Phase 1: our monsters' effects on offer now (Grepher's discard, a Blackwing's ignition), and their
+            // battle-removal threat.
             if (!_battle)
             {
                 foreach (var card in data.ActivableCards ?? Array.Empty<OmegaBotWrapper.Struct.DynamicCard>())
                     if (card.CurrentCoordinates is { Controller: 0, Location: (byte)OmegaBotWrapper.Enum.CardLocation.MonsterZone })
                         _effectsBeforeBattle.Add(Canonical(card.ID));
             }
-            // Main Phase 2: such an effect used only now, after a battle that could have removed its monster (user, 2026-11-18: their Fortress's
-            // trigger, a face-down): it should have gone first.
-            // Only in genuine danger (user, 2026-11-18: "only when that monster is in genuine danger of being removed. dont start firing everything
-            // willy nilly"): one of their risky monsters was fought in the battle (gone, or flipped face-up since it began).
+            // Main Phase 2: such an effect used only now, after a battle that could have removed its monster: it
+            // should have gone first. Only in genuine danger: one of their risky monsters was fought in the battle
+            // (gone, or flipped face-up since it began).
             else if (action == MainAction.Activate && key != null && key.Contains("@0.4.") && _effectsBeforeBattle.Contains(Canonical(code)) &&
                      _riskAtBattle > 0 && BattleRemovalRisk != null && BattleRemovalRisk() < _riskAtBattle)
             {
@@ -381,11 +382,11 @@ namespace BotTest.Game.AI.Brains
                     _battle = true;
                     _battleInLine = true;
                     _fusion = false;
-                    // (Sets in Main Phase 1 aren't charged here any more: the brain's hold-sets-for-battle holds charge them, one rule for one
-                    // circumstance; user, 2026-11-18: "why do we have two holds of set for battle phase? we should only have one".)
+                    // (Sets in Main Phase 1 aren't charged here any more: the brain's hold-sets-for-battle holds
+                    // charge them, one rule for one circumstance)
                     if (_lyla)
                     {
-                        // Traps negated (Jinzo, Royal Decree): no trap for her to clear the way past (user, 2026-11-24).
+                        // Traps negated (Jinzo, Royal Decree): no trap for her to clear the way past.
                         bool trapsOff = TrapsNegated?.Invoke() == true;
                         double lylaCost = trapsOff ? LineRules.LylaBeforeBattleTrapsNegatedCost : LineRules.LylaBeforeBattleCost;
                         cost += Charge(trapsOff ? "Lyla's effect before the Battle Phase, traps negated" : "Lyla's effect before the Battle Phase", lylaCost);
@@ -418,9 +419,9 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>
         /// The rules counted when the line ends. Returns the cost they add (a bonus is negative):
-        ///  - RULE line.trap-dustshoot-early: each Trap Dustshoot of ours activated in the line (user, 2026-11-18: "add a rule to trap
-        ///    dustshoot's effect that gets 1 point if it's activated (because it will remove a card almost always)"): the lines' unseen
-        ///    hand cards of theirs are blanks, so it finds nothing there. Counted by the copies that resolved into our graveyard.
+        ///  - RULE line.trap-dustshoot-early: each Trap Dustshoot of ours activated in the line: the lines' unseen
+        ///  hand cards of theirs are blanks, so it finds nothing there. Counted by the copies that resolved into
+        ///  our graveyard.
         ///  - Gladiator Beasts (decks that reward their battles): 1 for each of our Gladiator Beasts that survived attacking.
         /// </summary>
         public double AtLineEnd(SideSummary ours, IEnumerable<(int Player, int Code)> survivedAttacks, bool rewardGladiatorBattles,

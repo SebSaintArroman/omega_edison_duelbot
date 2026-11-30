@@ -2,12 +2,10 @@ using DuelSim.Engine;
 using BotTest.Game.AI.Search;
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// What our real turn has done so far that the search's line penalties depend on (user, 2026-11-13: new lines start "as
-    /// if they'd been around from the start", so they have parity with the lines the reused tree already holds). Every line
-    /// starts its tally from here. Wiped, together with the reused tree, when the opponent activates a card or effect, we draw
-    /// mid-turn, or we chain something outside the plan ("memory wipe conditions": the bot commits while it acts uninterrupted,
-    /// and re-plans from scratch when something new happens).
+    /// <summary> What our real turn has done so far that the search's line penalties depend on. Every line starts
+    /// its tally from here. Wiped, together with the reused tree, when the opponent activates a card or effect, we
+    /// draw mid-turn, or we chain something outside the plan ("memory wipe conditions": the bot commits while it
+    /// acts uninterrupted, and re-plans from scratch when something new happens).
     /// </summary>
     internal sealed record TurnRecord
     {

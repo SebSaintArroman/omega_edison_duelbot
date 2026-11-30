@@ -42,16 +42,14 @@ namespace BotTest.Game.AI.Brains
             var opponents = (await GetEnemyMonsterCardsAsync()).Where(card => !card.IsDisabled()).ToList();
             if (opponents.Count == 0)
                 return null;
-            // An unknown face-down is worth a battle only with an attacker that beats what it's assumed to be (seen 2026-11-11:
-            // Substitoad, 100 ATK, entered the Battle Phase for a face-down Ryko it couldn't kill, and the flip killed it).
+            // An unknown face-down is worth a battle only with an attacker that beats what it's assumed to be.
             if (opponents.Any(card => !card.IsFaceup()) && attackers.Any(card => card.Attack > OpponentMemory.LowestFaceDownDefense(opponents)))
                 return null;
             await RefreshRewardOnDestroyAsync(opponents);
             if (attackers.Any(attacker => HasGoodAttack(attacker, opponents, attackers) || HasHarmlessAttack(attacker, opponents)))
                 return null;
-            // A crash that pays off (Fortress destroys a card, Returner revives Jinzo): the battle step makes it (see the
-            // CrashForBattlePayoff attack), so the Battle Phase isn't skipped (seen 2026-11-12: Jinzo - Returner summoned "to
-            // crash into Rai-Mei", then the Battle Phase was skipped as "nothing it can attack").
+            // A crash that pays off (Fortress destroys a card, Returner revives Jinzo): the battle step makes it
+            // (see the CrashForBattlePayoff attack), so the Battle Phase isn't skipped.
             if (attackers.Any(attacker => BattleDeathPayoff(attacker) != null && opponents.Any(target =>
                     target.IsFaceup() && target.IsAttack() && target.Attack >= attacker.Attack &&
                     !BouncesAttacker(target) && !DestroysByEffectInBattle(target, attacker))))
@@ -59,11 +57,7 @@ namespace BotTest.Game.AI.Brains
             return "no attacker has a worthwhile attack";
         }
 
-        /// <summary>
-        /// Whether anything we'd set waits for Main Phase 2, thought through before setting (user, 2026-11-13: "am I going to
-        /// set? is a battle phase possible? do I want to attack with anything? if I want to attack, then hold the set until mp2
-        /// and move into battle phase. if I don't want to attack, then consider if there's a monster i want to atk with that
-        /// could be special summoned, if there is, hold the set until mp2, special summon the monster, and attack"):
+        /// <summary> Whether anything we'd set waits for Main Phase 2, thought through before setting:
         ///  1. Main Phase 1 with a Battle Phase possible;
         ///  2. an attack we want with what's out (a face-up attacker and a Battle Phase worth entering), or
         ///  3. a monster we could Special Summon now that has an attack we'd want (see SummonToAttackAsync).

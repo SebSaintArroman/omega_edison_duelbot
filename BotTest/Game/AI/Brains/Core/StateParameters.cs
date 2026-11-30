@@ -3,10 +3,11 @@ using System.Reflection;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// The brain's numbers follow its strategic state (StateTuning; user, 2026-11-25): each [Tunable] property with a value for some state
-    /// (<c>Key@State</c> in the tuning file) switches to that state's value, along the state's chain, whenever the state changes, and back
-    /// to its base value when it leaves. Rule probabilities and hold costs read the state themselves (RuleGates); the shared static numbers
-    /// follow the bot's ambient state, set here too.
+    /// The brain's numbers follow its strategic state (StateTuning): each [Tunable] property with a value
+    /// for some state (<c>Key@State</c> in the tuning file) switches to that state's value, along the state's
+    /// chain, whenever the state changes, and back to its base value when it leaves. Rule probabilities and hold
+    /// costs read the state themselves (RuleGates); the shared static numbers follow the bot's ambient state, set
+    /// here too.
     /// </summary>
     public abstract partial class DeckBotBrain : IStateTunable
     {

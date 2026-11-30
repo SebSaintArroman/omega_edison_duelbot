@@ -8,15 +8,13 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Return from the Different Dimension (shared staple, first in BlackwingHybrid, 2026-11-10): pay half our LP, Special
-    /// Summon as many of our banished monsters as possible; they're banished again in the End Phase. Two uses only (user,
-    /// 2026-11-12):
+    /// <summary> Return from the Different Dimension (shared staple, first in BlackwingHybrid): pay half our LP,
+    /// Special Summon as many of our banished monsters as possible; they're banished again in the End Phase. Two
+    /// uses only:
     ///  1. our turn, Main Phase 1 or the Battle Phase: the returned monsters attack for lethal (what the card is for);
-    ///  2. much more rarely, their Battle Phase: the returned monsters block a lethal attack (a last resort).
-    /// Never for card advantage: the monsters go away in the End Phase whichever turn it is (round-robin 45 / 49: their End
-    /// Phase use paid 1125 and 3600 LP, and the monsters were banished again).
-    /// Monsters to keep are picked by ATK when there are more than free zones.
+    ///  2. much more rarely, their Battle Phase: the returned monsters block a lethal attack (a last resort). Never
+    ///  for card advantage: the monsters go away in the End Phase whichever turn it is. Monsters to keep are picked
+    ///  by ATK when there are more than free zones.
     /// </summary>
     public abstract partial class DeckBotBrain
     {

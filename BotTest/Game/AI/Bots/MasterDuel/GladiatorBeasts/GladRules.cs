@@ -19,14 +19,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         public const string TagOutUnusable = "glads.tag-out-unusable";
         public const string TagPick = "glads.tag-pick";
         public const string Gyzarus = "glads.gyzarus";
-        public const string GyzarusTag = "glads.gyzarus-tag";
         public const string Heraklinos = "glads.heraklinos";
         public const string HeraklinosNegate = "glads.heraklinos-negate";
         public const string BestiariForGyzarus = "glads.bestiari-for-gyzarus";
-        public const string GladSummon = "glads.glad-summon";
         public const string WarChariot = "glads.war-chariot";
         public const string IndomitableRecycle = "glads.indomitable-recycle";
-        /// <summary>Indomitable's GY effect held while firing it would leave no Gladiator Beast card in the GY (user, 2026-11-26).</summary>
+        /// <summary>Indomitable's GY effect held while firing it would leave no Gladiator Beast card in the
+        /// GY.</summary>
         [HoldCost(HoldCosts.Standard)]
         public const string IndomitableKeepOne = "glads.indomitable-keep-one";
         /// <summary>Stack the fewest attack boosts (Skill Successor, Indomitable, its recycles) to get a Glad over their monster.</summary>
@@ -34,7 +33,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         /// <summary>Raigeki Break on a big threat only (worth two cards): their attacker, or the wall our attacker can't get over.</summary>
         public const string RaigekiThreat = "glads.raigeki-threat";
         public const string Discard = "glads.discard";
-        /// <summary>Routine: tag out into Bestiari, then Gyzarus destroys their set Ryko unflipped (round-robin 29b).</summary>
+        /// <summary>Routine: tag out into Bestiari, then Gyzarus destroys their set Ryko unflipped.</summary>
         public const string GyzarusForRyko = "glads.gyzarus-for-ryko";
     }
 }

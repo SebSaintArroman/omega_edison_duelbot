@@ -20,9 +20,9 @@ public sealed record DuelResult(int Winner, string Reason, int Turns, int[] Life
 internal sealed partial class DuelHost : IDisposable
 {
     public const int MaxTurns = 150;
-    /// <summary>Loop guard: the same player activating the same card this many times in a row, with its deck the same size each time, cancels
-    /// the duel. (A deck that shrinks is progress, not a loop: Substitoad tributing into a Frog from the deck again and again ends when the
-    /// Frogs run out; user, 2026-11-24: "using substitoad again and again though is very legitimate and should stay in as an option".)</summary>
+    /// <summary>Loop guard: the same player activating the same card this many times in a row, with its deck the
+    /// same size each time, cancels the duel. (A deck that shrinks is progress, not a loop: Substitoad tributing
+    /// into a Frog from the deck again and again ends when the Frogs run out)</summary>
     public const int MaxSameActivationsInARow = 5;
     /// <summary>Loop guard backstop: decisions (including automatic ones) allowed in a single turn.</summary>
     public const int MaxDecisionsPerTurn = 400;
@@ -39,8 +39,8 @@ internal sealed partial class DuelHost : IDisposable
     private readonly CardStore _cards;
     private readonly Random _rng;
     private readonly Prompt?[] _pending = new Prompt?[2];
-    // Timeouts in a row per player: a bot that stopped answering (crashed) ends the duel instead of being waited on for
-    // every prompt (seen 2026-11-12: a crashed bot left two duels running for 12 hours).
+    // Timeouts in a row per player: a bot that stopped answering (crashed) ends the duel instead of being waited on
+    // for every prompt.
     private readonly int[] _timeoutsInARow = new int[2];
     private const int MaxTimeoutsInARow = 3;
     private readonly ulong[] _selectHint = new ulong[2];
@@ -91,8 +91,8 @@ internal sealed partial class DuelHost : IDisposable
         }
     }
 
-    /// <summary>A chain window opened by nothing: no chain to answer, no attack, no summon just made (their Draw Phase, an open
-    /// priority pass). A trap fired here could have waited (user, 2026-11-19: "a general 'last possible moment' rule for all traps").</summary>
+    /// <summary>A chain window opened by nothing: no chain to answer, no attack, no summon just made (their Draw
+    /// Phase, an open priority pass). A trap fired here could have waited.</summary>
     public bool Attacking { get { lock (_core) return _attack != null; } }
 
     internal bool IsOpponentAttacking(int viewer)
@@ -562,9 +562,9 @@ internal sealed partial class DuelHost : IDisposable
                     }
                 }
                 Event?.Invoke($"  chain {chainCount}: player {triggerController} activates {CardName(code)}");
-                // Loop guard: same player, same card, same effect, N activations with no other activation in between. (By effect:
-                // Indomitable Gladiator Beast from the hand, then its recycle from the GY, alternating, is a plan, not a loop;
-                // round-robin 13 was ended as a draw by this guard.)
+                // Loop guard: same player, same card, same effect, N activations with no other activation in
+                // between. (By effect: Indomitable Gladiator Beast from the hand, then its recycle from the GY,
+                // alternating, is a plan, not a loop)
                 uint deck = triggerController < 2 ? _duel.QueryCount((byte)triggerController, Ocg.LocDeck) : 0;
                 _sameActivations = _lastActivation == (triggerController, code, desc, deck) ? _sameActivations + 1 : 1;
                 _lastActivation = (triggerController, code, desc, deck);

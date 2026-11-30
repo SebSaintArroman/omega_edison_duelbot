@@ -124,9 +124,9 @@ namespace BotTest.Game.AI.Brains
                 ObserveRevealedOpponentCards(context, opponent.Select(x => BoardAssessment.KnownId(x.Card)));
             }
 
-            // Face-up monsters on the field: their effects plus their size, both by the user's tables (user, 2026-11-13: "use
-            // that table for all atk and def scoring"): the scorer's printed-ATK part is swapped for the table value of the
-            // current ATK (only the stat of its position: DEF in defence, as the search counts it).
+            // Face-up monsters on the field: their effects plus their size, both by the user's tables: the scorer's
+            // printed-ATK part is swapped for the table value of the current ATK (only the stat of its position:
+            // DEF in defence, as the search counts it).
             if (!fromHand)
             {
                 var enemyGrave = (await CurrentField.GetBotField()).EnemySide.Grave ?? Array.Empty<int>();
@@ -172,8 +172,7 @@ namespace BotTest.Game.AI.Brains
                 if (matters == null)
                     Note(context, $"{CardNames.Get(x.Card.ID)} is face-up but doesn't get in our way: a set card is the better target");
             }
-            // A set spell/trap is at least one card (user, 2026-11-13: "it should score 1 because it's 1 card"; it scored 0, so
-            // Ryko took Sangan at 1.0 over it). Raised below when we attack this turn or push next turn.
+            // A set spell/trap is at least one card. Raised below when we attack this turn or push next turn.
             foreach (var x in opponent.Where(x => !x.Card.IsFaceup() && x.Card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone))
                 effectScores[x.Index] = SetCardBaseScore;
 
@@ -182,17 +181,16 @@ namespace BotTest.Game.AI.Brains
             // removal (DAD) can take the monsters after.
             bool attackingSoon = IsOwnTurn(context.Header) && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 &&
                                  (await GetBotMonsterCardsAsync()).Any(card => card.IsFaceup() && card.IsAttack());
-            // A removal pick told to take a monster first (Dark Armed Dragon's first use: a Bottomless / Torrential in their set
-            // cards is chained in response anyway, so DAD on a monster takes two cards; user, 2026-11-12).
+            // A removal pick told to take a monster first (Dark Armed Dragon's first use: a Bottomless / Torrential
+            // in their set cards is chained in response anyway, so DAD on a monster takes two cards).
             bool monsterFirst = MonsterBeforeSetsTurn == context.Header.CurrentTurn &&
                                 opponent.Any(x => x.Card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone);
             if (MonsterBeforeSetsTurn == context.Header.CurrentTurn)
                 MonsterBeforeSetsTurn = -1;
             if (monsterFirst)
                 Note(context, "their set cards can wait: a summon-response trap among them is chained now anyway, so a monster first (two cards for one)");
-            // On their turn (Ryko flipped by their attack), with a push of ours coming next turn: their set cards first too, so
-            // it doesn't run into them (user, 2026-11-13: "the bot should consider if it thinks it has a push next turn that it
-            // needs my backrow gone for").
+            // On their turn (Ryko flipped by their attack), with a push of ours coming next turn: their set cards
+            // first too, so it doesn't run into them.
             string? pushNext = !IsOwnTurn(context.Header) && !monsterFirst ? await PushNextTurnAsync() : null;
             if ((attackingSoon || pushNext != null) && !monsterFirst)
             {
@@ -205,15 +203,12 @@ namespace BotTest.Game.AI.Brains
                         : $"we push next turn ({pushNext}): their {setCards.Count} set card(s) first (score {SetCardBeforeAttackScore})");
             }
 
-            // In their Battle Phase (e.g. Ryko flipped by an attack): normally still the best monster. A monster that
-            // still has to attack this turn comes first only when its attack matters: the damage still to come is
-            // lethal or leaves us within reach of their board, or it would destroy a monster of ours that isn't
-            // expendable. Then the biggest of those.
-            // The damage is judged per pick, after that pick's kill (user, 2026-11-25, Machina #119: Ryko took Gardestrike 2100 over
-            // Airbellum 1600 because both attacks together were lethal, but either kill alone left 2500 LP alive and in reach of their board:
-            // "neither card would have killed the bot, nor made a significant difference on the bot's clock", so Airbellum's live discard
-            // effect decides). A kill matters by damage when it leaves us in a better spot (not dead, or out of their board's reach)
-            // than another pick would; picks equally good on that go by their effects.
+            // In their Battle Phase (e.g. Ryko flipped by an attack): normally still the best monster. A monster
+            // that still has to attack this turn comes first only when its attack matters: the damage still to come
+            // is lethal or leaves us within reach of their board, or it would destroy a monster of ours that isn't
+            // expendable. Then the biggest of those. The damage is judged per pick, after that pick's kill. A kill
+            // matters by damage when it leaves us in a better spot (not dead, or out of their board's reach) than
+            // another pick would; picks equally good on that go by their effects.
             var stillToAttack = await StillToAttackThisTurnAsync(context.Header);
             var coming = opponent.Where(x => stillToAttack(x.Card)).ToList();
             var dangerAfter = new Dictionary<int, int>();
@@ -244,10 +239,10 @@ namespace BotTest.Game.AI.Brains
             if (mattering.Count > 0)
                 Note(context, $"their Battle Phase: hit a monster still to attack ({string.Join(", ", mattering.Select(x => $"{CardNames.Get(x.Card.ID)} {x.Card.Attack}"))}): " +
                               (damageMatters ? "the damage still to come matters" : "it would destroy one of our monsters"));
-            // Dark Armed Dragon's destroy (user, 2026-11-12): the first use takes a monster (one DAD can't get over, or one whose
-            // "destroyed by battle" effect a battle would set off); after that DAD itself attacks over almost anything, so its
-            // uses clear the way: monsters bigger than DAD, then set spells/traps and "destroyed by battle" monsters, then the
-            // other monsters, face-up spells/traps last.
+            // Dark Armed Dragon's destroy: the first use takes a monster (one DAD can't get over, or one whose
+            // "destroyed by battle" effect a battle would set off); after that DAD itself attacks over almost
+            // anything, so its uses clear the way: monsters bigger than DAD, then set spells/traps and "destroyed
+            // by battle" monsters, then the other monsters, face-up spells/traps last.
             var dadGroup = new Dictionary<int, int>();
             if (hint == DHint.DESTROY && _dadTarget is { } dad && dad.Turn == context.Header.CurrentTurn)
             {
@@ -321,12 +316,10 @@ namespace BotTest.Game.AI.Brains
             @"exactly (\d|one|two|three|four|five) (\w+)(?:-type)? monsters? in your (?:graveyard|gy)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-        /// <summary>
-        /// Why a revealed hand card counts as live: its summon condition ("exactly 4 Fairy monsters in your GY": Archlord
-        /// Kristya; "exactly 3 DARK": Dark Armed Dragon) is met or nearly so. Their graveyard, plus the other revealed hand
-        /// cards that fit (they can get there), plus one for a battle, reach the number, without the graveyard already
-        /// being past it (user, 2026-11-11: Kristya with 3 Fairies in their GY was "nearly live" and the best Dustshoot pick).
-        /// Null otherwise.
+        /// <summary> Why a revealed hand card counts as live: its summon condition ("exactly 4 Fairy monsters in
+        /// your GY": Archlord Kristya; "exactly 3 DARK": Dark Armed Dragon) is met or nearly so. Their graveyard,
+        /// plus the other revealed hand cards that fit (they can get there), plus one for a battle, reach the
+        /// number, without the graveyard already being past it. Null otherwise.
         /// </summary>
         private static async Task<string?> NearlyLiveBossAsync(int id, IReadOnlyCollection<int> grave, IReadOnlyCollection<int> otherHand)
         {

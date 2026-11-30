@@ -12,11 +12,9 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.last-resort-blocker
-        /// Round-robin 5 / 14b (user, 2026-11-13: "a last resort behaviour"): their board (and hand) is likely lethal next turn
-        /// (LastResortLethalChance) and a blocker makes it much less likely (LastResortBlockerDrop): set the best one. D.D. Crow
-        /// only when there's no other monster ("any other monster would be a better set").
+        /// <summary> RULE deck.last-resort-blocker Round-robin 5 / 14b: their board (and hand) is likely lethal
+        /// next turn (LastResortLethalChance) and a blocker makes it much less likely (LastResortBlockerDrop): set
+        /// the best one. D.D. Crow only when there's no other monster ("any other monster would be a better set").
         /// </summary>
         private async Task<IdleCmdResponse?> LastResortBlockerAsync(SummonSituation s)
         {

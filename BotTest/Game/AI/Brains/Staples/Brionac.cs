@@ -8,11 +8,10 @@ using OmegaBotWrapper.Struct;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// Brionac, Dragon of the Ice Barrier, shared by every deck that runs it (moved from the Machina brain, 2026-11-10):
-    /// discard any number of cards to return as many of their cards to the hand. An Extra Deck monster or token goes
-    /// back for good (Stardust Dragon can't stop it: a bounce isn't destruction), a big threat at least has to be summoned
-    /// again, and bouncing everything in our way can be lethal. Seen 2026-11-10: Blackwing held Brionac against Stardust
-    /// and King of the Beasts with three cards in hand, because only its 2300 ATK was weighed.
+    /// Brionac, Dragon of the Ice Barrier, shared by every deck that runs it: discard any number of cards
+    /// to return as many of their cards to the hand. An Extra Deck monster or token goes back for good (Stardust
+    /// Dragon can't stop it: a bounce isn't destruction), a big threat at least has to be summoned again, and
+    /// bouncing everything in our way can be lethal.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -85,10 +84,9 @@ namespace BotTest.Game.AI.Brains
             }
             if (!Rule(rule))
                 return null;
-            // A monster whose effect works from the hand (Kalut, Honest, Gorz) goes back last while another target exists
-            // (user, 2026-11-12, round-robin 44b: Kalut bounced instead of Blizzard became their combat trick). Harmless when
-            // every monster of theirs goes (no battling monster to boost), or when one of our hits alone is lethal (Gorz can't
-            // come out of a hit that ends the duel).
+            // A monster whose effect works from the hand (Kalut, Honest, Gorz) goes back last while another target
+            // exists. Harmless when every monster of theirs goes (no battling monster to boost), or when one of our
+            // hits alone is lethal (Gorz can't come out of a hit that ends the duel).
             bool allGo = enemy.All(card => targets.Any(t => t.CurrentCoordinates.Sequence == card.CurrentCoordinates.Sequence &&
                                                             t.CurrentCoordinates.Location == card.CurrentCoordinates.Location));
             int bestHit = (await GetBotMonsterCardsAsync()).Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked)

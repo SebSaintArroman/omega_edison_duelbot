@@ -32,12 +32,12 @@ namespace BotTest.Game.AI.Brains
             if (response.Action == BattleAction.Attack)
             {
                 var attacker = Search.SearchActions.AttackerFor(context.StateData, response.Index);
-                _declaredAttacker = attacker;
+                _battle.DeclaredAttacker = attacker;
                 if (attacker.ID > 0)
                     await NoteAttackForMirrorForceAsync(attacker);
-                if (_selectedDefenderCard is DynamicCard target && BouncesAttacker(target))
+                if (_battle.PlannedDefender is DynamicCard target && BouncesAttacker(target))
                     _bouncerAttacksThisTurn++;
-                if (_selectedDefenderCard == null && _enemyFieldEmpty)
+                if (_battle.PlannedDefender == null && _enemyFieldEmpty)
                 {
                     // A direct attack into an empty field: a chance for them to Gorz. If they don't, the cards they hold now
                     // probably aren't Gorz (checked at our next decision).
@@ -57,8 +57,6 @@ namespace BotTest.Game.AI.Brains
 
         private int _battleTurn = -1;
         private int _bouncerAttacksThisTurn;
-        // The monster attacking now (for the target prompt that follows the attack).
-        private DynamicCard _declaredAttacker;
 
         /// <summary>
         /// A target the deck wants this attacker to take out before

@@ -67,9 +67,8 @@ namespace BotTest.Game.AI.Brains
                 return null;
             if (await LylaClearsTheWayAsync(context, state, what) is IdleCmdResponse lylaFirst)
                 return lylaFirst;
-            // The revive and the synchro as one routine (user, 2026-11-13: no Plaguespreader brought back for a synchro that then
-            // isn't made; seen: Plaguespreader revived, Cyber Dragon paid, and the Gottoms it was for held back). Checked and
-            // scored on the engine, against every other move, before Plaguespreader leaves the graveyard.
+            // The revive and the synchro as one routine. Checked and scored on the engine, against every other
+            // move, before Plaguespreader leaves the graveyard.
             if (!await ContinueRoutineAsync(context, "Plaguespreader synchro", $"{what}: {why}",
                     new RoutineStep(MainAction.Activate, PlaguespreaderZombie, "Plaguespreader from the graveyard"),
                     new[] { new RoutineStep(MainAction.SpSummon, plan.Synchro.Id, $"synchro summon {CardNames.Get(plan.Synchro.Id)}") }) ||
@@ -80,11 +79,9 @@ namespace BotTest.Game.AI.Brains
             return response;
         }
 
-        /// <summary>
-        /// Plaguespreader Zombie Normal Summoned from the hand is for a synchro straight after (user, 2026-11-13: "if you're
-        /// summoning plague you should synchro straight after - add that as a routine. if you just want to get plague into play
-        /// from hand, it should be a set (in mp2)"): the summon and the synchro as one routine, picked and justified like the
-        /// graveyard revive. Null when there's no synchro worth it (the generic summon rules don't summon it face-up either).
+        /// <summary> Plaguespreader Zombie Normal Summoned from the hand is for a synchro straight after: the
+        /// summon and the synchro as one routine, picked and justified like the graveyard revive. Null when there's
+        /// no synchro worth it (the generic summon rules don't summon it face-up either).
         /// </summary>
         private async Task<IdleCmdResponse?> TryPlagueSummonSynchroAsync(DecisionContext<IdleCmdData> context, IdleCmdData state,
             List<DynamicCard> enemyMonsters, List<DynamicCard> botMonsters, string rule)
@@ -110,10 +107,9 @@ namespace BotTest.Game.AI.Brains
             return response;
         }
 
-        /// <summary>
-        /// Before a synchro play: Lyla, Normal Summoned, destroys one of their spells/traps first, clearing the way like MST
-        /// (user, 2026-11-13: "should've used lyla before summoning plague and going for a synchro. lyla, like MST, would 'clear
-        /// the way' for the play"). Summon and effect as one routine; the synchro is re-planned after (Lyla may be its material).
+        /// <summary> Before a synchro play: Lyla, Normal Summoned, destroys one of their spells/traps first,
+        /// clearing the way like MST. Summon and effect as one routine; the synchro is re-planned after (Lyla may
+        /// be its material).
         /// </summary>
         private async Task<IdleCmdResponse?> LylaClearsTheWayAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, string play)
         {
@@ -168,8 +164,7 @@ namespace BotTest.Game.AI.Brains
         /// A Tuner of ours already on the field (Plaguespreader brought out for another reason, a summoned Tuner) plus a
         /// non-Tuner of ours: the synchro of their Levels, the best one on offer (an answer first, else the biggest; lethal
         /// first of all), when it's worth the materials. A Plaguespreader on the field is a one-shot body (banished when it
-        /// leaves): its synchro costs nearly nothing. Seen 2026-11-10: Lyla (effect used) + Plaguespreader on the field and
-        /// no Brionac (Level 6), because only Plaguespreader from the graveyard was looked at.
+        /// leaves): its synchro costs nearly nothing.
         /// </summary>
         protected async Task<IdleCmdResponse?> TryFieldTunerSynchroAsync(DecisionContext<IdleCmdData> context, IdleCmdData state,
             List<DynamicCard> enemyMonsters, List<DynamicCard> botMonsters, string rule)
@@ -207,8 +202,8 @@ namespace BotTest.Game.AI.Brains
                 return null;
             bool freeTuner = plan.Tuner.IsCode(PlaguespreaderZombie);
             string what = $"{CardNames.Get(plan.Tuner.ID)} + {CardNames.Get(plan.Material.ID)} into {CardNames.Get(plan.Synchro.Id)}";
-            // A Plaguespreader already on the field only pays off as synchro material, and the synchro turns two monsters into one:
-            // no spend hold applies (user, 2026-11-13: "you should've synchro'd with it when you summoned it, and every turn since").
+            // A Plaguespreader already on the field only pays off as synchro material, and the synchro turns two
+            // monsters into one: no spend hold applies.
             string? why = freeTuner
                 ? "Plaguespreader on the field only pays off as synchro material (a one-shot body, banished when it leaves), and the synchro adds no monster"
                 : await JustifySpendAsync(context, what, newAtk: plan.Synchro.Attack, fieldMaterials: new[] { plan.Tuner, plan.Material }, removal: false,

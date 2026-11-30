@@ -29,14 +29,13 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         protected double FaceDownRykoChance(DynamicCard faceDown) =>
             BoardAssessment.KnownId(faceDown) is int known and > 0 ? (known == RykoLightswornHunter || FlipHitsACard(known) ? 1.0 : 0.0)
-            : HamsterSet(faceDown.CurrentCoordinates.Sequence) ? 1.0 // what Mega Hamster set: assumed Ryko (round-robin 29a)
+            : HamsterSet(faceDown.CurrentCoordinates.Sequence) ? 1.0 // what Mega Hamster set: assumed Ryko
             : OpponentDeck.FlipDestroyChance(faceDown.CurrentCoordinates.Sequence) is double read
-                // While we have little idea what deck they're on, a face-down is overweighted as Ryko (user, 2026-11-13: "bump it
-                // up to say 30% until you have an idea of what deck the opponent is on").
+                // While we have little idea what deck they're on, a face-down is overweighted as Ryko.
                 ? (OpponentDeck.TopTypeChance() < OpponentDeckPredictor.KnownTypeChance ? Math.Max(read, UnknownDeckRykoChance) : read)
                 : 1.0;
 
-        /// <summary>Where FaceDownRykoChance's number came from (for the log: 2026-11-17, every hold note read "Ryko 100%").</summary>
+        /// <summary>Where FaceDownRykoChance's number came from (for the log).</summary>
         protected string FaceDownRykoWhy(DynamicCard faceDown)
         {
             int zone = faceDown.CurrentCoordinates.Sequence;

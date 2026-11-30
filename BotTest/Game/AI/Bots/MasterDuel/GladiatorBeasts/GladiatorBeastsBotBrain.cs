@@ -24,7 +24,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
     /// </summary>
     public sealed class GladiatorBeastsBotBrain : DeckBotBrain
     {
-        // ------------------------------------------------------------------ tunable numbers (bot-tuning-GladiatorBeasts.txt, user 2026-11-16)
+        // ------------------------------------------------------------------ tunable numbers
 
         [Tunable("A Gladiator board's worth for the tag-out weighing: per monster, this + GladBodyPerThousand x ATK/1000.")]
         public static readonly Tuned<double> GladBodyBase = new(0.6);
@@ -59,11 +59,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         [Tunable("Tag-out value: extra when the tagged-in monster is bigger than their best attacker.")]
         public static readonly Tuned<double> TagBodySafeBonus = new(0.3);
 
-        /// <summary>
-        /// Indomitable Gladiator Beast may go off in a Main Phase while it can come back for another use: its GY effect returns it
-        /// to the hand for a Gladiator Beast card in the GY (user, 2026-11-15: "indomitable might be necessary to use earlier than
-        /// the damage step (mp1) so that you can use it multiple times ... although the last one of those should still be damage
-        /// step"). The last use (no Gladiator Beast card left in the GY to pay for the return) waits for the damage step.
+        /// <summary> Indomitable Gladiator Beast may go off in a Main Phase while it can come back for another use:
+        /// its GY effect returns it to the hand for a Gladiator Beast card in the GY. The last use (no Gladiator
+        /// Beast card left in the GY to pay for the return) waits for the damage step.
         /// </summary>
         protected override async Task<bool> StatBoostMayGoEarlyAsync(DynamicCard card, DuelPhase phase)
         {
@@ -81,33 +79,31 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         {
         }
 
-        // Version history: 1 = 2026-11-10 first build (tag-out picks, contact fusions, on-summon targets, War Chariot,
-        // Heraklinos negates, discards).
-        public override int BrainVersion => 7; // v7: turn-start searches send their lines to moves short of them; replays draw the real cards (pre-errata ids); borrowed monsters may change position in the lines (shared). v6: attacks made safe by Shield Warrior / Waboku for a tag-out (shared). v5: Retiari tagged in for their graveyard; Gyzarus fodder tagged in for its effect. v4: Raigeki Break only on big threats; boosts equally costed. v3: attack boosts stacked over a wall; Indomitable recycle counts War Chariot. v2: Shield Warrior a value set
+        // Recorded in duel results to identify the strategy version.
+        public override int BrainVersion => 7;
 
         private static void Note<T>(DecisionContext<T> context, string message) => context.Bot.LogNote($"glads: {message}");
 
         private static bool IsGlad(DynamicCard card) => card.ID > 0 && card.IsCode(CardId.GladMonsters);
 
-        // Shield Warrior works from the graveyard (banish it: our monsters survive a battle): set, it bluffs a Ryko and gets
-        // there by being destroyed (user, 2026-11-11). Ryko too (the shared default).
-        // The MCTS's card values for this deck (user, 2026-11-11): graveyard effects. Shield Warrior saves our monsters in
-        // battle, Skill Successor gives +800, Indomitable comes back to the hand for two Gladiator Beast cards.
-        // The Gladiator Beast Darius revives is a combo piece into the Contact Fusions, not a card that stays: it goes back
-        // to the deck when Darius leaves (and its effects are negated meanwhile), so a line's end board doesn't count it
-        // (user, 2026-11-11: "don't count the glad that darius brings back as a plus"). Told apart as a negated main-deck
-        // Gladiator Beast next to a face-up Darius.
-        // A Gladiator Beast that battles tags out at the end of the Battle Phase (and its tag-in gets an effect): battling pays
-        // even when it would lose, if Shield Warrior / Waboku keep it alive (user, 2026-11-11). Not a negated one (Darius'
-        // revive): its tag-out is negated too. Heraklinos has no tag-out.
+        // Shield Warrior works from the graveyard (banish it: our monsters survive a battle): set, it bluffs a Ryko
+        // and gets there by being destroyed. Ryko too (the shared default). The MCTS's card values for this deck:
+        // graveyard effects. Shield Warrior saves our monsters in battle, Skill Successor gives +800, Indomitable
+        // comes back to the hand for two Gladiator Beast cards. The Gladiator Beast Darius revives is a combo piece
+        // into the Contact Fusions, not a card that stays: it goes back to the deck when Darius leaves (and its
+        // effects are negated meanwhile), so a line's end board doesn't count it. Told apart as a negated main-deck
+        // Gladiator Beast next to a face-up Darius. A Gladiator Beast that battles tags out at the end of the
+        // Battle Phase (and its tag-in gets an effect): battling pays even when it would lose, if Shield Warrior /
+        // Waboku keep it alive. Not a negated one (Darius' revive): its tag-out is negated too. Heraklinos has no
+        // tag-out.
         protected override string? BattleGain(DynamicCard attacker) =>
             SummonLock(attacker) == null && attacker.Negator.Location == 0 && (attacker.IsCode(CardId.Glads) || attacker.IsCode(CardId.GladiatorBeastGyzarus))
                 ? "it tags out after battling (a tag-in with its effect)" : null;
 
         internal override bool RewardGladiatorBattles => true;
 
-        // The cards that stop the tag-out's Special Summon (user, 2026-11-11: "might be simpler to list them"). Royal Oppression
-        // negates it (for 800 LP), so it counts too.
+        // The cards that stop the tag-out's Special Summon. Royal Oppression negates it (for 800 LP), so it counts
+        // too.
         private static readonly int[] SummonLockMonsters =
         {
             ArchlordKristya, // Archlord Kristya
@@ -121,14 +117,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         private bool _oppression;
 
         /// <summary>
-        /// What stops this attacker's tag-out, or null: Royal Oppression, or lock monsters of theirs face-up that our attackers can't
-        /// run over this Battle Phase (one it beats goes before the tag-out; user, 2026-11-11: "the monster ones can be ignored
-        /// if they can be attacked over").
+        /// What stops this attacker's tag-out, or null: Royal Oppression, or lock monsters of theirs
+        /// face-up that our attackers can't run over this Battle Phase (one it beats goes before the tag-out).
         /// </summary>
-        /// <summary>
-        /// A Special Summon lock monster of theirs that this attacker runs over, while a Gladiator Beast of ours is set to tag
-        /// out (one that battled, or this one): it goes first, so the lock is gone by the end of the Battle Phase (user,
-        /// 2026-11-11: the other attackers should "actually hit the lock monsters first"). The strongest one it beats.
+        /// <summary> A Special Summon lock monster of theirs that this attacker runs over, while a Gladiator Beast
+        /// of ours is set to tag out (one that battled, or this one): it goes first, so the lock is gone by the end
+        /// of the Battle Phase. The strongest one it beats.
         /// </summary>
         protected override async Task<(DynamicCard Target, string Why)?> PriorityAttackTargetAsync(DynamicCard attacker)
         {
@@ -147,9 +141,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             return (target, $"{CardNames.Get(target.ID)} stops Special Summons, so our Gladiator Beasts can't tag out while it's there");
         }
 
-        /// <summary>
-        /// A Gladiator Beast isn't expendable or a cheap attacker (round-robin 29b: Darius sent into a likely Ryko "as a cheap
-        /// monster"): its value is the tag-out after battle, which Ryko's flip takes away. A negated one (Darius' revive) still is.
+        /// <summary> A Gladiator Beast isn't expendable or a cheap attacker: its value is the tag-out after battle,
+        /// which Ryko's flip takes away. A negated one (Darius' revive) still is.
         /// </summary>
         protected override bool IsExpendable(DynamicCard card) =>
             card.IsCode(CardId.ShieldWarrior) || // CSV M6: Shield Warrior is expendable (it works from the graveyard)
@@ -174,8 +167,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             int theirPower = theirs.IsAttack() ? theirs.Attack : theirs.Defense;
             if (ours.Attack > theirPower)
                 return null; // it wins already
-            // Our own card on the chain already removes their battling monster (user, 2026-11-18: Raigeki Break on the attacking Gearframe,
-            // then Skill Successor on the same battle: "using two cards when one would have done"): no battle left to win.
+            // Our own card on the chain already removes their battling monster: no battle left to win.
             foreach (var link in await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
                 if (link.IsFaceup() && (link.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Any(t =>
                         t.Controller == 1 && t.Location == (byte)CardLocation.MonsterZone && t.Sequence == theirs.CurrentCoordinates.Sequence))
@@ -215,8 +207,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         {
             var data = context.StateData;
             var hand = await GetBotHandCardsAsync();
-            // Raigeki Break's discards are kept in hand: Shield Warrior, Indomitable Gladiator Beast and Skill Successor (all work from the
-            // GY), in that order, but no more of them than we have Raigeki Breaks (in hand or set): one discard each (user, 2026-11-17).
+            // Raigeki Break's discards are kept in hand: Shield Warrior, Indomitable Gladiator Beast and Skill
+            // Successor (all work from the GY), in that order, but no more of them than we have Raigeki Breaks (in
+            // hand or set): one discard each.
             int raigekis = hand.Count(c => c.IsCode(CardId.RaigekiBreak)) +
                            (await CurrentField.GetCardsInSpellZone()).Count(c => c.IsCode(CardId.RaigekiBreak));
             var discards = hand.Where(c => c.IsCode(CardId.ShieldWarrior, CardId.IndomitableGladiatorBeast, CardId.SkillSuccessor))
@@ -248,8 +241,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             var locks = OpponentMonsters.Where(m => m.IsFaceup() && m.IsCode(SummonLockMonsters)).ToList();
             if (locks.Count == 0)
                 return null;
-            // Every lock monster run over this Battle Phase, each by a different attacker of ours (the weakest that beats it):
-            // then the lock is gone before the tag-out (user, 2026-11-11: "unless you can attack them all?").
+            // Every lock monster run over this Battle Phase, each by a different attacker of ours (the weakest that
+            // beats it): then the lock is gone before the tag-out.
             static int Power(DynamicCard m) => m.IsAttack() ? m.Attack : m.Defense;
             var attackers = OwnMonsters.Where(m => m.IsFaceup() && m.IsAttack() && !m.Attacked)
                 .Append(attacker).GroupBy(m => (m.CurrentCoordinates.Location, m.CurrentCoordinates.Sequence)).Select(g => g.First())
@@ -264,7 +257,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             return null;
         }
 
-        // (No deck graveyard values: Shield Warrior, Skill Successor and Indomitable have their own graveyard readings; user, 2026-11-17.)
+        // (No deck graveyard values: Shield Warrior, Skill Successor and Indomitable have their own graveyard
+        // readings)
 
         protected override int[] ValueSetIds => GladValueSets;
 
@@ -324,8 +318,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 context = context with { StateData = state };
             }
 
-            // Raigeki Break on a big threat first (user, 2026-11-11: on Archlord Kristya, which stops every tag-out, it was "by
-            // far the best play"); attack boosts are for monsters that aren't worth it.
+            // Raigeki Break on a big threat first; attack boosts are for monsters that aren't worth it.
             if (await TryRaigekiThreatAsync(context, state, enemyMonsters) is IdleCmdResponse raigekiThreat)
                 return raigekiThreat;
 
@@ -333,8 +326,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             if (await TryGyzarusForRykoAsync(context, state, botMonsters, enemyMonsters, enemySpells, hand, grave) is IdleCmdResponse gyzarusRoutine)
                 return gyzarusRoutine;
 
-            // Indomitable's GY effect held while it would leave no Gladiator Beast card in the GY (user, 2026-11-26: "don't want to fire
-            // indomitable's effect too quickly - give it a hold if firing it would leave less than one gladiator beast cards in graveyard").
+            // Indomitable's GY effect held while it would leave no Gladiator Beast card in the GY.
             if (TryGetActivable(state, CardId.IndomitableGladiatorBeast, out var heldRecycle) &&
                 heldRecycle.CurrentCoordinates.Location == (byte)CardLocation.Grave &&
                 grave.Count(card => card.IsCode(CardId.GladCards)) - 2 < 1)
@@ -353,9 +345,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                                         card.IsCode(CardId.IndomitableGladiatorBeast) && card.CurrentCoordinates.Location != (byte)CardLocation.Grave))
                 Hold(card.ID, MainAction.Activate, GladRules.BoostOverWall);
 
-            // Indomitable Gladiator Beast from the GY: 2 Gladiator Beast cards back to the deck (more tag-ins) for a card in hand.
-            // Any "Gladiator Beast" card pays (War Chariot too; seen 2026-11-11: Laquari + War Chariot went uncounted). The brain fires it only
-            // when one is left behind (3 or more; the hold above, user 2026-11-26).
+            // Indomitable Gladiator Beast from the GY: 2 Gladiator Beast cards back to the deck (more tag-ins) for
+            // a card in hand. Any "Gladiator Beast" card pays (War Chariot too). The brain fires it only when one
+            // is left behind (3 or more; the hold above).
             if (TryGetActivable(state, CardId.IndomitableGladiatorBeast, out var indomitable) &&
                 indomitable.CurrentCoordinates.Location == (byte)CardLocation.Grave &&
                 grave.Count(card => card.IsCode(CardId.GladCards)) >= 3 && Rule(GladRules.IndomitableRecycle))
@@ -418,11 +410,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             return await base.OnIdleCmdAsync(context with { StateData = rest }, ct);
         }
 
-        /// <summary>
-        /// Attack boosts on one Glad to get it over their monster (user, 2026-11-11: Skill Successor and Indomitable from the
-        /// GY would have put Equeste over Archlord Kristya). Main Phase 1 with a Battle Phase ahead. The attacker is our first
-        /// attacker by zone (the server attacks with it); the wall is their strongest face-up monster it doesn't already beat.
-        /// Recycle Indomitable before battle if needed. Apply the boosts when the attack is underway.
+        /// <summary> Attack boosts on one Glad to get it over their monster. Main Phase 1 with a Battle Phase
+        /// ahead. The attacker is our first attacker by zone (the server attacks with it); the wall is their
+        /// strongest face-up monster it doesn't already beat. Recycle Indomitable before battle if needed. Apply
+        /// the boosts when the attack is underway.
         /// </summary>
         private async Task<IdleCmdResponse?> TryBoostOverWallAsync(DecisionContext<IdleCmdData> context, IdleCmdData state,
             List<DynamicCard> botMonsters, List<DynamicCard> enemyMonsters, List<DynamicCard> grave)
@@ -477,14 +468,14 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         }
 
         /// <summary>Our main phase: a set Raigeki Break on their biggest threat (worth two cards), with a card to discard.</summary>
-        /// <summary>
-        /// Routine "Gyzarus for a set Ryko" (user, 2026-11-13, round-robin 29b): with a likely Ryko set, the first attacker (a
-        /// Gladiator Beast that tags out) battles a face-up monster it survives, even one it can't kill, just to tag out; it tags
-        /// into Bestiari, and in Main Phase 2 Bestiari + our second Gladiator Beast make Gyzarus, which destroys the Ryko without
-        /// flipping it (and one more card of theirs). Needs a second Glad on the field, Bestiari in the deck and Gyzarus in the
-        /// Extra Deck. Weighed by its outcome in cards: Gyzarus's Ryko (+1) and another card of theirs (+1 if there is one);
-        /// Bestiari's tag-in destroy: +1 on their spell/trap, -1 when only ours are there (it must hit one), 0 with none on
-        /// either side. Made when that's at least 2 and the battle damage leaves us above DangerLifePoints.
+        /// <summary> Routine "Gyzarus for a set Ryko": with a likely Ryko set, the first attacker (a Gladiator
+        /// Beast that tags out) battles a face-up monster it survives, even one it can't kill, just to tag out; it
+        /// tags into Bestiari, and in Main Phase 2 Bestiari + our second Gladiator Beast make Gyzarus, which
+        /// destroys the Ryko without flipping it (and one more card of theirs). Needs a second Glad on the field,
+        /// Bestiari in the deck and Gyzarus in the Extra Deck. Weighed by its outcome in cards: Gyzarus's Ryko (+1)
+        /// and another card of theirs (+1 if there is one); Bestiari's tag-in destroy: +1 on their spell/trap, -1
+        /// when only ours are there (it must hit one), 0 with none on either side. Made when that's at least 2 and
+        /// the battle damage leaves us above DangerLifePoints.
         /// </summary>
         private async Task<IdleCmdResponse?> TryGyzarusForRykoAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> botMonsters,
             List<DynamicCard> enemyMonsters, List<DynamicCard> enemySpells, List<DynamicCard> hand, List<DynamicCard> grave)
@@ -571,9 +562,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         }
 
         /// <summary>
-        /// Whether their monster is worth Raigeki Break (two cards: Raigeki + the discard), or null: a big threat (2400+ ATK,
-        /// an Extra Deck monster, an attacker-bouncer, beats our monsters, a strong effect), and not one that pays them for
-        /// being destroyed (Sangan...). User, 2026-11-11: "dimensional alchemist is nowhere near strong enough to raigeki break".
+        /// Whether their monster is worth Raigeki Break (two cards: Raigeki + the discard), or null: a
+        /// big threat (2400+ ATK, an Extra Deck monster, an attacker-bouncer, beats our monsters, a strong effect),
+        /// and not one that pays them for being destroyed (Sangan...).
         /// </summary>
         /// <summary>Their monster has an effect when it's destroyed by battle (Machina Fortress): better removed another way than beaten.</summary>
         private static async Task<bool> PaysOnBattleDestructionAsync(DynamicCard monster) =>
@@ -585,9 +576,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 ? null
                 : $"{CardNames.Get(monster.ID)} ({monster.GetRealPower()}) is a big threat, worth two cards";
 
-        // A planner line spending Raigeki Break on a monster of theirs that isn't worth two cards pays the suggestion cost:
-        // under 1900 ATK/DEF, Level 4 or lower, not from the Extra Deck (seen 2026-11-11: Dimensional Alchemist 1300, with
-        // Mystical Space Typhoon discarded for it).
+        // A planner line spending Raigeki Break on a monster of theirs that isn't worth two cards pays the
+        // suggestion cost: under 1900 ATK/DEF, Level 4 or lower, not from the Extra Deck.
         internal override double PlanSuggestions(IReadOnlyList<Search.PlanStep> steps, int index, IReadOnlyList<string> offered, DuelSim.Engine.SideSummary theirs)
         {
             double cost = base.PlanSuggestions(steps, index, offered, theirs);
@@ -635,9 +625,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 Note(context, "Heraklinos: discard 1 to negate their Spell/Trap");
                 return herak;
             }
-            // A boost that wins the battle comes before Raigeki Break (user, 2026-11-18: "if the boost would win the battle the boost is
-            // preferable. gladiator beasts should prefer winning battles when possible"): it costs one card, not two, and our Gladiator
-            // Beast survives and tags out. Not against a monster that pays them for being destroyed by battle (Machina Fortress).
+            // A boost that wins the battle comes before Raigeki Break: it costs one card, not two, and our
+            // Gladiator Beast survives and tags out. Not against a monster that pays them for being destroyed by
+            // battle (Machina Fortress).
             var battling = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
             if (!await PaysOnBattleDestructionAsync(battling) && await BoostToWinBattleAsync(context, options) is int earlyBoost)
                 return earlyBoost;
@@ -714,8 +704,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 var retiari = await RetiariTargetAsync();
                 if (retiari.Strong && indexed.Any(x => x.Card.IsCode(CardId.GladiatorBeastRetiari)))
                     Note(context, $"Retiari can banish {retiari.Why} from their graveyard");
-                // A Bestiari staying on our field: Gyzarus in Main Phase 2 shuffles this tag-in back into the deck, so only its
-                // tag-in effect counts, not its body (user, 2026-11-11: "it may as well get retiari (or equeste or something)").
+                // A Bestiari staying on our field: Gyzarus in Main Phase 2 shuffles this tag-in back into the deck,
+                // so only its tag-in effect counts, not its body.
                 var ours = await GetBotMonsterCardsAsync();
                 bool dariusWorth = await DariusRevivesWorthAsync(ours, grave, context.Header);
                 var battlePhase = (DuelPhase)context.Header.CurrentPhase;
@@ -823,10 +813,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         // Monarchs: their summon effects are what War Chariot answers.
         private static readonly int[] MonarchIds = { CaiusTheShadowMonarch, RaizaTheStormMonarch, ThestalosTheFirestormMonarch, MobiusTheFrostMonarch, ZaborgTheThunderMonarch, GranmargTheRockMonarch };
 
-        /// <summary>
-        /// CSV M3 (user, 2026-11-15: "score the tag-in choice dynamically depending on the board state and *all* known information"): what
-        /// this Gladiator Beast's tag-in is worth on this board, in card units, and why. Effects by what they do now; bodies by whether
-        /// they last (only effects when it's Gyzarus fodder: Bestiari stays and Gyzarus shuffles this one back).
+        /// <summary> CSV M3: what this Gladiator Beast's tag-in is worth on this board, in card units, and why.
+        /// Effects by what they do now; bodies by whether they last (only effects when it's Gyzarus fodder:
+        /// Bestiari stays and Gyzarus shuffles this one back).
         /// </summary>
         private (double Value, string Why) TagValue(DynamicCard card, List<DynamicCard> enemyMonsters, List<DynamicCard> enemySpells,
             List<DynamicCard> grave, List<DynamicCard> hand, bool retiariStrong, bool retiariAny, bool gyzarusFodder, bool dariusWorth)
@@ -928,9 +917,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 return goodInGrave ? 2 : 7;
             if (card.IsCode(CardId.GladiatorBeastDarius))
                 return dariusWorth ? 3 : 12; // only worth it as Contact Fusion setup (see DariusRevivesWorthAsync)
-            // Retiari banishes a card from their graveyard (user, 2026-11-11: "removing things from my grave is strong"): right
-            // after Murmillo's big-threat kill when a graveyard effect, a revive target or a DAD-count DARK is there; ahead of
-            // Laquari whenever their graveyard holds anything; last only when it's empty (the tag-in would do nothing).
+            // Retiari banishes a card from their graveyard: right after Murmillo's big-threat kill when a graveyard
+            // effect, a revive target or a DAD-count DARK is there; ahead of Laquari whenever their graveyard holds
+            // anything; last only when it's empty (the tag-in would do nothing).
             if (card.IsCode(CardId.GladiatorBeastRetiari))
                 return retiariStrong ? 1 : retiariAny ? 4 : 9;
             if (card.IsCode(CardId.GladiatorBeastLaquari))
@@ -963,12 +952,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             return (false, true, "");
         }
 
-        /// <summary>
-        /// Whether Darius' tag-in revive sets up a Contact Fusion (user, 2026-11-11: "darius is really just for reviving
-        /// bestiari or laquari (or anything if you have either bestiari or laquari on field / another glad that you're going
-        /// to tag out for bestiari or laquari)"): Bestiari or Laquari in our graveyard; or any Gladiator Beast there while
-        /// Bestiari / Laquari stays on our field (not tagging out itself), or another of our Gladiator Beasts tags out this Battle
-        /// Phase (CanTagOutNow) and can bring one (one left in the deck).
+        /// <summary> Whether Darius' tag-in revive sets up a Contact Fusion: Bestiari or Laquari in our graveyard;
+        /// or any Gladiator Beast there while Bestiari / Laquari stays on our field (not tagging out itself), or
+        /// another of our Gladiator Beasts tags out this Battle Phase (CanTagOutNow) and can bring one (one left in
+        /// the deck).
         /// </summary>
         /// <summary>
         /// Whether this monster of ours tags out at the end of this Battle Phase: a face-up Gladiator Beast with a tag-out
@@ -1009,7 +996,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
 
         // What we lose least by discarding (Raigeki Break's cost, Heraklinos'): GY-effect cards first.
         private static int DiscardRank(DynamicCard card) =>
-            card.IsCode(CardId.ShieldWarrior, CardId.SkillSuccessor) ? 0 // GY effects; Skill Successor: +800 from the GY (user, 2026-11-11: a good discard)
+            card.IsCode(CardId.ShieldWarrior, CardId.SkillSuccessor) ? 0 // GY effects; Skill Successor: +800 from the GY
             : card.IsCode(CardId.IndomitableGladiatorBeast) ? 1
             : card.IsCode(CardId.GladiatorBeastRetiari) ? 3
             : card.IsCode(CardId.GladiatorBeastMurmillo) ? 4
@@ -1022,8 +1009,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         private int OwnSpellTrapCount => _ownSpellTraps;
         private int _ownSpellTraps;
 
-        // A Gladiator Beast of ours on the field: a set Skill Successor has a target, so it's bait (user, 2026-11-16: "skill sucessor can be
-        // used as a bait card as soon as you have a glad on field": chained when their removal hits it).
+        // A Gladiator Beast of ours on the field: a set Skill Successor has a target, so it's bait.
         private bool _gladOnField;
 
         protected override IReadOnlyCollection<int> BaitCardIds =>

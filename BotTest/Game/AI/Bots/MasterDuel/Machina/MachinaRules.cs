@@ -31,16 +31,17 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         /// <summary>A Fortress with a costly discard (Force, Gearframe, several Machines) waits while Armageddon Knight can be Normal Summoned instead.</summary>
         [ResourceHold]
         public const string KnightBeforeCostlyFortress = "machina.knight-before-costly-fortress";
-        /// <summary>Fortress waits while a less expensive answer handles their board (a ready monster, Gearframe, a free summon), in the
-        /// Conservative strategic state (high LP, cards even; user, 2026-11-24: play a little more conservatively): its probability is 0
-        /// outside it (StateTuning: MachinaBotBrain.Rule.machina.cheaper-answer-first@Conservative = 1).</summary>
+        /// <summary>Fortress waits while a less expensive answer handles their board (a ready monster, Gearframe, a
+        /// free summon), in the Conservative strategic state (high LP, cards even): its probability is 0 outside it
+        /// (StateTuning: MachinaBotBrain.Rule.machina.cheaper-answer-first@Conservative = 1).</summary>
         [ResourceHold, InStates("Conservative")]
         public const string CheaperAnswerFirst = "machina.cheaper-answer-first";
         /// <summary>Fortress waits while Gearframe can be Normal Summoned first (it searches; Fortress then discards the search).</summary>
         public const string GearframeBeforeFortress = "machina.gearframe-before-fortress";
         /// <summary>The Cyber Dragon safety equip (against Chimeratech) waits for Main Phase 2 when the union can attack first.</summary>
         public const string UnionEquipAfterBattle = "machina.union-equip-after-battle";
-        /// <summary>Gearframe searches Fortress; Force only with a Fortress already on the field or in the graveyard, or two in hand; never Peacekeeper (user, 2026-11-17).</summary>
+        /// <summary>Gearframe searches Fortress; Force only with a Fortress already on the field or in the
+        /// graveyard, or two in hand; never Peacekeeper.</summary>
         [HoldCost(HoldCosts.Strong)] // above the 2.0 Peacekeeper (5.5) outscores Fortress (3.5) by in hand
         public const string GearframeSearch = "machina.gearframe-search";
         /// <summary>Fortress held when a set card of theirs is likely Bottomless Trap Hole (a banished Fortress is gone for good).</summary>
@@ -61,12 +62,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         public const string UnionEquipForMirror = "machina.union-equip-for-mirror";
         public const string UnionEquipProtect = "machina.union-equip-protect";
         public const string UnionEquipSafety = "machina.union-equip-safety";
-        /// <summary>No union equip while our Cyber Phoenix is face-up: it negates the union's effect while equipped (user, 2026-11-13).</summary>
+        /// <summary>No union equip while our Cyber Phoenix is face-up: it negates the union's effect while
+        /// equipped.</summary>
         public const string UnionNotWithPhoenix = "machina.union-not-with-phoenix";
         /// <summary>An equipped union comes off (back as a monster) while our Cyber Phoenix negates its effect.</summary>
         public const string UnionUnequipForPhoenix = "machina.union-unequip-for-phoenix";
-        /// <summary>A protection equip only when the protection is worth more than the union's own attack this turn, and only
-        /// on our one key monster (with others like it unprotected we're no safer; user, 2026-11-13).</summary>
+        /// <summary>A protection equip only when the protection is worth more than the union's own attack this
+        /// turn, and only on our one key monster (with others like it unprotected we're no safer).</summary>
         public const string UnionEquipWorthIt = "machina.union-equip-worth-it";
     }
 }

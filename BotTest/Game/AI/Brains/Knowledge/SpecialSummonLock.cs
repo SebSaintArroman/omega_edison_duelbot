@@ -15,11 +15,9 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// The face-up card that stops us Special Summoning (Archlord Kristya: "Neither player can Special Summon"), or null.
-        /// While it's up, every Special Summon effect of ours is worth nothing (user, 2026-11-13: "all special summon effects
-        /// should have a score of 0 while krystia is on the field"): e.g. Hamster isn't set for its flip (as a last-resort
-        /// blocker it still can be).
+        /// <summary> The face-up card that stops us Special Summoning (Archlord Kristya: "Neither player can
+        /// Special Summon"), or null. While it's up, every Special Summon effect of ours is worth nothing: e.g.
+        /// Hamster isn't set for its flip (as a last-resort blocker it still can be).
         /// </summary>
         protected string? SpecialSummonLockedBy { get; private set; }
 

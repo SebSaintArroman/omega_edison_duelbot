@@ -25,9 +25,9 @@ namespace BotTest.Game.AI.Brains
         public virtual int BrainVersion => 0;
 
         /// <summary>
-        /// Which list of its deck this brain plays (set by the deck catalog; user, 2026-11-10: "all these decks will eventually
-        /// have variants"). The rules mostly follow the cards seen; this is for what differs with the same cards (MachinaJinzo's
-        /// Fortress discards a Jinzo more readily). Each deck names its variants in its card-id file.
+        /// Which list of its deck this brain plays (set by the deck catalog). The rules mostly follow the
+        /// cards seen; this is for what differs with the same cards (MachinaJinzo's Fortress discards a Jinzo more
+        /// readily). Each deck names its variants in its card-id file.
         /// </summary>
         public string Variant { get; internal set; } = StandardVariant;
 

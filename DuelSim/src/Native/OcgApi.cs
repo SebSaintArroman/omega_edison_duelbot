@@ -153,26 +153,24 @@ internal static class Ocg
         DuelTrapMonstersNotUseZone = 0x8000, DuelTriggerOnlyInLocation = 0x20000, DuelPseudoShuffle = 0x10;
     /// <summary>Master Rule 5 (current rules), as EDOPro defines DUEL_MODE_MR5.</summary>
     public const ulong DuelModeMr5 = DuelPZone | DuelEmZone | DuelFsxMmZone | DuelTrapMonstersNotUseZone | DuelTriggerOnlyInLocation;
-    /// <summary>
-    /// DUEL_OCG_OBSOLETE_IGNITION: the old OCG priority rule, as on Omega (Edison). After the turn player's summon, or a
-    /// chain ending in the Main Phase, their face-up monsters' ignition effects can be activated in a chain window: Dark
-    /// Armed Dragon, Dark Grepher, Lyla, a union's equip (user, 2026-11-13: "it's meant to be the same as omega").
+    /// <summary> DUEL_OCG_OBSOLETE_IGNITION: the old OCG priority rule, as on Omega (Edison). After the turn
+    /// player's summon, or a chain ending in the Main Phase, their face-up monsters' ignition effects can be
+    /// activated in a chain window: Dark Armed Dragon, Dark Grepher, Lyla, a union's equip.
     /// </summary>
     public const ulong DuelPriority = 0x100;
     public const ulong Duel1stTurnDraw = 0x200, Duel1FaceupField = 0x400, DuelReturnToDeckTriggers = 0x10000,
         DuelSpsummonOnceOldNegate = 0x40000, DuelCannotSummonOathOld = 0x80000;
-    /// <summary>
-    /// The Edison-era rules Omega plays, as EDOPro defines DUEL_MODE_MR1 (vendor/core-src/common.h): priority, a draw on the
-    /// first turn, one face-up Field Spell, no Extra Monster Zone or Pendulum Zones, and the old rulings for once-per-turn
-    /// Special Summons, return-to-deck triggers and summon oaths (user, 2026-11-13: "there shouldn't be any differences").
+    /// <summary> The Edison-era rules Omega plays, as EDOPro defines DUEL_MODE_MR1 (vendor/core-src/common.h):
+    /// priority, a draw on the first turn, one face-up Field Spell, no Extra Monster Zone or Pendulum Zones, and
+    /// the old rulings for once-per-turn Special Summons, return-to-deck triggers and summon oaths.
     /// </summary>
     public const ulong DuelModeEdison = DuelPriority | Duel1stTurnDraw | Duel1FaceupField | DuelSpsummonOnceOldNegate |
         DuelReturnToDeckTriggers | DuelCannotSummonOathOld | DuelStoreAttackReplays;
 
     /// <summary>
-    /// No replay prompt: when their field changes during our attack (a monster revived by Call of the Haunted against a direct attack),
-    /// the attack just ends and counts as made. Live Omega does this (CSV M8, 2026-11-14 15:20 game: Laquari's direct attack, Lyla
-    /// revived, no prompt reached the bot and Laquari stood as attacked); without the flag the core asked a yes/no the bot never gets live.
+    /// No replay prompt: when their field changes during our attack (a monster revived by Call of the
+    /// Haunted against a direct attack), the attack just ends and counts as made. Live Omega does this (CSV M8);
+    /// without the flag the core asked a yes/no the bot never gets live.
     /// </summary>
     public const ulong DuelStoreAttackReplays = 0x20000000;
 

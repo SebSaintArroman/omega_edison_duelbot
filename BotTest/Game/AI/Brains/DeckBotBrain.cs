@@ -40,7 +40,8 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         protected bool Rule(string name)
         {
-            // Its probability in our strategic state (RuleGates: Key@State; [TrapFear] rules are off when Desperate, user 2026-11-24).
+            // Its probability in our strategic state (RuleGates: Key@State; [TrapFear] rules are off when
+            // Desperate).
             bool fired = Rules.Roll(name, StrategicState, out double p);
             if (p <= 0 && Rules.Probability(name) > 0 && !IsSearchTwin)
                 _trackedBot?.LogNote($"rule {name} off in the {StrategicState} state");
@@ -57,7 +58,8 @@ namespace BotTest.Game.AI.Brains
         private GameField? _gameField;
         private BotStateHeader _currentHeader;
         private int _trackedTurn = -1;
-        private DynamicCard? _selectedDefenderCard;
+
+        private readonly BattleDecisionState _battle = new();
 
         /// <summary>Opponent monsters seen face-up, so they're still known after being flipped face-down. Reset per duel.</summary>
         protected OpponentMemory OpponentMemory { get; } = new();
@@ -69,7 +71,8 @@ namespace BotTest.Game.AI.Brains
             ICardEvaluator? cardEvaluator = null,
             IBoardEvaluator? boardEvaluator = null,
             IActionScorer? actionScorer = null)
-            : base(cardEvaluator, boardEvaluator, actionScorer)
+            : base(cardEvaluator, boardEvaluator ?? new DefaultBoardEvaluator(DefaultActionWeights.GetBoardWeight),
+                actionScorer, DefaultActionWeights.Get)
         {
             Tuning.EnsureLoaded(); // the static numbers (search weights, rule costs) before anything reads them
             // The shared numbers before a deck brain's own constructor changes any (those go in the deck's own file: Tuning.ApplyTo).
@@ -85,13 +88,18 @@ namespace BotTest.Game.AI.Brains
             Tuning.ApplyTo(this, _sharedDefaults);
         }
 
+        internal void CaptureTuning(Dictionary<string, double> snapshot)
+        {
+            Tuning.ApplyTo(this, _sharedDefaults, snapshot);
+            Rules.CaptureTuning(GetType(), snapshot);
+        }
+
         private bool _tuned;
         private int _duelSerial;
 
         /// <summary>
         /// A rematch on the same bot (the wrapper's DuelSerial went up): the per-duel memory is cleared as for a new bot, and so is
-        /// everything kept by turn number (the plan, the searched decision, the turn-start line, which turns are ours). Seen 2026-11-26:
-        /// the rematch's turn 2 replayed the last duel's turn-2 plan at its first chain window (REPLAY MISS from the last searched decision).
+        /// everything kept by turn number (the plan, the searched decision, the turn-start line, which turns are ours).
         /// </summary>
         private void ForgetLastDuelIfNew(DuelBotWrapper bot)
         {
@@ -130,8 +138,7 @@ namespace BotTest.Game.AI.Brains
             _theirAttackedZones = (-1, new());
             _opponentBeforeTheirTurn = (-1, new());
             _opponentSummonedAndAttackedWithThreat = -1;
-            _activatedThisTurn.Clear();
-            _usedEffects.Clear();
+            _activations.Reset();
             _chainDescriptions.Clear();
             _futureFusions.Clear();
             _futureFusionPickPending = -1;
@@ -177,10 +184,9 @@ namespace BotTest.Game.AI.Brains
             // Remember face-up opponent monsters at every decision (no extra API call: reuses the refreshed field).
             if (refresh is Task<FieldInfo> fieldTask)
                 await ObserveFieldAsync(context, header, fieldTask.Result);
-            // The search twin's strategic state at this position of its line (live, PromptArrivedAsync assesses it): the holds it
-            // records scale with it (Conservative: resource holds cost more; user, 2026-11-24).
-            // It depends on the board alone: assessed again only when the line's board has changed (SearchBoardVersion; line-time audit
-            // 2026-11-25: consecutive chain windows, yes/no and picks on one board assessed it at every prompt).
+            // The search twin's strategic state at this position of its line (live, PromptArrivedAsync assesses
+            // it): the holds it records scale with it (Conservative: resource holds cost more). It depends on the
+            // board alone: assessed again only when the line's board has changed (SearchBoardVersion).
             if (IsSearchTwin && (SearchBoardVersion == 0 || SearchBoardVersion != _assessedAtBoardVersion))
             {
                 try { await AssessStrategicStateAsync(context.Bot); }
@@ -206,7 +212,9 @@ namespace BotTest.Game.AI.Brains
                 return;
             _tuned = true;
             Tuning.ApplyTo(this, _sharedDefaults);
-            if (!IsSearchTwin && Tuning.FilePath != null)
+            if (!IsSearchTwin && TuningProfile.Current is { IsTable: true } table)
+                bot.LogNote($"scoring: {table.Name}");
+            else if (!IsSearchTwin && Tuning.FilePath != null)
                 bot.LogNote($"tuning: {Tuning.FilePath} ({Tuning.Overridden} number(s) differ from the built-in values)" +
                             (TuningProfile.Current is { } profile ? $"; this side's own values: {profile.Name} ({profile.Values.Count})" : ""));
         }
@@ -228,10 +236,9 @@ namespace BotTest.Game.AI.Brains
             {
                 // Effect scores can depend on their graveyard (revivers): rescore each turn.
                 EffectPointsCache.Clear();
-                _battledThisTurn.Clear();
+                _battle.BattledThisTurn.Clear();
                 _trackedTurn = header.CurrentTurn;
-                _activatedThisTurn.Clear();
-                _usedEffects.Clear();
+                _activations.Reset();
                 _chainDescriptions.Clear();
                 PendingAction = default;
             }
@@ -253,7 +260,7 @@ namespace BotTest.Game.AI.Brains
             _theirLifePoints = field.EnemySide.LifePoints;
             _weCanProtect = Search.SearchHost.Available && (field.OwnSide.SpellZones ?? Array.Empty<CardArray>())
                 .Select(zone => (zone.Cards ?? Array.Empty<int>()).FirstOrDefault()).Where(id => id > 0)
-                .Where(id => id != TorrentialTribute && id != MysticalSpaceTyphoon) // Torrential Tribute kills what it'd protect, MST protects nothing (user, 2026-11-19)
+                .Where(id => id != TorrentialTribute && id != MysticalSpaceTyphoon) // Torrential Tribute kills what it'd protect, MST protects nothing
                 .Any(id => Search.SearchHost.Cards.Get(id) is { } c && CardValues.Protection(c.Type, c.Text) > 0);
             OnFieldRefreshed(field);
             // Real-duel bookkeeping, skipped by the play search's brain twins (they play thousands of imagined decisions):
@@ -291,7 +298,7 @@ namespace BotTest.Game.AI.Brains
             await UpdateSpecialSummonLockAsync(field);
             // The brain's battle maths (BoardAssessment.Defenders) count a known Honest.
             OpponentMemory.KnownHonest = KnownEnemyHand().Count(id => id == Honest || Search.SearchHost.CanonicalId(id) == Honest);
-            // Their face-down monsters' likely DEF, from the deck read (user, 2026-11-16).
+            // Their face-down monsters' likely DEF, from the deck read.
             OpponentMemory.ExpectedSetDefense.Clear();
             if (Search.SearchHost.Available)
                 for (int zone = 0; zone < 5; zone++)

@@ -36,7 +36,7 @@ namespace BotTest.Game.AI.Brains
         {
             if (id <= 0)
                 return false;
-            // The Threat tag (Archlord Kristya, Machina Fortress): always a threat (user, 2026-11-24).
+            // The Threat tag (Archlord Kristya, Machina Fortress): always a threat.
             if (CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.Threat))
                 return true;
             if (power > await ThreatAttackBarAsync())
@@ -59,10 +59,10 @@ namespace BotTest.Game.AI.Brains
             return (await EffectEvaluator.ScoreOnFieldAsync(id, grave)).Score >= StrongEffectScore;
         }
 
-        /// <summary>
-        /// The ATK a monster of theirs must beat to be a big threat on its ATK alone (user, 2026-11-24): "bigger than our largest normal
-        /// summon in deck", raised to our biggest face-up monster when that's higher (a 2300 isn't a threat next to our 2500). Without
-        /// our deck list: just under StrongMonsterAttack (2000+ is a threat, as before).
+        /// <summary> The ATK a monster of theirs must beat to be a big threat on its ATK alone: "bigger than our
+        /// largest normal summon in deck", raised to our biggest face-up monster when that's higher (a 2300 isn't a
+        /// threat next to our 2500). Without our deck list: just under StrongMonsterAttack (2000+ is a threat, as
+        /// before).
         /// </summary>
         protected async Task<int> ThreatAttackBarAsync()
         {

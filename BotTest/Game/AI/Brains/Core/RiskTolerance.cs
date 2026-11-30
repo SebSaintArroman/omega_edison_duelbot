@@ -8,10 +8,9 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Risk tolerance (user, 2026-11-13, round-robin 33): one setting for every play with a big payoff and a big possible
-    /// loss — attacking into unknown set cards, summoning more monsters into a possible Torrential, more set cards into a
-    /// possible Heavy Storm, leaving spare attackers up into a possible Mirror Force. "Later in the game more risks should
+    /// <summary> Risk tolerance: one setting for every play with a big payoff and a big possible loss — attacking
+    /// into unknown set cards, summoning more monsters into a possible Torrential, more set cards into a possible
+    /// Heavy Storm, leaving spare attackers up into a possible Mirror Force. "Later in the game more risks should
     /// be taken in general, as you're also more likely to lose next turn."
     ///
     /// 0 is play safe, 1 take any gamble; 0.5 is neutral (the rules' own chances unchanged). It rises with the turn count,
@@ -95,9 +94,9 @@ namespace BotTest.Game.AI.Brains
                 int ours = (await GetBotHandCardsAsync()).Count + (await GetBotMonsterCardsAsync()).Count(card => card.ID > 0) +
                            (await CurrentField.GetCardsInSpellZone()).Count(card => card.ID > 0);
                 int theirs = (field.EnemySide.Hand?.Length ?? 0) + (await GetEnemyMonsterCardsAsync()).Count + (await GetEnemySpellCardsAsync()).Count;
-                // Card value as well as count (B5, user 2026-11-16): hand cards 1, set cards 0.5, face-up monsters by their size (the
-                // search's body value: 0.6 + the ATK table), face-up spells/traps 0.3. Same curve; the larger of the two counts (one
-                // deficit, not two).
+                // Card value as well as count (B5): hand cards 1, set cards 0.5, face-up monsters by their size
+                // (the search's body value: 0.6 + the ATK table), face-up spells/traps 0.3. Same curve; the larger
+                // of the two counts (one deficit, not two).
                 static double MonsterValue(DynamicCard m) =>
                     !m.IsFaceup() ? BoardEvaluator.UnknownSetWorth : BoardEvaluator.MonsterBase + BoardEvaluator.AtkValue(m.IsAttack() ? m.Attack : BoardEvaluator.DefenceShare * m.Defense);
                 double ourValue = (await GetBotHandCardsAsync()).Count +
@@ -111,7 +110,7 @@ namespace BotTest.Game.AI.Brains
                 double valuePart = theirValue > ourValue ? Curve(theirValue - ourValue) : 0;
                 if (countPart > 0 || valuePart > 0.005)
                 {
-                    // Behind: small at first, then growing fast (user, 2026-11-16: "starting small and then exponentially increasing").
+                    // Behind: small at first, then growing fast.
                     double behind = Math.Max(countPart, valuePart);
                     tol += behind;
                     parts.Add(countPart >= valuePart ? $"behind on cards ({ours} vs {theirs}) +{behind:0.00}"
@@ -138,22 +137,20 @@ namespace BotTest.Game.AI.Brains
             return (tol, why);
         }
 
-        // ------------------------------------------------------------------ desperation (CSV S13, user 2026-11-15)
+        // ------------------------------------------------------------------ desperation
 
-        /// <summary>
-        /// How far the risk tolerance stands above its base, 0-1 (refreshed by RiskToleranceAsync): how much we have to press. The search's
-        /// scoring reads it (fear of their cards down by up to 60%, damage to them up to double), and so does the spend weighing (the
-        /// clock under which spending is held back drops). One score, not a separate desperation (user, 2026-11-15).
+        /// <summary> How far the risk tolerance stands above its base, 0-1 (refreshed by RiskToleranceAsync): how
+        /// much we have to press. The search's scoring reads it (fear of their cards down by up to 60%, damage to
+        /// them up to double), and so does the spend weighing (the clock under which spending is held back drops).
+        /// One score, not a separate desperation.
         /// </summary>
         protected internal double RiskPressNow { get; private set; }
 
         private int _stallTurnSeen = -1, _stallTurns;
         private (int Ours, int Theirs) _stallLp = (-1, -1);
 
-        /// <summary>
-        /// Two parts of the risk tolerance (user, 2026-11-15, S13: "decks should know they have to press at some point"):
-        ///  - a stall: +0.1 for every turn past the second in which neither side's life points changed, up to +0.5 (seen 2026-11-15: two
-        ///    duels decked out after 8 turns of both sides passing);
+        /// <summary> Two parts of the risk tolerance:
+        ///  - a stall: +0.1 for every turn past the second in which neither side's life points changed, up to +0.5;
         ///  - the deck race: as our deck falls under 15 cards, up to +0.4 when ours is the smaller (a stall decks us out first).
         /// </summary>
         private async Task<(double Value, string Why)> StallAndDeckRaceAsync()
@@ -181,13 +178,11 @@ namespace BotTest.Game.AI.Brains
         /// <summary>A go-chance for a gamble scaled by the risk tolerance: neutral (0.5) leaves it, 0 is x0.6, 1 is x1.4.</summary>
         protected static double RiskScaled(double chance, double tolerance) => Math.Clamp(chance * (RiskScaledBase + RiskScaledSlope * tolerance), 0, 1);
 
-        // ------------------------------------------------------------------ answers we expect to need (round-robin 4)
+        // ------------------------------------------------------------------ answers we expect to need
 
-        /// <summary>
-        /// How many monster answers (attack or summon traps, a set Ryko / battle recruiter) we expect to need on their next
-        /// turn (user, 2026-11-13: "only committing the amount of answers you're going to actually expect to need next
-        /// turn"; "in the early turns of the duel it's less likely that I'm going to summon two monsters at once"). Their
-        /// face-up monsters our board doesn't beat, plus what they'll summon (one early, two from turn 7 with a big hand).
+        /// <summary> How many monster answers (attack or summon traps, a set Ryko / battle recruiter) we expect to
+        /// need on their next turn. Their face-up monsters our board doesn't beat, plus what they'll summon (one
+        /// early, two from turn 7 with a big hand).
         /// </summary>
         protected async Task<(int Need, string Why)> AnswersNeededNextTurnAsync()
         {
@@ -219,7 +214,7 @@ namespace BotTest.Game.AI.Brains
             @"destroyed by battle[^.]*special summon[^.]*from your deck",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        // ------------------------------------------------------------------ spare attackers (round-robin 33, 43)
+        // ------------------------------------------------------------------ spare attackers
 
         /// <summary>
         /// What our attack this turn needs: lethal (the fewest attackers, strongest first, whose damage through their
@@ -245,11 +240,10 @@ namespace BotTest.Game.AI.Brains
             return (needed, needed.Count == 0 ? "no attack worth making" : $"attacks worth making: {string.Join(", ", needed.Select(c => CardNames.Get(c.ID)))}");
         }
 
-        /// <summary>
-        /// Round-robin 33 (user, 2026-11-13: "yes, also true with even one set card, but even more so with 2"): a free extra
-        /// body (Bora next to a Blackwing...) the attack this turn doesn't need waits in hand while they have unknown set
-        /// cards: it only gives a Mirror Force / Torrential one more card. A roll from their set cards' stop chances and the
-        /// risk tolerance. Returns the reason to hold it, or null to summon.
+        /// <summary> Round-robin 33: a free extra body (Bora next to a Blackwing...) the attack this turn doesn't
+        /// need waits in hand while they have unknown set cards: it only gives a Mirror Force / Torrential one more
+        /// card. A roll from their set cards' stop chances and the risk tolerance. Returns the reason to hold it,
+        /// or null to summon.
         /// </summary>
         protected async Task<string?> SpareBodyHoldAsync(DecisionContext<IdleCmdData> context, int cardId, int attack)
         {
@@ -275,7 +269,8 @@ namespace BotTest.Game.AI.Brains
             double roll = RollAt;
             string text = $"{CardNames.Get(cardId)} isn't needed for this turn's attack (no lethal, nothing only it beats) and their " +
                           $"{stops.Count} set card(s) stop a push {stop:P0}; {tolWhy}: hold chance {hold:P0}, rolled {roll:0.00}";
-            // No roll (user, 2026-11-17): the brain holds at an even chance or more; the search's lines pay the cost in proportion either way.
+            // No roll: the brain holds at an even chance or more; the search's lines pay the cost in proportion
+            // either way.
             if (roll < hold && Rule(DeckRules.SpareBodyWaits))
             {
                 _rollChance = hold; // the caller's Hold pays it in proportion
@@ -286,12 +281,10 @@ namespace BotTest.Game.AI.Brains
             return null;
         }
 
-        /// <summary>
-        /// Round-robin 43 (user, 2026-11-13: "we definitely already discussed this ... this should be a rule either way"):
-        /// before the Battle Phase, against a likely Mirror Force, the monsters the attack doesn't need go to defence first
-        /// (when they can change position), so Mirror Force only takes the attackers. The shared defence switch only ran
-        /// late in the fallback, so a deck brain going straight to battle for lethal never reached it. Returns the change,
-        /// or null to go to battle as chosen.
+        /// <summary> Round-robin 43: before the Battle Phase, against a likely Mirror Force, the monsters the
+        /// attack doesn't need go to defence first (when they can change position), so Mirror Force only takes the
+        /// attackers. The shared defence switch only ran late in the fallback, so a deck brain going straight to
+        /// battle for lethal never reached it. Returns the change, or null to go to battle as chosen.
         /// </summary>
         protected async Task<IdleCmdResponse?> ShelterBeforeBattleAsync(DecisionContext<IdleCmdData> context)
         {
@@ -318,10 +311,9 @@ namespace BotTest.Game.AI.Brains
             return spare.Reposition();
         }
 
-        /// <summary>
-        /// Round-robin 9 (user, 2026-11-13: yes): before a key monster attacks (an Extra Deck monster, or a strong one we can't
-        /// easily replace), our set MST goes at their freshest set card, one that hasn't stayed down through an attack of ours
-        /// yet (a Mirror Force / D-Prison would have gone off). Returns the activation, or null.
+        /// <summary> Round-robin 9: before a key monster attacks (an Extra Deck monster, or a strong one we can't
+        /// easily replace), our set MST goes at their freshest set card, one that hasn't stayed down through an
+        /// attack of ours yet (a Mirror Force / D-Prison would have gone off). Returns the activation, or null.
         /// </summary>
         protected async Task<IdleCmdResponse?> MstBeforeKeyAttackAsync(DecisionContext<IdleCmdData> context)
         {
@@ -351,13 +343,12 @@ namespace BotTest.Game.AI.Brains
             return mst.MainActivateFromIndex();
         }
 
-        /// <summary>
-        /// Round-robin 11 (user, 2026-11-13): "if you expect a Ryko, try to get rid of it before summoning something
-        /// non-expendable ... that doesn't mean attack it and then summon the monster in MP2: hold the big monster for next turn
-        /// ... unless you really need it on the field to protect yourself from lethal ... medium sized weight". A roll: the hold
-        /// chance is the face-down's Ryko chance times RykoHoldWeight, scaled down as the risk tolerance rises. Not for a
-        /// summon that wins (a lethal push), answers a face-up attacker that beats our board, or when we lose next turn.
-        /// Returns why to hold, or null.
+        /// <summary> Round-robin 11: "if you expect a Ryko, try to get rid of it before summoning something
+        /// non-expendable... that doesn't mean attack it and then summon the monster in MP2: hold the big monster
+        /// for next turn... unless you really need it on the field to protect yourself from lethal... medium sized
+        /// weight". A roll: the hold chance is the face-down's Ryko chance times RykoHoldWeight, scaled down as the
+        /// risk tolerance rises. Not for a summon that wins (a lethal push), answers a face-up attacker that beats
+        /// our board, or when we lose next turn. Returns why to hold, or null.
         /// </summary>
         protected async Task<string?> RykoBeforeSummonAsync(DecisionContext<IdleCmdData> context, DynamicCard summon)
         {
@@ -375,13 +366,14 @@ namespace BotTest.Game.AI.Brains
                 return null; // it answers a monster of theirs: needed now
             var (tol, tolWhy) = await RiskToleranceAsync();
             double hold = Math.Clamp(chance * RykoHoldWeight * (RiskHoldCeiling - tol), 0, 1);
-            // Laid out as a table on the page (user, 2026-11-17: "this is unreadable, please lay it out as a table").
+            // Laid out as a table on the page.
             string text = $"hold {CardNames.Get(summon.ID)} for next turn rather than give Ryko a target" +
                           $" || their set monster: Ryko {chance:P0} ({FaceDownRykoWhy(ryko)})" +
                           $" || hold strength: {hold:P0} (Ryko chance x weight {RykoHoldWeight:0.##} x ({RiskHoldCeiling:0.##} - risk tolerance))" +
                           $" || risk tolerance: {tolWhy}" +
                           $" || why held: the brain holds from 50%; the search's lines pay {hold:P0} of the hold cost";
-            // No roll (user, 2026-11-17): the brain holds at an even chance or more; the search's lines pay the cost in proportion either way.
+            // No roll: the brain holds at an even chance or more; the search's lines pay the cost in proportion
+            // either way.
             if (hold > RollAt)
             {
                 _rollChance = hold; // the caller's Hold pays it in proportion
@@ -399,15 +391,14 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Mirror Force chance from which spare attackers go to defence before battle, at neutral risk tolerance. Tune from logs.")]
         public double ShelterMirrorChance { get; set; } = 0.15;
 
-        // ------------------------------------------------------------------ low life points (round-robin 3, 16)
+        // ------------------------------------------------------------------ low life points
 
         /// <summary>A typical attacker their hand can bring next turn (a Level 4 beater). Tune from logs.</summary>
         [Tunable("A typical attacker their hand can bring next turn (a Level 4 beater). Tune from logs.")]
         public int TypicalHandAttacker { get; set; } = 1800;
 
         /// <summary>
-        /// Round-robin 3 / 16 (and the 2026-11-13 tests: Armageddon Knight left in attack position at 600 LP against Fortress,
-        /// Substitoad summoned in attack position at 100 LP): a monster of ours in attack position with <paramref name="attack"/>
+        /// A monster of ours in attack position with <paramref name="attack"/>
         /// ATK is a hole their attacker kills us through when the difference reaches our LP. Their face-up attackers count, and
         /// a typical attacker from their hand when they have cards. Returns why, or null.
         /// </summary>
@@ -431,8 +422,7 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Chance from which a monster their deck can bring next turn counts as \"they'll have it\" for the exposure check. Tune from logs.")]
         public double LikelyAttackerChance { get; set; } = 0.4;
 
-        /// <summary>
-        /// Their strongest likely attacker next turn (user, 2026-11-13, refining round-robin 3: not a flat 1800): the biggest of
+        /// <summary> Their strongest likely attacker next turn: the biggest of
         ///  - their face-up attack-position monsters;
         ///  - known monsters in their hand (Level 4 or lower, or 5-6 with a tribute to hand);
         ///  - graveyard monsters that bring themselves back (Machina Fortress, with a hand card to discard), and Vayu with a
@@ -478,9 +468,8 @@ namespace BotTest.Game.AI.Brains
                         System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     Consider(g.Attack, $"{CardNames.Get(id)} back from their graveyard ({g.Attack})");
             }
-            // Vayu's synchro: its Level is Vayu's plus the banished partner's, so each partner in their graveyard names the
-            // strongest Blackwing synchro of that Level in their (likely) Extra Deck (user, 2026-11-13: "you know from the
-            // partner how much attack it could get to").
+            // Vayu's synchro: its Level is Vayu's plus the banished partner's, so each partner in their graveyard
+            // names the strongest Blackwing synchro of that Level in their (likely) Extra Deck.
             if (vayuLevel > 0 && partnerLevels.Count > 0)
             {
                 var synchros = new List<(int Level, int Attack, int Id)>();
@@ -514,12 +503,12 @@ namespace BotTest.Game.AI.Brains
         [Tunable("A Blackwing synchro Vayu brings back (Armor Master 2500, Armed Wing 2300, Silverwind 2800). Tune from logs.")]
         public int VayuSynchroAttack { get; set; } = 2500;
 
-        // ------------------------------------------------------------------ bleeding (round-robin 34c)
+        // ------------------------------------------------------------------ bleeding
 
         private (int Turn, int Lp, int Monsters)? _lastOwnDecision;
         private int _bleedTurnSeen = -1;
 
-        /// <summary>Our turns in a row that began with less LP after a turn we ended with no monster (round-robin 34c).</summary>
+        /// <summary>Our turns in a row that began with less LP after a turn we ended with no monster.</summary>
         protected int BleedingTurns { get; private set; }
 
         /// <summary>Called at each of our main-phase decisions: at a new turn, compares with how our last turn ended.</summary>

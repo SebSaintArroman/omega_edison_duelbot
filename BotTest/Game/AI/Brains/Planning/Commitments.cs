@@ -8,10 +8,9 @@ using BotTest.Game.AI.Search;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Turn commitments: what one part of the logic committed to this turn, which later parts honour, so the bot doesn't
-    /// throw away its own plan halfway. The user calls a later rule overriding an earlier plan an "inconsistency", the
-    /// cause of the worst plays (2026-11-12):
+    /// <summary> Turn commitments: what one part of the logic committed to this turn, which later parts honour, so
+    /// the bot doesn't throw away its own plan halfway. The user calls a later rule overriding an earlier plan an
+    /// "inconsistency", the cause of the worst plays:
     ///  - Jinzo - Returner summoned "to crash into Rai-Mei", then the Battle Phase skipped as "nothing it can attack";
     ///  - Machina Fortress summoned as "lethal this turn", then the attack held for fear of Gorz;
     ///  - the search replacing the brain's move with a lethal line (summon Ryko), then the brain's battle rule stopping it.
@@ -43,13 +42,12 @@ namespace BotTest.Game.AI.Brains
 
         private AimKind _aimKind = AimKind.Fallback;
 
-        /// <summary>
-        /// The one way to choose an attack target (null: a direct attack). Every choice has a reason, written to the duel log
-        /// (user, 2026-11-12: "nothing picks a target silently"; round-robin 1 picked Lyla with no note at all).
+        /// <summary> The one way to choose an attack target (null: a direct attack). Every choice has a reason,
+        /// written to the duel log.
         /// </summary>
         protected void AimAt(DuelBotWrapper bot, DynamicCard? target, AimKind kind, string why)
         {
-            _selectedDefenderCard = target;
+            _battle.PlannedDefender = target;
             _aimKind = kind;
             bot.LogNote($"deck brain: {why}");
         }
@@ -57,13 +55,13 @@ namespace BotTest.Game.AI.Brains
         /// <summary>No attack target (no attack, or the target comes from elsewhere): nothing to log.</summary>
         private void ClearAim()
         {
-            _selectedDefenderCard = null;
+            _battle.PlannedDefender = null;
             _aimKind = AimKind.Fallback;
         }
 
-        // Commitments a rule made at this decision, for the move it chose: they take effect only once that move is really made
-        // (SettleCommitments, when the decision's final answer is known). A move the search replaced, or a later rule changed,
-        // leaves no commitment behind (user, 2026-11-12: "make sure the commitattack stuff works consistently").
+        // Commitments a rule made at this decision, for the move it chose: they take effect only once that move is
+        // really made (SettleCommitments, when the decision's final answer is known). A move the search replaced,
+        // or a later rule changed, leaves no commitment behind.
         private readonly List<(int Turn, int AttackerId, int TargetZone, int TargetId, string Why)> _pendingAttacks = new();
         private (int Turn, string Why)? _pendingLethalPush;
 
@@ -97,8 +95,7 @@ namespace BotTest.Game.AI.Brains
                                           : pending.AttackerId == movedCardId && movedSummons;
                 if (made)
                 {
-                    // The latest plan for an attacker replaces any earlier one (seen 2026-11-13: Laquari "summoned to destroy Ryko",
-                    // then boosted twice over Fortress by a routine; the first commitment won and the boosts went to waste).
+                    // The latest plan for an attacker replaces any earlier one.
                     int replaced = _attackCommitments.RemoveAll(c => c.AttackerId == pending.AttackerId);
                     if (replaced > 0)
                         bot.LogNote($"deck brain: {CardNames.Get(pending.AttackerId)}'s earlier attack plan is replaced: {pending.Why}");
@@ -182,9 +179,8 @@ namespace BotTest.Game.AI.Brains
             if (!LethalPushNow)
                 return null;
             string why = _lethalPush!.Value.Why;
-            // Still lethal on paper with what can attack now (the spend may have been held later, or something removed)?
-            // Through their blockers, not just our total ATK (round-robin 44c: 2300 "reached" 1125 LP with Blizzard still in
-            // the way, and the forced attack ran into it).
+            // Still lethal on paper with what can attack now (the spend may have been held later, or something
+            // removed)? Through their blockers, not just our total ATK.
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
             if (BoardAssessment.TurnsToWin(all.Select(EffectiveAttack).ToList(), BoardAssessment.Defenders(enemy, OpponentMemory), oppLp) != 1)
             {
@@ -197,9 +193,9 @@ namespace BotTest.Game.AI.Brains
             {
                 var first = all.Where(card => card.CanDirectAttack)
                     .OrderByDescending(card => card.Attack >= oppLp).ThenBy(card => card.Attack).First();
-                // Into a field with no cards at all the first hit may bring Gorz and its token instead of the win (12:30 duel,
-                // user 2026-11-13): push on when we can answer both, else the push is off (FearGorzAsync decides, as for any
-                // direct attack).
+                // Into a field with no cards at all the first hit may bring Gorz and its token instead of the win
+                // (12:30 duel): push on when we can answer both, else the push is off (FearGorzAsync decides, as
+                // for any direct attack).
                 bool noCards = (await GetEnemySpellCardsAsync()).Count == 0;
                 if (noCards && first.Attack < oppLp && await FearGorzAsync(context, first.Attack) && Rule(DeckRules.HoldForGorz))
                 {

@@ -81,15 +81,6 @@ namespace BotTest.Game.Field
             return cards.Where(card => card.HasType(type)).ToList();
         }
 
-        public async Task<IEnumerable<DynamicCard>> GetPlayerSpellZoneInLocation(CardLocation location, int controller = 0)
-        {
-            var spells = await GetPlayerCardsWithTypeInLocation(location, CardType.Spell, controller);
-            return spells
-                .Where(card => card.IsFacedown() || card.IsFaceup())
-                .OrderByDescending(card => card.ID)
-                .ToList();
-        }
-
         public async Task<IEnumerable<DynamicCard>> GetPlayerMonsterZoneInLocation(CardLocation location, int controller = 0)
         {
             var monsters = await GetPlayerCardsWithTypeInLocation(location, CardType.Monster, controller);
@@ -97,15 +88,6 @@ namespace BotTest.Game.Field
                 .Where(card => card.IsFacedown() || card.IsFaceup())
                 .OrderByDescending(card => card.ID)
                 .ToList();
-        }
-
-        /// <summary>
-        /// Gets the card count in the player's SpellZone.
-        /// </summary>
-        public async Task<int> GetPlayerSpellZoneCount(CardLocation location = CardLocation.SpellZone)
-        {
-            var playerSpells = await GetPlayerSpellZoneInLocation(location);
-            return playerSpells.Count();
         }
 
         /// <summary>

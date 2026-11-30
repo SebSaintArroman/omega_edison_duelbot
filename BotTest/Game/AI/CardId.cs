@@ -76,6 +76,7 @@
         public const int EnemyController = 98045062;
         public const int EvilHEROInfernalProdigy = 50304345;
         public const int FairyCheerGirl = 51960178;
+        public const int FlamvellFiredog = 23297235;
         public const int FlamvellUruquizas = 53714009;
         public const int FlipFlopFrog = 81278754;
         public const int FossilDynaPachycephalo = 42009836;

@@ -8,8 +8,7 @@ using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Trap Stun (CSV S8, user 2026-11-16). It negates every trap effect on the field for the rest of the turn, the traps in the
+    /// <summary> Trap Stun. It negates every trap effect on the field for the rest of the turn, the traps in the
     /// chain under it included:
     ///  - their Trap Stun on the chain is our last chance to use traps this turn: when we'd likely lose without them, chain them now
     ///    (more than one: the ones under Trap Stun are negated anyway, so the one-answer-per-issue rule doesn't count them), and
@@ -86,8 +85,8 @@ namespace BotTest.Game.AI.Brains
 
             bool ownTurn = IsOwnTurn(context.Header);
 
-            // Our own Trap Stun on the chain in our turn: our other traps resolve before it, so the ones worth using this turn go on top
-            // now (Call of the Haunted, Jar of Greed...: user, 2026-11-16, "you could also chain those traps to your doomed trap stun").
+            // Our own Trap Stun on the chain in our turn: our other traps resolve before it, so the ones worth
+            // using this turn go on top now (Call of the Haunted, Jar of Greed...).
             if (oursOnChain && ownTurn)
             {
                 int ownTrap = brainIndex >= 0 && brainIndex < options.Length && IsTrap(options[brainIndex]) && !options[brainIndex].IsCode(TrapStun) ? brainIndex
@@ -118,11 +117,11 @@ namespace BotTest.Game.AI.Brains
             }
             if (doomed)
             {
-                // Doomed (user, 2026-11-16): on their turn only when it negates something in this chain; on ours only when they still
-                // have set cards that could be traps worth negating (our own traps worth using go on top of it, see above).
-                // Not free (user, 2026-11-16: "its cost is you don't get to activate any more traps either that turn"). On their turn that
-                // costs our other set traps for the rest of it: only worth it with none of those, or when their trap in this chain hurts us
-                // beyond taking the Trap Stun (it targets something else of ours, or hits everything).
+                // Doomed: on their turn only when it negates something in this chain; on ours only when they still
+                // have set cards that could be traps worth negating (our own traps worth using go on top of it, see
+                // above). Not free. On their turn that costs our other set traps for the rest of it: only worth it
+                // with none of those, or when their trap in this chain hurts us beyond taking the Trap Stun (it
+                // targets something else of ours, or hits everything).
                 int theirSets = (await GetEnemySpellCardsAsync()).Count(card => !card.IsFaceup());
                 bool worth;
                 if (ownTurn)

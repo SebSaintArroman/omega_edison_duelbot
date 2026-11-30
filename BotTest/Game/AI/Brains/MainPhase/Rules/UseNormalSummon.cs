@@ -12,12 +12,10 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.use-normal-summon
-        /// The last chance this turn (Main Phase 2, or Main Phase 1 with no Battle Phase to come) with the Normal Summon unused: a
-        /// whole turn's Normal Summon thrown away is a real loss (user, 2026-11-13: "missing a normal summon/set completely is a
-        /// really bad idea and should be punished"). Not a blocker to stay alive: the card that loses least by it - one that pays off
-        /// in the graveyard or is expendable first (Plaguespreader, a flip, Vayu), else the least valuable in hand - set face-down.
+        /// <summary> RULE deck.use-normal-summon The last chance this turn (Main Phase 2, or Main Phase 1 with no
+        /// Battle Phase to come) with the Normal Summon unused: a whole turn's Normal Summon thrown away is a real
+        /// loss. Not a blocker to stay alive: the card that loses least by it - one that pays off in the graveyard
+        /// or is expendable first (Plaguespreader, a flip, Vayu), else the least valuable in hand - set face-down.
         /// Kept when holding it is worth more than the Normal Summon (UnusedNormalSummonValue).
         /// </summary>
         private async Task<IdleCmdResponse?> UseNormalSummonAsync(SummonSituation s)

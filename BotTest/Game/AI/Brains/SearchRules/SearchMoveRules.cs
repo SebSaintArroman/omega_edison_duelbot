@@ -33,10 +33,9 @@ namespace BotTest.Game.AI.Brains
         /// Null: Base.</summary>
         public BoardEvaluator? Evaluator { get; init; }
 
-        /// <summary>
-        /// Checking the brain's desperate Allure of Darkness routine (clear the hand, then Allure): its sets may come before its other
-        /// plays. Only that routine: the Desperate state itself keeps the set timing (user, 2026-11-24: "Desperate removes the
-        /// set-timing limits - no. it shouldn't do that").
+        /// <summary> Checking the brain's desperate Allure of Darkness routine (clear the hand, then Allure): its
+        /// sets may come before its other plays. Only that routine: the Desperate state itself keeps the set
+        /// timing.
         /// </summary>
         public bool ClearingHandForAllure { get; init; }
 
@@ -71,7 +70,8 @@ namespace BotTest.Game.AI.Brains
             new(own?.DeckCodes ?? _view.OwnDeck, own?.HandCodes ?? _view.OwnHand, theirs?.Hand ?? 0, ownLp, theirLp, false,
                 PlannedSetCardId: _plannedSetCardId,
                 OpponentRemovableSpellTraps: theirs?.SpellCodes.Count(s => !s.FaceUp || StaysOnField(s.Code)) ?? -1,
-                // Their monsters and our attackers (Sirocco's boost onto an empty field only for a one-attack lethal; user, 2026-11-25).
+                // Their monsters and our attackers (Sirocco's boost onto an empty field only for a one-attack
+                // lethal).
                 OpponentMonsterIds: theirs?.Monsters.Select(monster => monster.Code).ToArray(),
                 OwnFaceUpAttackers: own?.Monsters.Where(monster => monster.FaceUp && monster.AttackPosition).Select(monster => (monster.Code, monster.Attack)).ToList(),
                 OwnFaceUpMonsterIds: own?.Monsters.Where(monster => monster.FaceUp).Select(monster => monster.Code).ToArray(),
@@ -83,17 +83,15 @@ namespace BotTest.Game.AI.Brains
                 OpponentGrave: theirs?.GraveCodes ?? _view.EnemyGrave,
                 OpponentHand: theirs?.HandCodes ?? _view.EnemyKnownHand);
 
-        // Machina Jinzo only (_mstOwnFutureFusion): our own face-up Future Fusion in the Draw Phase, the one own card MST may target.
-        // No other deck, whatever it plays (user, 2026-11-24).
+        // Machina Jinzo only (_mstOwnFutureFusion): our own face-up Future Fusion in the Draw Phase, the one own
+        // card MST may target. No other deck, whatever it plays.
         private bool OwnFutureFusionInDrawPhase(DuelHost? host, SideSummary? ours) =>
             _mstOwnFutureFusion && host?.Phase == (int)DuelPhase.Draw && ours != null &&
             ours.SpellCodes.Any(s => s.FaceUp && SearchHost.Is(s.Code, FutureFusion));
 
-        /// <summary>
-        /// The phase as the real game has it. A direct rebuild (the search didn't replay the real turn from its start) of a decision
-        /// after our Battle Phase plays in Main Phase 1 with the Battle Phase blocked (SearchPosition: EFFECT_CANNOT_BP): that's our
-        /// Main Phase 2 (live 2026-11-27, Blackwing Hybrid #025: read as Main Phase 1, the line's Vayu synchro and Return from the
-        /// Different Dimension weren't seen as Main Phase 2 plays).
+        /// <summary> The phase as the real game has it. A direct rebuild (the search didn't replay the real turn
+        /// from its start) of a decision after our Battle Phase plays in Main Phase 1 with the Battle Phase blocked
+        /// (SearchPosition: EFFECT_CANNOT_BP): that's our Main Phase 2.
         /// </summary>
         internal int RealPhase(DuelHost? host) =>
             host == null ? 0 :
@@ -202,9 +200,8 @@ namespace BotTest.Game.AI.Brains
                 _prompt = prompt;
                 _idle = idle;
                 _host = host;
-                // Our own turn's set window only: the line's flag stays up into their turn, where it took their Battle Phase away
-                // (2026-11-27, Miracle Vayu #010: after our set window their lines never attacked, and their tree spread differently
-                // from the end-the-turn branch, so the lines that set Bottomless had them set ~0.5 more cards).
+                // Our own turn's set window only: the line's flag stays up into their turn, where it took their
+                // Battle Phase away.
                 _setWindowChosen = setWindowChosen && ourTurn && prompt.Player == 0;
                 _positionWindowChosen = positionWindowChosen;
                 _allowSetsBeforePlays = allowSetsBeforePlays;
@@ -259,13 +256,10 @@ namespace BotTest.Game.AI.Brains
                 if (!_rules.ClearingHandForAllure && _setWindowChosen &&
                     action is not (MainAction.SetMonster or MainAction.SetSpell or MainAction.Repos or MainAction.ToEndPhase))
                     return false;
-                // The position window: once the line changed a face-up monster's position it has committed to what comes next: in Main
-                // Phase 1 the battle (more position changes, the Battle Phase or the end of the turn), in Main Phase 2 the end of the
-                // turn (more position changes, sets, the end of the turn). User, 2026-11-24: "if it has committed to going to the battle
-                // phase next, it should still be allowed to change the battle positions ... decide not to use substitoad's effect, then
-                // change it to def, then go to battle"; "end of mp2 should offer the same battle position change window".
-                // Sirocco's boost belongs to that window too: it's the last step before the battle (user, 2026-11-25: "only do this right
-                // before battle, in the atk position change window").
+                // The position window: once the line changed a face-up monster's position it has committed to what
+                // comes next: in Main Phase 1 the battle (more position changes, the Battle Phase or the end of the
+                // turn), in Main Phase 2 the end of the turn (more position changes, sets, the end of the turn).
+                // Sirocco's boost belongs to that window too: it's the last step before the battle.
                 if (_positionWindowChosen && !(action is MainAction.Repos or MainAction.ToEndPhase ||
                                                _phase == (int)DuelPhase.Main1 && action == MainAction.ToBattlePhase ||
                                                _phase == (int)DuelPhase.Main1 && action == MainAction.Activate && SearchHost.Is(id, BlackwingSiroccoTheDawn) ||
@@ -422,8 +416,8 @@ namespace BotTest.Game.AI.Brains
             }
 
             /// <summary>
-            /// A set the timing rules don't hold back: only the card the brain's routine plans to set. (Not AlwaysSet cards: Trap
-            /// Dustshoot waits for the set window like any set; user, 2026-11-23.)
+            /// A set the timing rules don't hold back: only the card the brain's routine plans to set.
+            /// (Not AlwaysSet cards: Trap Dustshoot waits for the set window like any set)
             /// </summary>
             private bool SetsAnytime(int id, MainAction action) =>
                 action == MainAction.SetMonster && _rules._plannedSetCardId > 0 && SearchHost.Is(id, _rules._plannedSetCardId);
@@ -437,12 +431,13 @@ namespace BotTest.Game.AI.Brains
             {
                 var host = _host;
                 var strategicState = _strategicState;
-                if (_setWindowChosen)
-                    choices = choices.Where(c => c.Response.Action != MainAction.ToBattlePhase).ToList();
-                // Sets stay on offer beside the plays: the search sees the set window as one move (SearchActions.SetWindowKey) next
-                // to them, and monster sets next to the Normal Summon (user, 2026-11-24: "it should be able to see 'go to set window'
-                // in that list of options"; "I don't want them deprioritised against the normal summon"). Once the line's set plan
-                // is played out, no more spells/traps are set.
+                if (_setWindowChosen || _own != null &&
+                    !_own.Monsters.Any(monster => monster.FaceUp && monster.AttackPosition) &&
+                    choices.Any(c => c.Response.Action is MainAction.SetSpell or MainAction.ToEndPhase))
+                    choices.RemoveAll(c => c.Response.Action == MainAction.ToBattlePhase);
+                // Sets stay on offer beside the plays: the search sees the set window as one move
+                // (SearchActions.SetWindowKey) next to them, and monster sets next to the Normal Summon. Once the
+                // line's set plan is played out, no more spells/traps are set.
                 if (_setPlanDone)
                     choices.RemoveAll(c => c.Response.Action == MainAction.SetSpell);
                 var ruleContext = _prompt.Player == 0
@@ -468,8 +463,8 @@ namespace BotTest.Game.AI.Brains
                         return (tags & TagRules.Tag.ActivateAtFirstOpportunity) != 0 ||
                             (tags & TagRules.Tag.ActivateOnSummon) != 0 && host?.IsSummonWindow(0, id) == true;
                     }).ToList();
-                    // A card to use right before the Battle Phase (ActivateBeforeBattle: Sirocco's one-attack lethal): no Battle Phase, and no
-                    // ending Main Phase 1 without one, until it's used (user, 2026-11-25).
+                    // A card to use right before the Battle Phase (ActivateBeforeBattle: Sirocco's one-attack
+                    // lethal): no Battle Phase, and no ending Main Phase 1 without one, until it's used.
                     if (_phase == (int)DuelPhase.Main1 && choices.Any(c => c.Response.Action == MainAction.Activate &&
                             (CardRuleRegistry.TagsFor(SearchActions.KeyCardId(c.Key), ruleContext) & TagRules.Tag.ActivateBeforeBattle) != 0))
                         choices.RemoveAll(c => c.Response.Action is MainAction.ToBattlePhase or MainAction.ToEndPhase);
@@ -508,7 +503,8 @@ namespace BotTest.Game.AI.Brains
 
         // ------------------------------------------------------------------ battle phase
 
-        /// <summary>Ours: no "end the turn" from the Battle Phase while Main Phase 2 is on offer (CSV S10); attack boosts wait for the damage step.</summary>
+        /// <summary>Ours: no "end the turn" from the Battle Phase while Main Phase 2 is on offer; attack boosts
+        /// wait for the damage step.</summary>
         public static bool BattleAllowed(Prompt prompt, BattleCmdData battle, SearchActions.Choice<BattleCmdResponse> c) =>
             prompt.Player != 0 || !(c.Key == "end" && battle.CanMainPhaseTwo) &&
             SearchActions.BattleAttackAllowed(battle, c.Response) &&
@@ -518,10 +514,9 @@ namespace BotTest.Game.AI.Brains
                  CardRules.IsAttackBoost(card.ID, card.CurrentCoordinates.Location)));
 
         /// <summary>
-        /// Our Mystical Space Typhoon in the Battle Phase: its card rule (no spell/trap of theirs to hit: held) applies here too
-        /// (DuelSim 2026-11-24: MST on our own Torrential mid-battle). Also D.D. Crow: held unless one of its reasons holds (CrowMayActivate;
-        /// live 2026-11-24, Machina turn 5: the search activated Crow at the battle prompt on XX-Saber Darksoul with nothing targeting it,
-        /// the rule only applied at chain windows). Only these two: other cards' rules read context the battle prompt lacks.
+        /// Our Mystical Space Typhoon in the Battle Phase: its card rule (no spell/trap of theirs to hit:
+        /// held) applies here too. Also D.D. Crow: held unless one of its reasons holds (CrowMayActivate). Only
+        /// these two: other cards' rules read context the battle prompt lacks.
         /// </summary>
         public bool BattleActivationAllowed(Prompt prompt, SearchActions.Choice<BattleCmdResponse> c, DuelHost? host)
         {
@@ -571,7 +566,7 @@ namespace BotTest.Game.AI.Brains
         /// Our discard while a card of ours on the field limits it (DiscardPickTag: Dark Grepher takes a GoodDiscard card when one
         /// is offered): only those picks.
         /// </summary>
-        /// <summary>Cards Future Fusion never sends from our deck (user, 2026-11-24: "those should stay in deck"; ban, not a hold).</summary>
+        /// <summary>Cards Future Fusion never sends from our deck.</summary>
         public static bool FutureFusionBanned(int id) =>
             SearchHost.Is(id, MachinaGearframe) || SearchHost.Is(id, MachinaGearframePreErrata) || SearchHost.Is(id, MachinaForce);
 
@@ -630,7 +625,7 @@ namespace BotTest.Game.AI.Brains
                 OpponentSetSpellTraps: enemySide.SpellCodes.Count(s => !s.FaceUp),
                 OpponentLikelySetDefense: _view.EnemyLikelySetDefense,
                 HonestSuspected: _view.EnemyHonestSuspected);
-            // Mystical Space Typhoon never targets our own cards (user, 2026-11-24), except our own Future Fusion in the Draw Phase.
+            // Mystical Space Typhoon never targets our own cards, except our own Future Fusion in the Draw Phase.
             if (SearchHost.Is(currentId, MysticalSpaceTyphoon))
             {
                 bool futureFusion = OwnFutureFusionInDrawPhase(host, ownSide);
@@ -710,9 +705,8 @@ namespace BotTest.Game.AI.Brains
             var ourSide = host?.Summary(0);
             var enemySide = host?.Summary(1);
             var activeLink = host?.CurrentSearchChain(0) ?? new SearchChainLink(-1, 0, Array.Empty<int>());
-            // A D.D. Crow of ours already in this chain answers their graveyard target: the target still reads as targeted until the chain
-            // resolves, but it isn't a reason for a second Crow (user, 2026-11-25, Machina #117: "two dd crows both used at the same time -
-            // only one card was being targeted, only one crow should have been used").
+            // A D.D. Crow of ours already in this chain answers their graveyard target: the target still reads as
+            // targeted until the chain resolves, but it isn't a reason for a second Crow.
             bool ourCrowInChain = host?.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, DDCrow)) == true;
             var activeTargets = host != null && !ourCrowInChain ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>();
             bool inDamageStep = host?.InDamageStep == true;

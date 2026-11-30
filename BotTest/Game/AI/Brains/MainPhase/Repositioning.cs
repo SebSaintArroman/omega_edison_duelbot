@@ -24,14 +24,12 @@ namespace BotTest.Game.AI.Brains
         protected bool ShouldRepositionToAttack(DynamicCard card, IEnumerable<DynamicCard> opponentMonsters)
         {
             var opponents = opponentMonsters.ToList();
-            // Flip our own face-down FLIP monster (Ryko) to use its effect: popping a face-down of theirs stops their Ryko
-            // flipping for its own destroy, and destroys a battle recruiter outside battle. Worth it when they have a
-            // threat on the field: any face-down monster (it could be one), a big face-up threat, or set Spell/Traps while
-            // they threaten a monster of ours that isn't expendable. Not for any card.
-            // Only with a card of theirs on the field for it to hit (seen 2026-11-10: Ryko flipped into their empty field and
-            // had to destroy one of ours).
-            // Only a flip that hits a card (Ryko's destroy), not one that only summons (seen 2026-11-10: Super-Nimble Mega
-            // Hamster flipped into Archlord Kristya for nothing).
+            // Flip our own face-down FLIP monster (Ryko) to use its effect: popping a face-down of theirs stops
+            // their Ryko flipping for its own destroy, and destroys a battle recruiter outside battle. Worth it
+            // when they have a threat on the field: any face-down monster (it could be one), a big face-up threat,
+            // or set Spell/Traps while they threaten a monster of ours that isn't expendable. Not for any card.
+            // Only with a card of theirs on the field for it to hit. Only a flip that hits a card (Ryko's destroy),
+            // not one that only summons.
             if (!card.IsFaceup() && HasFlipEffect(card) && FlipHitsACard(card.ID) && !_enemyFieldEmpty && (_opponentHasThreat || SetSpellTrapsThreatenUs(card)) &&
                 Rule(DeckRules.FlipForThreat))
                 return true;
@@ -54,8 +52,7 @@ namespace BotTest.Game.AI.Brains
             // attackers already up that could take them (else e.g. a 600 Necro Gardna and a 200 Ryko both go to attack
             // position for one face-down, one other monster attacks it, and both are left exposed).
             var targets = opponents.Where(opponent => IsWorthAttacking(card, opponent)).ToList();
-            // An expendable monster (a Gorz token) takes an equal-ATK trade rather than sit in defence for good (user,
-            // 2026-11-11: the token summoned in defence "seems to get stuck there").
+            // An expendable monster (a Gorz token) takes an equal-ATK trade rather than sit in defence for good.
             if (targets.Count == 0 && IsExpendable(card) && opponents.Any(opponent => IsGoodTrade(card, opponent, attackersUp.Count + 1)))
                 return true;
             if (targets.Count == 0)
@@ -65,15 +62,13 @@ namespace BotTest.Game.AI.Brains
             if (IsCheapAttacker(card) && targets.Any(target => !target.IsFaceup() && LikelyRyko(target)) && !attackersUp.Any(IsCheapAttacker) &&
                 CheapAttackDodgesRyko() && Rule(DeckRules.CheapIntoFaceDown))
                 return true;
-            // It could destroy something in attack position that our attackers already up won't get to (user, 2026-11-13: "or if
-            // the defence position monster could destroy something if it were in attack. it should switch for that too"): with
-            // it, more of their monsters are destroyed than without it (one attack per target).
+            // It could destroy something in attack position that our attackers already up won't get to: with it,
+            // more of their monsters are destroyed than without it (one attack per target).
             var worthTargets = opponents.Where(target => IsWorthAttacking(card, target) || attackersUp.Any(own => IsWorthAttacking(own, target))).ToList();
             if (Kills(attackersUp.Append(card).ToList(), worthTargets) > Kills(attackersUp, worthTargets) && Rule(DeckRules.RepositionToAttack))
                 return true;
-            // Do we want to attack with it at all? The attackers already up clear their monsters (one each), so this one gets
-            // a direct hit: worth switching for when that hit matters (user, 2026-11-13, a Gorz token left in defence while
-            // Grepher took their only monster: "do I want to attack with this defence position monster? if yes ... switch").
+            // Do we want to attack with it at all? The attackers already up clear their monsters (one each), so
+            // this one gets a direct hit: worth switching for when that hit matters.
             return ClearsTheirBoard(attackersUp, opponents) && DirectHitMatters(card, attackersUp) && Rule(DeckRules.RepositionForDirectHit);
         }
 
@@ -119,9 +114,8 @@ namespace BotTest.Game.AI.Brains
 
             bool threatened = strongestOpponentAttack > card.Attack;
             bool survivesInDefense = card.Defense >= strongestOpponentAttack;
-            // Low LP (round-robin 3 / 16; 2026-11-13: Armageddon Knight left in attack position at 600 LP against Fortress, and
-            // Fortress killed us through it): a monster their attacker kills us through goes to defence, unless its attack
-            // this turn wins or removes something (then the Battle Phase is its chance; after it, Main Phase 2 switches it).
+            // Low LP: a monster their attacker kills us through goes to defence, unless its attack this turn wins
+            // or removes something (then the Battle Phase is its chance; after it, Main Phase 2 switches it).
             bool battleNow = (DuelPhase)_currentHeader.CurrentPhase == DuelPhase.Main1;
             if (_lowLpExposure is { } exposure && card.Attack <= exposure.MaxAttack &&
                 !(battleNow && (opponents.Any(opponent => opponent.IsFaceup() && IsWorthAttacking(card, opponent)) ||
@@ -145,8 +139,7 @@ namespace BotTest.Game.AI.Brains
                 return false; // it has something worth attacking
             if (ShelterFromMirrorForce(card, opponents, survivesInDefense))
                 return true;
-            // Plaguespreader is synchro material, never an attacker: a 400 body at their low LP still isn't one (user, 2026-11-13:
-            // "why is plague not at very least turning to defence?!").
+            // Plaguespreader is synchro material, never an attacker: a 400 body at their low LP still isn't one.
             bool weak = IsWeak(card) || card.IsCode(PlaguespreaderZombie);
             if (opponents.Count == 0)
             {

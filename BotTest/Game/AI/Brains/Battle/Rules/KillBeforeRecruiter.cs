@@ -14,13 +14,9 @@ namespace BotTest.Game.AI.Brains
     {
         /// <summary>
         /// RULE deck.kill-before-recruiter / deck.attack-into-battle-reward
-        /// Attacking a monster whose destruction rewards them (a recruiter like XX-Saber Emmersblade, a draw like Card Trooper) is
-        /// discouraged, not prevented: a light hold always, and a larger one while a kill on a monster without such an effect is on
-        /// offer (that kill comes first in the brain's own pick too). User, 2026-11-25 (Machina, Gearframe into Emmersblade over Ryko):
-        /// "emmersblade has a destroyed by battle ability so I'd have prioritised the damage and actually clearing a monster rather than
-        /// potentially benefitting them"; "we should have rules discouraging (but not preventing) attacking destroyed by battle effects,
-        /// especially when there are other eligible monsters on the field". The search can't see a recruit (their deck is inert in its
-        /// lines), so the target pick holds these.
+        /// Apply a small hold to targets that reward the opponent when destroyed in battle, such as recruiters.
+        /// Apply a larger hold when the attacker can destroy another target without such a reward.
+        /// This accounts for recruiters whose targets the search cannot simulate from the opponent's hidden deck.
         /// </summary>
         private bool RewardsBattleDestruction(DynamicCard target) => IsRecruiter(target) || RewardsDestruction(target);
 
@@ -36,9 +32,9 @@ namespace BotTest.Game.AI.Brains
         private void HoldRecruiterTargets(DecisionContext<SelectCardData> context)
         {
             var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
-            if (_declaredAttacker.ID <= 0)
+            if (_battle.DeclaredAttacker.ID <= 0)
                 return;
-            string rule = HasPlainKill(_declaredAttacker, offered) ? DeckRules.KillBeforeRecruiter : DeckRules.AttackIntoBattleReward;
+            string rule = HasPlainKill(_battle.DeclaredAttacker, offered) ? DeckRules.KillBeforeRecruiter : DeckRules.AttackIntoBattleReward;
             foreach (var target in offered)
                 if (target.ID > 0 && target.IsFaceup() && RewardsBattleDestruction(target) && Rule(rule))
                     HoldPick(target.ID, rule);

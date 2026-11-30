@@ -15,13 +15,12 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// Attacking their Treeborn Frog achieves nothing: in defence it just comes back next Standby Phase (user, 2026-11-12).
-        /// Unless it's in attack position (damage), destroying it clears the path for a direct hit this turn (our attackers
-        /// can take every monster of theirs, Treeborn included, with one left over: they may start with two monsters against
-        /// our three), their spell/trap stops it coming back, or our attacker banishes / bounces what it battles. (Attacking it
-        /// only to deal damage or destroy the target.)
-        /// Returns why it's pointless, or null.
+        /// <summary> Attacking their Treeborn Frog achieves nothing: in defence it just comes back next Standby
+        /// Phase. Unless it's in attack position (damage), destroying it clears the path for a direct hit this turn
+        /// (our attackers can take every monster of theirs, Treeborn included, with one left over: they may start
+        /// with two monsters against our three), their spell/trap stops it coming back, or our attacker banishes /
+        /// bounces what it battles. (Attacking it only to deal damage or destroy the target.) Returns why it's
+        /// pointless, or null.
         /// </summary>
         protected string? TreebornAttackPointless(DynamicCard attacker, DynamicCard target, IReadOnlyList<DynamicCard> theirMonsters,
             IReadOnlyList<int> ourAttackers, int theirSpellTraps)

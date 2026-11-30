@@ -34,11 +34,10 @@ namespace BotTest.Game.AI.Brains
             @"^\s*(When|If|During|At the start|Activate only|Activate this card only|Discard)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-        /// <summary>
-        /// Why setting this spell/trap just hands it to their Lyla, or null (user, 2026-11-13: "setting a card when i have lyla
-        /// in attack is just throwing that card away - i can just use lyla to destroy it"): their face-up Lyla in attack
-        /// position can use her effect on their turn, and this card can't be activated in response (a trap that waits for an
-        /// attack or a summon, a normal or continuous spell). A free-chaining trap or a Quick-Play spell is fine: it answers.
+        /// <summary> Why setting this spell/trap just hands it to their Lyla, or null: their face-up Lyla in attack
+        /// position can use her effect on their turn, and this card can't be activated in response (a trap that
+        /// waits for an attack or a summon, a normal or continuous spell). A free-chaining trap or a Quick-Play
+        /// spell is fine: it answers.
         /// </summary>
         protected async Task<string?> LylaTakesSetAsync(DynamicCard card, List<DynamicCard> enemyMonsters)
         {
@@ -66,8 +65,8 @@ namespace BotTest.Game.AI.Brains
             bool solemnWaits = hand.Any(card => card.IsCode(GorzTheEmissaryOfDarkness)) && hand.Any(card => card.IsCode(SolemnJudgment)) &&
                                botMonsters.Count == 0 && !(await CurrentField.GetCardsInSpellZone()).Any(card => card.ID > 0) &&
                                Rule(DeckRules.SolemnWaitsForGorz);
-            // Solemn Judgment is a late-game card (half our LP costs less the fewer we have): while our LP is high, other traps
-            // are set first (user, 2026-11-13: "if you have other traps, prefer them in the early game").
+            // Solemn Judgment is a late-game card (half our LP costs less the fewer we have): while our LP is high,
+            // other traps are set first.
             bool solemnLate = await CurrentField.GetBotLifePoints() >= SolemnEarlyGameLifePoints;
             if (!battleAhead)
             {

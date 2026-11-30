@@ -8,12 +8,12 @@ namespace BotTest.Game.AI.Brains
     internal enum CardPlace { Hand, Field, Set, Grave }
 
     /// <summary>
-    /// The MCTS position score where a line ends (0-1, 0.5 = even): a won or lost duel counts fully; otherwise each side's
-    /// cards, life points and setups, ours against theirs, squashed into 0-1. Not a measured win chance: a yardstick to
-    /// compare lines. Cards count by their effects and current ATK together (EffectEvaluator, never printed ATK), plus what
-    /// our deck brain says its own cards are worth where they stand (a Treeborn Frog in the graveyard, Kalut in hand: user,
-    /// 2026-11-11, "scored by the brain's rules about what cards are good"). Life points mostly at the low end.
-    /// Runs on search threads: reads only card data and the line's end position.
+    /// The MCTS position score where a line ends (0-1, 0.5 = even): a won or lost duel counts fully;
+    /// otherwise each side's cards, life points and setups, ours against theirs, squashed into 0-1. Not a measured
+    /// win chance: a yardstick to compare lines. Cards count by their effects and current ATK together
+    /// (EffectEvaluator, never printed ATK), plus what our deck brain says its own cards are worth where they stand
+    /// (a Treeborn Frog in the graveyard, Kalut in hand). Life points mostly at the low end. Runs on search
+    /// threads: reads only card data and the line's end position.
     /// </summary>
     internal sealed class BoardEvaluator
     {
@@ -33,7 +33,7 @@ namespace BotTest.Game.AI.Brains
         internal static double MonsterFieldEffect(int code, double points) =>
             FieldEffectWeight * Taper(points) + (SearchHost.Is(code, StardustDragon) ? StardustFieldBonus : 0);
 
-        /// <summary>A monster in the graveyard without a graveyard effect: this share of its field worth (user, 2026-11-18: 5%).</summary>
+        /// <summary>A monster in the graveyard without a graveyard effect: this share of its field worth.</summary>
         [Tunable("A monster in the graveyard without a graveyard effect (or an override): this share of its field worth (face-up, printed ATK, field effects). Spells/traps without one: 0. User, 2026-11-18.")]
         public static readonly Tuned<double> GraveMonsterShare = new(0.025); // user, 2026-11-18: 2.5% (5% "feels a little high")
 
@@ -44,9 +44,8 @@ namespace BotTest.Game.AI.Brains
         [Tunable("How slowly the taper bends: 1 puts Absolute Zero (5.25 points with the \"all\" factor) at 3.45, Stardust (9) at 4.1, Shura (10) at 4.2.")]
         public static readonly Tuned<double> TaperScale = new(1);
 
-        /// <summary>
-        /// Effect points after tapering (user, 2026-11-13: instead of a raw cap, "a log style tapering ... mostly linear up until
-        /// 2, then starts tapering down"): x up to TaperStart, then TaperStart + TaperScale * ln(1 + (x - TaperStart) / TaperScale).
+        /// <summary> Effect points after tapering: x up to TaperStart, then TaperStart + TaperScale * ln(1 + (x -
+        /// TaperStart) / TaperScale).
         /// </summary>
         public static double Taper(double points) =>
             points <= TaperStart ? Math.Max(0, points) : TaperStart + TaperScale * Math.Log(1 + (points - TaperStart) / TaperScale);
@@ -84,7 +83,8 @@ namespace BotTest.Game.AI.Brains
         /// cards drops by up to 60% (RiskDiscount) and damage to them counts up to double.</summary>
         public double RiskPress { get; init; }
 
-        /// <summary>Their life points as the search began: gains above this count for nothing (CSV S6). 0: not set.</summary>
+        /// <summary>Their life points as the search began: gains above this count for nothing. 0: not
+        /// set.</summary>
         public int TheirStartLp { get; init; }
         /// <summary>The deck brain's next-turn value of our side at the end of a line, given the cards we activated in our turn
         /// (DeckBotBrain.SearchNextTurnValue).</summary>
@@ -96,7 +96,7 @@ namespace BotTest.Game.AI.Brains
         public int OurStartLp { get; init; }
 
         [Tunable("Our life points lost by the end of a line count against it at this share of DamageBonusPer1000 (continuous: 0.5 x 0.1 per 1000 = 0.05 per 1000 lost). User, 2026-11-18: \"make it count 50% of the opponent's one\".")]
-        public static readonly Tuned<double> OwnDamageShare = new(0.8333); // user, 2026-11-19: taking damage doubled to 0.10 per 1000 (0.8333 x 0.12); was 0.5 x 0.1
+        public static readonly Tuned<double> OwnDamageShare = new(0.8333); // taking damage doubled to 0.10 per 1000 (0.8333 x 0.12); was 0.5 x 0.1
 
         /// <summary>Bonus in card units for each card we draw after the searched decision.</summary>
         [Tunable("Bonus in card units for each card we draw after the searched decision.")]
@@ -125,9 +125,10 @@ namespace BotTest.Game.AI.Brains
         public double CardAdvantage(SideSummary ours, SideSummary theirs) => CountAdvantage(ours, theirs).Net;
 
         /// <summary>
-        /// Each side's whole card advantage score, as CardAdvantageDelta counts it (Mcts.Score): hand count and hand values, non-token
-        /// monsters at MonsterCardValue, spells/traps on the field and set trap values, graveyard values and live Vayu pairs, scaled by
-        /// PlusOneBonus. For the strategic state (StandingState; user, 2026-11-24: "it should be the total card advantage score").
+        /// Each side's whole card advantage score, as CardAdvantageDelta counts it (Mcts.Score): hand
+        /// count and hand values, non-token monsters at MonsterCardValue, spells/traps on the field and set trap
+        /// values, graveyard values and live Vayu pairs, scaled by PlusOneBonus. For the strategic state
+        /// (StandingState).
         /// </summary>
         public (double Ours, double Theirs) CardAdvantageScores(SideSummary ours, SideSummary theirs)
         {
@@ -164,6 +165,39 @@ namespace BotTest.Game.AI.Brains
                 pressuring ? ourGraveValue + gravePairs : 0);
         }
 
+        internal void AdvantageByCard(SideSummary summary, int player, bool pressuring, Action<string, double> add)
+        {
+            var side = player == 0 ? ScoringSide(summary) : summary;
+            void Card(string zone, int code, double value)
+            {
+                if (value != 0)
+                    add(zone + SubPart + (code <= 0 || code == SearchView.InertCard ? "Unknown card" : CardNames.GetWithId(code)), value);
+            }
+            foreach (int code in side.HandCodes)
+            {
+                double value = HandCardValue(code, player, side.Monsters.Count, side.NormalSummonAvailable);
+                if (player == 0 && pressuring && IsMonster(code))
+                    value += HandCardValue(code, 0) * Mcts.PressuringReserveWeight;
+                Card("Hand", code, value);
+            }
+            for (int i = 0; i < side.Monsters.Count; i++)
+            {
+                var monster = side.Monsters[i];
+                if ((monster.Type & 0x4000) == 0 && side.DariusRevives?.Contains(i) != true)
+                    Card("Monsters", monster.Code, MonsterCardValue);
+            }
+            foreach (var spell in side.SpellCodes)
+                Card("Spells/traps", spell.Code, !spell.FaceUp && IsKnownTrap(spell.Code) ? HandCardValue(spell.Code, player) : 1);
+            double graveWeight = player == 0 && pressuring ? 1 + Mcts.PressuringReserveWeight : 1;
+            foreach (int code in side.GraveCodes.Where(code => code > 0))
+                Card("Graveyard", code, GraveValue(code, player) * graveWeight);
+            if (player == 0 && GraveSetup != null && side.ExtraCodes.Count > 0)
+            {
+                int pairs = GraveSetup(side, code => Card("Graveyard", code, -GraveValue(code, player) * graveWeight));
+                add("Graveyard" + SubPart + "Live Vayu pairs", pairs * graveWeight);
+            }
+        }
+
         /// <param name="holderMonsters">Monsters on the holder's field, for a hand correction that lifts when it can be Tribute Summoned
         /// (CardRuleRegistry.TributableHandCorrection); null: unknown, the correction applies.</param>
         internal double HandCardValue(int code, int side, int? holderMonsters = null, bool normalSummonAvailable = true)
@@ -173,9 +207,10 @@ namespace BotTest.Game.AI.Brains
                 return 1;
             int atk = (printed.Type & 0x1) != 0 ? printed.Attack : 0;
             var value = _values.Get(code, side);
-            // Our cards with searches / Special Summons / sends from a zone: valued by what they can fetch now (TargetEffects), not keyword
-            // points. A spell or trap of this kind has no base value: it is worth what it turns into (user, 2026-11-24).
-            // (Their cards: we don't know their deck, so keyword points as before. Re-entered while valuing its own targets: the same.)
+            // Our cards with searches / Special Summons / sends from a zone: valued by what they can fetch now
+            // (TargetEffects), not keyword points. A spell or trap of this kind has no base value: it is worth what
+            // it turns into. (Their cards: we don't know their deck, so keyword points as before. Re-entered while
+            // valuing its own targets: the same.)
             if (side == 0 && value.HasTargetEffects && OwnDeck != null && (_valuing ??= new()).Add(code))
             {
                 try
@@ -210,12 +245,12 @@ namespace BotTest.Game.AI.Brains
         // Worked out once per card per search (one evaluator per search, its zones fixed at the decision).
         private readonly System.Collections.Concurrent.ConcurrentDictionary<int, double> _targetValue = new();
 
-        /// <summary>
-        /// What a held card's searches / Special Summons from a zone / sends from the deck are worth now (card units): per effect, the best
-        /// target for a monster or the average target for a spell or trap (user, 2026-11-24: there's no other inherent incentive to use
-        /// them), when its discard cost can be paid. A searched card counts at its hand value, a summoned monster at its worth on the field (a card
-        /// on the field plus its body and field effects) less what it was worth where it came from, a sent card at its GY value.
-        /// Return from the Different Dimension: its five best banished monsters together.
+        /// <summary> What a held card's searches / Special Summons from a zone / sends from the deck are worth now
+        /// (card units): per effect, the best target for a monster or the average target for a spell or trap, when
+        /// its discard cost can be paid. A searched card counts at its hand value, a summoned monster at its worth
+        /// on the field (a card on the field plus its body and field effects) less what it was worth where it came
+        /// from, a sent card at its GY value. Return from the Different Dimension: its five best banished monsters
+        /// together.
         /// </summary>
         internal double TargetEffectValue(int code, bool spellOrTrap) =>
             _targetValue.GetOrAdd(code, c => ComputeTargetValue(c, spellOrTrap));
@@ -228,13 +263,14 @@ namespace BotTest.Game.AI.Brains
             double total = 0;
             foreach (var effect in TargetEffects.Effects(text))
             {
-                // A discard cost only has to be payable: the card paid leaves the hand when the effect is used, and the score loses it then.
-                // Taking it off here too charged it twice and made Dark Grepher cheap to discard (user, 2026-11-24).
+                // A discard cost only has to be payable: the card paid leaves the hand when the effect is used, and
+                // the score loses it then. Taking it off here too charged it twice and made Dark Grepher cheap to
+                // discard.
                 if (effect.CostFilter is { } costFilter && !Without(OwnHand, code).Any(id => Fits(costFilter, id)))
                     continue;
-                // A Tribute cost is taken off (user, 2026-11-24: "discarding from hand maybe doesn't justify the reduction, but tributing does"):
-                // the cheapest monster that pays it, what it's lost on the field less what it's worth in the GY (Treeborn: almost free).
-                // Our monsters at the decision, and the card itself once it's out unless the text excludes it.
+                // A Tribute cost is taken off: the cheapest monster that pays it, what it's lost on the field less
+                // what it's worth in the GY (Treeborn: almost free). Our monsters at the decision, and the card
+                // itself once it's out unless the text excludes it.
                 double tributeCost = 0;
                 if (effect.TributeFilter is { } tributeFilter)
                 {
@@ -336,7 +372,7 @@ namespace BotTest.Game.AI.Brains
         public double OtherStopChance { get; init; }
 
         [Tunable("A line that attacked gets this much extra (card units) per 1000 damage dealt in our turn, in proportion (no cap). Small: damage is mostly the clock's business.")]
-        public static readonly Tuned<double> DamageBonusPer1000 = new(0.12); // user, 2026-11-19: +20% (was 0.1)
+        public static readonly Tuned<double> DamageBonusPer1000 = new(0.12); // user, 2026-11-19: +20%
 
         [Tunable("A line that wins: this many card units on top of its position, times the chance the win really works (WinChance). Large.")]
         public static readonly Tuned<double> WinBonus = new(10);
@@ -352,25 +388,26 @@ namespace BotTest.Game.AI.Brains
             bool usedMonsterEffect = false)
         {
             static double Not(double p) => 1 - Math.Clamp(p, 0, 1);
-            // Every set card they had as the decision began counts, even one the line destroyed: they can chain it on the way (user,
-            // 2026-11-24). While a face-up Jinzo / Royal Decree negates traps (user, 2026-11-24: "all traps were negated so there was no
-            // risk"), only the stoppers that aren't traps (Book of Moon...) can.
+            // Every set card they had as the decision began counts, even one the line destroyed: they can chain it
+            // on the way. While a face-up Jinzo / Royal Decree negates traps, only the stoppers that aren't traps
+            // (Book of Moon...) can.
             bool trapsOff = theirsAtEnd is { } th && oursAtEnd is { } ou && TrapsNegatedIn(ou, th);
             double mirror = trapsOff ? 0 : MirrorForceChance;
             double torrential = trapsOff ? 0 : TorrentialChance;
             double other = trapsOff ? QuickPlayStopChance : OtherStopChance;
             double chance = (attacked ? Not(mirror) : 1) * Not(torrential) * Not(other);
-            // Herald of Orange Light (user, 2026-11-24): a monster effect of ours on the way to the win could be negated.
+            // Herald of Orange Light: a monster effect of ours on the way to the win could be negated.
             if (usedMonsterEffect)
                 chance *= Not(OrangeLightChance);
-            // Monsters that work from their hand (user, 2026-11-17): Honest and Kalut only with an attack-position LIGHT / Blackwing monster
-            // of theirs out (set in HonestChance / KalutChance), Battle Fader against any attack, Gorz when the win's direct hit came into a
-            // field with no cards of theirs.
+            // Monsters that work from their hand: Honest and Kalut only with an attack-position LIGHT / Blackwing
+            // monster of theirs out (set in HonestChance / KalutChance), Battle Fader against any attack, Gorz when
+            // the win's direct hit came into a field with no cards of theirs.
             if (attacked)
             {
                 chance *= Not(HonestChance) * Not(KalutChance) * Not(BattleFaderChance);
-                // Gorz comes out only after a direct hit they survive: not when the turn's first direct hit (whichever monster made it in
-                // the attack order, after any attacks into their monsters) was lethal (user, 2026-11-24: DAD's 2800 into 2600 LP).
+                // Gorz comes out only after a direct hit they survive: not when the turn's first direct hit
+                // (whichever monster made it in the attack order, after any attacks into their monsters) was
+                // lethal.
                 if (theirsAtEnd is { } t && t.Monsters.Count == 0 && t.SpellCodes.Count == 0 && firstDirectHitLethal != true)
                     chance *= Not(GorzChance);
             }
@@ -411,10 +448,9 @@ namespace BotTest.Game.AI.Brains
                 if (parts != null && value != 0)
                     parts[name] = (parts.TryGetValue(name, out var had) ? had : 0) + value;
             }
-            // A loss is 0. A win in the line is scored like any other line, plus a large bonus scaled down by the chance it really works: the
-            // lines never fire their unknown cards, so a "win" through their set cards is only as sure as those cards being blanks (user,
-            // 2026-11-17: "if the win isn't a sure thing, it shouldn't be counted as a win for the line. why not keep the win as a large line
-            // bonus just get a partial amount of that, scaled down by the chance of it working?").
+            // A loss is 0. A win in the line is scored like any other line, plus a large bonus scaled down by the
+            // chance it really works: the lines never fire their unknown cards, so a "win" through their set cards
+            // is only as sure as those cards being blanks.
             bool won = host.Result is { Winner: 0 };
             if (host.Result is { Winner: >= 0 } && !won)
                 return 0;
@@ -446,16 +482,14 @@ namespace BotTest.Game.AI.Brains
             double before = diff;
             if (ourTurnEnd is { Attacked: true } attackedEnd)
             {
-                // Damage dealt in our turn: a little extra, more for more (user, 2026-11-16: "a small bonus for dealing direct damage"; 2026-11-17:
-                // "can we scale it by amount of damage dealt? ... I'd like this to only ever be small, but more attack is better than less").
-                // It replaces the old 1500+ "big hit" bonus (Bora's pierce). Damage is mostly the clock's business (BoardAssessment.ClockValue).
+                // Damage dealt in our turn: a little extra, more for more. It replaces the old 1500+ "big hit"
+                // bonus (Bora's pierce). Damage is mostly the clock's business (BoardAssessment.ClockValue).
                 if (TheirStartLp > 0 && attackedEnd.Theirs.LifePoints < TheirStartLp)
                     diff += DamageBonusPer1000 * (TheirStartLp - attackedEnd.Theirs.LifePoints) / 1000.0;
             }
             Part("Damage dealt", diff - before);
             before = diff;
-            // Our own life points lost by the end of the line, at half the damage bonus (user, 2026-11-18: Super-Nimble Mega Hamster switched to
-            // attack position took 1600 more damage from Gorz for nothing, the loss inside the same clock count costing nothing).
+            // Our own life points lost by the end of the line, at half the damage bonus.
             if (!won && OurStartLp > 0 && ours.LifePoints < OurStartLp)
                 diff -= OwnDamageShare * DamageBonusPer1000 * (OurStartLp - ours.LifePoints) / 1000.0;
             Part("Our life points lost", diff - before);
@@ -467,8 +501,8 @@ namespace BotTest.Game.AI.Brains
                 Part(OurClockPart, ourClock);
                 Part(TheirClockPart, -theirClock);
             }
-            // Our face-up monsters summoned in Main Phase 2 (or on the duel's first turn, no battle possible) count only Main2BoardShare of
-            // their board value (user, 2026-11-18: "yes, but mp2 sets get full value"): they can't attack this turn and stay exposed.
+            // Our face-up monsters summoned in Main Phase 2 (or on the duel's first turn, no battle possible) count
+            // only Main2BoardShare of their board value: they can't attack this turn and stay exposed.
             double main2 = Main2BodyDiscount(ours, noClock);
             diff -= main2;
             Part("Monsters summoned in Main Phase 2", -main2);
@@ -496,50 +530,48 @@ namespace BotTest.Game.AI.Brains
                 catch { /* a deck cost that fails counts nothing */ }
             }
             Part("Deck's cards lost after our turn", diff - before);
-            // Gorz in our hand with our field empty: it can come out when they hit us directly (user, 2026-11-17: "if you have a gorz in hand,
-            // you should get a small bonus for ending on an empty field because it'll let you use gorz").
+            // Gorz in our hand with our field empty: it can come out when they hit us directly.
             if (!won && ours.Monsters.Count == 0 && ours.SpellCodes.Count == 0 && ours.HandCodes.Any(c => SearchHost.Is(c, GorzTheEmissaryOfDarkness)))
             {
                 diff += LineRules.GorzReadyBonus;
                 Part("Gorz ready (empty field)", LineRules.GorzReadyBonus);
             }
             before = diff;
-            // A won line: what it spent, not the board it leaves (user, 2026-11-18: "yes, on that change to winning lines": a superfluous Bora
-            // summoned on the way to a win scored higher for the extra board). As an expected value, so a risky win compares like for like
-            // with lines that don't win: if the win works (its chance), the decision's own position plus the win bonus, less WinCardCost per
-            // card of ours the line used up; if it doesn't, the board the line actually ends with.
+            // A won line: what it spent, not the board it leaves. As an expected value, so a risky win compares
+            // like for like with lines that don't win: if the win works (its chance), the decision's own position
+            // plus the win bonus, less WinCardCost per card of ours the line used up; if it doesn't, the board the
+            // line actually ends with.
             if (won)
             {
                 bool usedMonsterEffect = host.TurnPlayer == 0 &&
                     host.ActivatedInTurn(0, host.Turn).Any(code => (SearchHost.Type(code) & 0x1) != 0);
                 double chance = WinChance(ourTurnEnd?.Attacked ?? true, theirs, ours, host.FirstDirectHitLethal, usedMonsterEffect);
-                // An actually sure win (user, 2026-11-24: "a sure win (*actually* sure), then it doesn't matter how many cards it uses"): the
-                // win chance alone decides ("the only cards in their hand that could matter" are Gorz, Battle Fader, Kalut, Honest and Herald
-                // of Orange Light, all in WinChance). It scores above every line still alive (1, past the alive ceiling), whatever it spent.
+                // An actually sure win: the win chance alone decides ("the only cards in their hand that could
+                // matter" are Gorz, Battle Fader, Kalut, Honest and Herald of Orange Light, all in WinChance). It
+                // scores above every line still alive (1, past the alive ceiling), whatever it spent.
                 if (chance >= 1)
                 {
                     Part("Sure win (above every line still alive)", center + WinBonus - before);
                     return 1.0;
                 }
-                // The bonus by the win's chance (user, 2026-11-24: "give the win bonus as 10*percentage chance of win"; 50% gets +5): the
-                // expected value below already weighs it by the chance, so the bonus itself is the full WinBonus. Cards still costed.
+                // The bonus by the win's chance: the expected value below already weighs it by the chance, so the
+                // bonus itself is the full WinBonus. Cards still costed.
                 double bonus = WinBonus;
                 diff = chance * (center + bonus - WinCardCost * Math.Max(0, cardsSpent) - penalty) + (1 - chance) * diff; // the rules it broke cost in both
-                // Never below the line without its win (user, 2026-11-24: "dont let the winning bonus go negative, just cap it down at 0"):
-                // a won line far ahead scored under the boards of lines that don't win, so Dark Armed Dragon went to defence to win less.
+                // Never below the line without its win: a won line far ahead scored under the boards of lines that
+                // don't win, so Dark Armed Dragon went to defence to win less.
                 diff = Math.Max(diff, before);
                 Part("Win (by its chance, in place of the board)", diff - before);
             }
-            // A position still alive sits clearly between a loss and a win: far behind, the squashed score is ~0 and a line that
-            // survives (the Dupe lock at 300 LP) looked no better than one that dies (seen 2026-11-11: every option scored 0-2
-            // and the bot summoned Thestalos into a lost board instead of locking).
-            // Centred on the decision's own position (center: the root position; user, 2026-11-18): a line scores by how much better or
-            // worse it ends than the position it started from, so one card counts the same when far behind or far ahead as when even (the
-            // uncentred curve flattened differences there: Heavy Storm set at 10%, "0.0 better").
+            // A position still alive sits clearly between a loss and a win: far behind, the squashed score is ~0
+            // and a line that survives (the Dupe lock at 300 LP) looked no better than one that dies. Centred on
+            // the decision's own position (center: the root position): a line scores by how much better or worse it
+            // ends than the position it started from, so one card counts the same when far behind or far ahead as
+            // when even (the uncentred curve flattened differences there: Heavy Storm set at 10%, "0.0 better").
             double score = AliveFloor + (1 - 2 * AliveFloor) / (1 + Math.Exp(-(diff - center) / Scale));
-            // The lines' unknown cards (their hand, their next draw) are inert, so a position that dies to any monster they
-            // draw (300 LP, a 400-ATK Plaguespreader stuck in attack position: seen 2026-11-12, they drew Card Trooper) scored
-            // as safe. Weigh the line by the chance they kill us from what we left as our turn ended.
+            // The lines' unknown cards (their hand, their next draw) are inert, so a position that dies to any
+            // monster they draw (300 LP, a 400-ATK Plaguespreader stuck in attack position) scored as safe. Weigh
+            // the line by the chance they kill us from what we left as our turn ended.
             if (ourTurnEnd is { } turnEnd && !won)
             {
                 double lethal = LethalExposure(turnEnd.Ours);
@@ -588,9 +620,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>ATK steps of <see cref="AttackerOdds"/>: index i is "an attacker of at least i × 100 ATK".</summary>
         [Tunable("ATK steps of AttackerOdds: index i is \"an attacker of at least i × 100 ATK\".")]
         public static readonly Tuned<int> AttackerOddsStep = new(100);
-        // Follows AttackerOddsStep as the tuning file sets it (a readonly field was built before the file loaded), but one array per step: the
-        // deck read caches its attacker odds by this array's identity (seen 2026-11-19 profile: a new array per call missed the cache every
-        // time, and the odds were recomputed at every brain decision of every line, 14% of the search).
+        // Follows AttackerOddsStep as the tuning file sets it (a readonly field was built before the file loaded),
+        // but one array per step: the deck read caches its attacker odds by this array's identity.
         public static int[] AttackerThresholds
         {
             get
@@ -615,15 +646,11 @@ namespace BotTest.Game.AI.Brains
 
         // ------------------------------------------------------------------ monster size and dominance
 
-        /// <summary>
-        /// A monster's battle size in card units, by 50-ATK steps (user, 2026-11-13: "do increments of 50 atk, and do it as a
-        /// table ... we'll start linear, but this isn't a linear scale": 1500 is better than 1400, 1600 hardly better than
-        /// 1500, depending on the meta). One entry per 50 ATK, 0 to 5000; above 5000 scores as 5000. Linear for now (0.04 a
-        /// step: 0.8 per 1000): edit the entries to reshape it.
+        /// <summary> A monster's battle size in card units, by 50-ATK steps. One entry per 50 ATK, 0 to 5000; above
+        /// 5000 scores as 5000. Linear for now (0.04 a step: 0.8 per 1000): edit the entries to reshape it.
         /// </summary>
         [Tunable("A monster's battle size in card units by ATK, one entry per 50 ATK from 0 to 5000 (above 5000 counts as 5000). Not linear: reshape it here.")]
-        public static double[] AtkTable =
-        {
+        private static readonly TunedSeries AtkTable = new(new double[] {
             0.00, // 0 ATK
             0.01, // 50 ATK
             0.011, // 100 ATK
@@ -725,7 +752,7 @@ namespace BotTest.Game.AI.Brains
             2.838, // 4900 ATK
             2.839, // 4950 ATK
             2.84, // 5000 ATK
-        };
+        });
 
         /// <summary>The table value for this ATK (rounded down to its 50 step; beyond 5000, the last).</summary>
         public static double AtkValue(double power) => AtkScale * AtkTable[Math.Clamp((int)(Math.Max(0, power) / 50), 0, AtkTable.Length - 1)];
@@ -733,15 +760,12 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Every ATK table value is multiplied by this. User, 2026-11-19: MonsterBase down to 0.3 (a 200-ATK Ryko was worth 0.61), stats scaled up to compensate: 1.15 keeps 1800-2000 attackers where they were.")]
         public static readonly Tuned<double> AtkScale = new(1.15);
 
-        /// <summary>A monster's battle size: only the stat of the position it's in, ATK in attack, DEF (DefenceShare of it) in defence (user,
-        /// 2026-11-18: "only give them the position they're in in that calc"; a defence-position Bora counted its 1700 ATK, so switching it to
-        /// attack gained nothing).</summary>
+        /// <summary>A monster's battle size: only the stat of the position it's in, ATK in attack, DEF
+        /// (DefenceShare of it) in defence.</summary>
         private static double Power((int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated) m) =>
             m.AttackPosition ? m.Attack : m.Defense * DefenceShare;
 
-        /// <summary>Bonus for the single largest face-up monster on the whole field, to its side (user, 2026-11-13: "move the
-        /// dominance score down to just 0.1 for now, and only apply it if its the largest on both sides of the field ... nominal -
-        /// a lever we can pull later"; the ATK table does most of the work).</summary>
+        /// <summary>Bonus for the single largest face-up monster on the whole field, to its side.</summary>
         [Tunable("Bonus for the single largest face-up monster on the whole field, to its side (user, 2026-11-13: \"move the dominance score down to just 0.1 for now, and only apply it if its the largest on both sides of the field ... nominal - a lever we can pull later\"; the ATK table does most of the work).")]
         public static readonly Tuned<double> DominanceBonus = new(0.1);
         /// <summary>Extra when that monster is the one that dominated when the search started. 0 for now: a lever for later.</summary>
@@ -766,23 +790,24 @@ namespace BotTest.Game.AI.Brains
         }
 
 
-        /// <summary>
-        /// Without a deck read: the chance one unknown card is a Level 4 or lower monster of at least this ATK, by a typical
-        /// deck (user, 2026-11-12: "1400 attackers are very common"). Then over all their unknown cards.
+        /// <summary> Without a deck read: the chance one unknown card is a Level 4 or lower monster of at least
+        /// this ATK, by a typical deck. Then over all their unknown cards.
         /// </summary>
         public static double[] GenericAttackerOdds(int unknownCards) =>
             AttackerThresholds.Select(atk =>
             {
-                int band = Array.FindIndex(GenericAttackerAtk, cap => atk <= cap);
-                double perCard = band >= 0 && band < GenericAttackerChance.Length ? GenericAttackerChance[band] : 0;
+                int band = 0;
+                while (band < GenericAttackerAtk.Length && atk > GenericAttackerAtk[band])
+                    band++;
+                double perCard = band < GenericAttackerAtk.Length && band < GenericAttackerChance.Length ? GenericAttackerChance[band] : 0;
                 return 1 - Math.Pow(1 - perCard, Math.Max(0, unknownCards));
             }).ToArray();
 
         [Tunable("Without a deck read: the ATK bands of a typical deck's Level 4-or-lower attackers (paired with GenericAttackerChance; above the last band: 0).")]
-        public static int[] GenericAttackerAtk = { 1400, 1600, 1800, 1900, 2100, 2400 };
+        private static readonly TunedSeries GenericAttackerAtk = new(new int[] { 1400, 1600, 1800, 1900, 2100, 2400 });
 
         [Tunable("Without a deck read: the chance one unknown card is an attacker of at least that band's ATK (one per GenericAttackerAtk band).")]
-        public static double[] GenericAttackerChance = { 0.35, 0.28, 0.2, 0.14, 0.05, 0.02 };
+        private static readonly TunedSeries GenericAttackerChance = new(new double[] { 0.35, 0.28, 0.2, 0.14, 0.05, 0.02 });
 
         /// <summary>
         /// The chance their unknown cards (hand plus the next draw) kill us as our turn ended: an attacker through our weakest
@@ -790,12 +815,13 @@ namespace BotTest.Game.AI.Brains
         /// more ATK than that monster, or our life points direct). 0 when nothing they're likely to draw is enough.
         /// </summary>
         /// <summary>
-        /// Sitting duck (C2, user 2026-11-16; reworked 2026-11-18): the lines' unknown cards of theirs are inert, so a monster of ours their
-        /// next attacker would run over looked safe. Their next attacker as the user's rule assumes it: they summon and attack with the
-        /// biggest Level 4-or-lower monster left in their deck, or, with a monster of theirs on the field to tribute, the biggest Level 5-6
-        /// one (TheirNormalAttack, TheirTributeAttack); their face-up attack-position monsters attack too; known hand cards that boost an
-        /// attacker are used (TheirKnownBoost: Kalut), and a known Honest wins any battle. As our turn ends: the most valuable face-up
-        /// monster of ours that attacker would destroy (ATK in attack position, DEF in defence), at SittingDuckWeight.
+        /// Sitting duck (C2): the lines' unknown cards of theirs are inert, so a monster of ours their
+        /// next attacker would run over looked safe. Their next attacker as the user's rule assumes it: they summon
+        /// and attack with the biggest Level 4-or-lower monster left in their deck, or, with a monster of theirs on
+        /// the field to tribute, the biggest Level 5-6 one (TheirNormalAttack, TheirTributeAttack); their face-up
+        /// attack-position monsters attack too; known hand cards that boost an attacker are used (TheirKnownBoost:
+        /// Kalut), and a known Honest wins any battle. As our turn ends: the most valuable face-up monster of ours
+        /// that attacker would destroy (ATK in attack position, DEF in defence), at SittingDuckWeight.
         /// </summary>
         public double SittingDuckExposure(SideSummary ours, SideSummary theirs, bool lylaEffectUsed = false)
         {
@@ -823,9 +849,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>
         /// A monster of ours that's expendable as our turn ends, so the sitting duck leaves it out: a Lyla that used her destroy this turn
-        /// (face-up in defence; her Main Phase effect, not her End Phase mill, which she does every turn she's face-up). User, 2026-11-24:
-        /// "once she's used her effect she should be marked as expendable for one turn only. expendable cards shouldn't have sitting duck
-        /// applied to them"; "lyla in defence at the start of our turn should lose her expendable tag": one spent on an earlier turn isn't.
+        /// (face-up in defence; her Main Phase effect, not her End Phase mill, which she does every turn she's face-up). Expendability from the effect lasts one turn.
         /// </summary>
         private static bool ExpendableUntilOurNextTurn((int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated) m,
             bool lylaEffectUsed) =>
@@ -835,7 +859,7 @@ namespace BotTest.Game.AI.Brains
             SearchHost.Is(code, LylaLightswornSorceress) || SearchHost.Is(code, LylaLightswornSorceressPreErrata);
 
         [Tunable("Our face-up monsters summoned in Main Phase 2 (or on the duel's first turn) count this share of their board value; monster sets count in full. User, 2026-11-18.")]
-        public static readonly Tuned<double> Main2BoardShare = new(0.25); // user, 2026-11-19: "strengthen the penalty for summoning something in mp2" (was 0.5)
+        public static readonly Tuned<double> Main2BoardShare = new(0.25); // user, 2026-11-19: "strengthen the penalty for summoning something in mp2"
 
         /// <summary>What our face-up Main Phase 2 summons (by card) lose of their board value: (1 - Main2BoardShare) of each one's worth.</summary>
         private double Main2BodyDiscount(SideSummary ours, IReadOnlyList<int>? codes)
@@ -848,9 +872,8 @@ namespace BotTest.Game.AI.Brains
                 if (left.Remove(m.Code))
                 {
                     var card = _values.Get(m.Code, 0);
-                    // On its better stat, whatever the position: the discount is the same either way, so the position's own stat difference
-                    // counts in full (user, 2026-11-25: Dark End Dragon's 2100 ATK vs 1600 DEF "is still 500 point difference, that's quite
-                    // significant"; discounted on its position's stat, a quarter of it was left and defence tied).
+                    // On its better stat, whatever the position: the discount is the same either way, so the
+                    // position's own stat difference counts in full.
                     discount += (1 - Main2BoardShare) * (MonsterBase + AtkValue(Math.Max(m.Attack, m.Defense * DefenceShare)) + (m.Negated ? 0 : MonsterFieldEffect(m.Code, card.Field)));
                 }
             return discount;
@@ -866,10 +889,10 @@ namespace BotTest.Game.AI.Brains
             return side with { Monsters = kept };
         }
 
-        /// <summary>
-        /// The attacker they're assumed to summon next (as for the sitting duck): the biggest Level 4-or-lower left in their deck, or with a monster
-        /// of theirs to tribute the biggest Level 5-6, plus a known hand boost (Kalut). Part of their clock on us (user, 2026-11-18: "assume they'll
-        /// attack our weakest one for damage purposes"): a 100-ATK D.D. Crow left in attack position makes their clock faster.
+        /// <summary> The attacker they're assumed to summon next (as for the sitting duck): the biggest Level
+        /// 4-or-lower left in their deck, or with a monster of theirs to tribute the biggest Level 5-6, plus a
+        /// known hand boost (Kalut). Part of their clock on us: a 100-ATK D.D. Crow left in attack position makes
+        /// their clock faster.
         /// </summary>
         public int TheirNextAttack(SideSummary theirs)
         {
@@ -891,7 +914,7 @@ namespace BotTest.Game.AI.Brains
         public static readonly Tuned<int> NoListTributeAttack = new(2400);
 
         [Tunable("The sitting-duck loss counts this share (the assumed attacker is taken as certain: 1 = the whole monster).")]
-        public static readonly Tuned<double> SittingDuckWeight = new(0.5); // 2026-11-18: assumed attacker taken as certain; half weight so monsters still get used (user)
+        public static readonly Tuned<double> SittingDuckWeight = new(0.5); // 2026-11-18: assumed attacker taken as certain; half weight so monsters still get used
 
         // ------------------------------------------------------------------ what each card is worth where it is (card units)
 
@@ -900,8 +923,8 @@ namespace BotTest.Game.AI.Brains
         [Tunable("A non-token monster on the field counts as this many cards in CardAdvantageDelta (other cards count 1). User, 2026-11-24: \"because monsters also get their stats, lower their base value for just being a card down to 0.7 on the field\".")]
         public static readonly Tuned<double> MonsterCardValue = new(0.7);
 
-        // A trap they spring is a card spent (user, 2026-11-24: "count traps used as a card cost to the opponent"): the card itself plus how
-        // dangerous it would still be later (a wipe left set threatens next turn's attackers too). The exposures below count our loss net of it.
+        // A trap they spring is a card spent: the card itself plus how dangerous it would still be later (a wipe
+        // left set threatens next turn's attackers too). The exposures below count our loss net of it.
         [Tunable("What a wipe trap (Mirror Force, Torrential Tribute) still threatens if it isn't used now, on top of the card itself (card units), in the exposures' trap cost. User, 2026-11-24: 1.0 to start.")]
         public static readonly Tuned<double> WipeTrapFutureValue = new(1.0);
         [Tunable("What single removal (D-Prison, Bottomless, Icarus Attack...) still threatens if it isn't used now, on top of the card itself (card units). User, 2026-11-24: 0.5 to start.")]
@@ -912,9 +935,8 @@ namespace BotTest.Game.AI.Brains
         public static readonly Tuned<double> DefenceShare = new(1.0);
         [Tunable("A face-down monster that gains from being set (a flip, a floater, a graveyard effect): its base worth.")]
         public static readonly Tuned<double> SetFlipBase = new(0.9);
-        // A set flip monster's effect is on the field already, ready to go: weighed like a field effect, so using it costs what it's worth
-        // (user, 2026-11-18: "using a one-time effect like ryko's should have cost the value of that effect, while attacking should have had no
-        // cost": at the held weight a set Ryko's destroy was ~0.3 card units, and Ryko was flipped for a kill an attack would have made).
+        // A set flip monster's effect is on the field already, ready to go: weighed like a field effect, so using
+        // it costs what it's worth.
         [Tunable("Weight of a set flip / floater monster's effect points (its effect still to be used), like FieldEffectWeight: using it costs that much.")]
         public static readonly Tuned<double> SetFlipEffectWeight = new(0.25);
         [Tunable("Any other face-down monster: just a wall (walls are worth little).")]
@@ -922,7 +944,7 @@ namespace BotTest.Game.AI.Brains
         [Tunable("A face-up spell/trap's base worth, before its lasting effect.")]
         public static readonly Tuned<double> FaceUpSpellBase = new(0.3);
         [Tunable("A set normal / continuous / field / equip spell's base worth, before what it will do: 0.5 below a hand card, so setting one costs that.")]
-        public static readonly Tuned<double> SetSpellBase = new(0.8); // user, 2026-11-19: back to 0.8, with LineRules.SetNormalSpellCost 0.5 for setting a normal spell (was 0.3 on 2026-11-18)
+        public static readonly Tuned<double> SetSpellBase = new(0.8); // back to 0.8, with LineRules.SetNormalSpellCost 0.5 for setting a normal spell
         [Tunable("A set quick-play spell's base worth, before what it will do.")]
         public static readonly Tuned<double> SetQuickPlayBase = new(0.9);
         [Tunable("Nominal BoardScore bonus for setting a trap. Its intrinsic hand value is kept in CardAdvantageDelta.")]
@@ -940,8 +962,8 @@ namespace BotTest.Game.AI.Brains
         [Tunable("How much the fear of their cards drops at full pressure (risk tolerance at its top): 0.6 = to 40%.")]
         public static readonly Tuned<double> RiskDiscountMax = new(0.6);
 
-        /// <summary>The chance they bring out their biggest Extra Deck attacker next turn, in the attacker odds behind LethalExposure (user,
-        /// 2026-11-25: "yes, add" — Gearframe left in attack position at 900 LP, in reach of XX-Saber Gottoms' 3100).</summary>
+        /// <summary>The chance they bring out their biggest Extra Deck attacker next turn, in the attacker odds
+        /// behind LethalExposure.</summary>
         [Tunable("The chance they bring out their biggest Extra Deck attacker next turn, in the attacker odds behind the lethal exposure (user, 2026-11-25).")]
         public static readonly Tuned<double> ExtraDeckAttackerChance = new(0.3);
 
@@ -958,17 +980,17 @@ namespace BotTest.Game.AI.Brains
             return needed == int.MaxValue || index >= AttackerOdds.Length ? 0 : AttackerOdds[index];
         }
 
-        /// <summary>
-        /// A won line's score (CSV S15): wins aren't all equal. Lowest risk first (what could still have stopped it), then the fewest cards
-        /// spent, then the shortest. Always above any position still alive (1 - AliveFloor at most), so a win beats every non-win.
+        /// <summary> A won line's score: wins aren't all equal. Lowest risk first (what could still have stopped
+        /// it), then the fewest cards spent, then the shortest. Always above any position still alive (1 -
+        /// AliveFloor at most), so a win beats every non-win.
         /// </summary>
         /// <summary>The least a position still alive at the horizon scores (and 1 minus the most): survival over a loss.</summary>
         [Tunable("The least a position still alive at the horizon scores (and 1 minus the most): survival over a loss.")]
         public static readonly Tuned<double> AliveFloor = new(0.05);
 
-        /// <summary>A search score (0-1, squashed) back in card units against the decision's own position: what the user reads
-        /// (user, 2026-11-19: "everywhere it reaches me ... report these scores in raw card units"). Exact for one line; for an
-        /// average of lines it's the card units of that average score. A won line reads very high.</summary>
+        /// <summary>A search score (0-1, squashed) back in card units against the decision's own position: what the
+        /// user reads. Exact for one line; for an average of lines it's the card units of that average score. A won
+        /// line reads very high.</summary>
         public static double CardUnits(double score)
         {
             double lo = AliveFloor, hi = 1 - AliveFloor, s = Math.Clamp(score, lo + 1e-6, hi - 1e-6);
@@ -992,10 +1014,10 @@ namespace BotTest.Game.AI.Brains
             MonsterBase + AtkValue(Power(m));
 
         /// <summary>
-        /// What their unknown set cards would have cost the line as our turn ended, since in the lines they never fire (no
-        /// guessing; user, 2026-11-11: "lines that would overplay into those should be penalised somewhat if there's a chance
-        /// of them"). Mirror Force: our attack-position monsters, if we attacked. Torrential Tribute: our monsters against
-        /// theirs (they'd spring it only when it hurts us more). Any other stopper: our best monster. Each by its chance.
+        /// What their unknown set cards would have cost the line as our turn ended, since in the lines
+        /// they never fire (no guessing). Mirror Force: our attack-position monsters, if we attacked. Torrential
+        /// Tribute: our monsters against theirs (they'd spring it only when it hurts us more). Any other stopper:
+        /// our best monster. Each by its chance.
         /// </summary>
         public double Backrow(SideSummary ours, SideSummary theirs, bool attacked)
         {
@@ -1003,14 +1025,13 @@ namespace BotTest.Game.AI.Brains
             return 0;
         }
 
-        // ------------------------------------------------------------------ overexposure (user, 2026-11-15)
+        // ------------------------------------------------------------------ overexposure
 
         /// <summary>The chance they have Heavy Storm (or another spell/trap wipe) for our set cards on their turn (the brain's read).</summary>
         public double HeavyStormChance { get; init; }
 
-        /// <summary>
-        /// "Any of their unknown set cards is X" scaled to the set cards they still have face-down at this point of the line: a set
-        /// card of theirs destroyed first (Lyla, MST) lowers it (user, 2026-11-15: Lyla before a push lowers the exposure).
+        /// <summary> "Any of their unknown set cards is X" scaled to the set cards they still have face-down at
+        /// this point of the line: a set card of theirs destroyed first (Lyla, MST) lowers it.
         /// </summary>
         public double ChanceWith(double anyChance, int setsNow)
         {
@@ -1053,11 +1074,10 @@ namespace BotTest.Game.AI.Brains
             return value + Bonus(code, CardPlace.Grave, side);
         }
 
-        /// <summary>
-        /// A trap exposure's net value (our loss less the trap they spend): never below 0, since we don't play on them wasting a trap (user,
-        /// 2026-11-24: "we shouldn't be doing things because we assume the opponent is going to waste their traps") - unless our board
-        /// threatens lethal: then they must spend it, and the trap's cost counts ("if the attack threatens lethal then we should be allowed
-        /// to count on them wasting a trap on it").
+        /// <summary> A trap exposure's net value (our loss less the trap they spend): never below 0, since we don't
+        /// play on them wasting a trap - unless our board threatens lethal: then they must spend it, and the trap's
+        /// cost counts ("if the attack threatens lethal then we should be allowed to count on them wasting a trap
+        /// on it").
         /// </summary>
         private static double Floor(double net, SideSummary ours, SideSummary theirs) => ThreatensLethal(ours, theirs) ? net : Math.Max(0, net);
 
@@ -1079,15 +1099,16 @@ namespace BotTest.Game.AI.Brains
             ChanceWith(MirrorForceChance * read, UnknownSetsIn(theirs)) *
             Floor(ours.Monsters.Where(m => m.FaceUp && m.AttackPosition).Sum(m => MonsterLoss(m, 0)) - WipeTrapCost, ours, theirs);
 
-        /// <summary>Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential count (user, 2026-11-15: "~25%").</summary>
+        /// <summary>Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential
+        /// count.</summary>
         [Tunable("Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential count (user, 2026-11-15: \"~25%\").")]
         public static readonly Tuned<double> LesserExposureWeight = new(0.25);
 
         /// <summary>The chance one of their unknown set cards is Icarus Attack (Blackwing lists).</summary>
         public double IcarusChance { get; init; }
 
-        /// <summary>Held monsters count at this share of their field worth: safe from the removal, but they accomplish nothing this turn
-        /// (user, 2026-11-15: Fortress and Gearframe both out must beat Fortress alone with Gearframe held).</summary>
+        /// <summary>Held monsters count at this share of their field worth: safe from the removal, but they
+        /// accomplish nothing this turn.</summary>
         [Tunable("Held monsters count at this share of their field worth: safe from the removal, but they accomplish nothing this turn (user, 2026-11-15: Fortress and Gearframe both out must beat Fortress alone with Gearframe held).")]
         public static readonly Tuned<double> ReserveWeight = new(0.5);
 
@@ -1106,29 +1127,30 @@ namespace BotTest.Game.AI.Brains
             s.FaceUp ? FaceUpSpellBase + FieldEffectWeight * Taper(_values.Get(s.Code, 0).Field) + Bonus(s.Code, CardPlace.Field, 0)
                      : SetCardWorth(s.Code) + (IsKnownTrap(s.Code) ? 0 : Bonus(s.Code, CardPlace.Set, 0));
 
-        /// <summary>
-        /// Single-card removal now (D-Prison, Bottomless, Raigeki Break, Compulsory...: OtherStopChance): our best monster, at a quarter
-        /// of a mass wipe's weight. Still worth tracking when Mirror Force and Torrential are gone, so lines don't tie (user, 2026-11-15).
+        /// <summary> Single-card removal now (D-Prison, Bottomless, Raigeki Break, Compulsory...: OtherStopChance):
+        /// our best monster, at a quarter of a mass wipe's weight. Still worth tracking when Mirror Force and
+        /// Torrential are gone, so lines don't tie.
         /// </summary>
         public double SpotExposure(SideSummary ours, SideSummary theirs)
         {
-            // Not "how much can their removal take" but "how much do we still accomplish if they have it" (user, 2026-11-15): what our
-            // best monster is worth, times its share of our whole board's worth. One monster: all of it; two equally good: half (the
-            // other one still does its job), so more good cards make this better, not worse.
+            // Not "how much can their removal take" but "how much do we still accomplish if they have it": what our
+            // best monster is worth, times its share of our whole board's worth. One monster: all of it; two
+            // equally good: half (the other one still does its job), so more good cards make this better, not
+            // worse.
             if (OtherStopChance <= 0 || ours.Monsters.Count == 0)
                 return 0;
-            // The monsters we hold back in hand count too: their removal can't touch them, so baiting it with the worse card (Gearframe
-            // attacking, Fortress kept) beats committing both (user, 2026-11-15).
+            // The monsters we hold back in hand count too: their removal can't touch them, so baiting it with the
+            // worse card (Gearframe attacking, Fortress kept) beats committing both.
             var worth = ours.Monsters.Select(m => MonsterLoss(m, 0)).ToList();
             double total = worth.Sum() + ReserveWorth(ours), best = worth.Max();
-            // Net of the trap they spend (user, 2026-11-24).
+            // Net of the trap they spend.
             return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(Math.Min(1, OtherStopChance), UnknownSetsIn(theirs)) * Floor(best * (best / total) - SingleTrapCost, ours, theirs);
         }
 
-        /// <summary>
-        /// Icarus Attack now (against Blackwings): it destroys two cards, so with one card of ours on the field it costs them more than
-        /// it takes (0); from a second card on, our two most valuable cards. Only while they have a Winged Beast (a face-down monster
-        /// may be one) to tribute and a set card it could be (user, 2026-11-15). At a quarter of a mass wipe's weight.
+        /// <summary> Icarus Attack now (against Blackwings): it destroys two cards, so with one card of ours on the
+        /// field it costs them more than it takes (0); from a second card on, our two most valuable cards. Only
+        /// while they have a Winged Beast (a face-down monster may be one) to tribute and a set card it could be.
+        /// At a quarter of a mass wipe's weight.
         /// </summary>
         public double IcarusExposure(SideSummary ours, SideSummary theirs)
         {
@@ -1142,10 +1164,10 @@ namespace BotTest.Game.AI.Brains
                 .OrderByDescending(v => v).ToList();
             if (losses.Count < 2)
                 return 0;
-            // As for single removal: what we still accomplish if they have it (user, 2026-11-15) - our two best cards' worth times their
-            // share of our whole board, so more good cards beyond those two soften it.
+            // As for single removal: what we still accomplish if they have it - our two best cards' worth times
+            // their share of our whole board, so more good cards beyond those two soften it.
             double two = losses[0] + losses[1], total = losses.Sum() + ReserveWorth(ours);
-            // Net of the trap they spend (user, 2026-11-24).
+            // Net of the trap they spend.
             return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(IcarusChance, UnknownSetsIn(theirs)) * Floor(two * (two / total) - SingleTrapCost, ours, theirs);
         }
 
@@ -1154,21 +1176,20 @@ namespace BotTest.Game.AI.Brains
         {
             if (HeavyStormChance <= 0)
                 return 0;
-            // Bait (a set card worth chaining in response: Jar of Greed, Dust Tornado, MST...) isn't lost to it (CSV S2).
+            // Bait (a set card worth chaining in response: Jar of Greed, Dust Tornado, MST...) isn't lost to it.
             var set = ours.SpellCodes.Where(c => !c.FaceUp && c.Code != SearchView.InertCard && !BaitCodes.Contains(c.Code))
                 .Select(SpellLoss).ToList();
-            // Each extra set card makes the wipe worse than one more card's worth (CSV S2: "gradually stops setting them").
+            // Each extra set card makes the wipe worse than one more card's worth.
             return HeavyStormChance * set.Sum() * Math.Max(1, set.Count * OversetCurve) + OverHalfTrapsExposure(ours, theirs);
         }
 
-        /// <summary>
-        /// Setting more than half our trap power (set + in hand) with no good reason (user, 2026-11-24): exposure isn't a fixed number of
-        /// sets - losing two set traps hurts more when they're our only two than when five more wait in hand. By trap power, not count
-        /// (user, 2026-11-24: "setting a d-prison first turn when you're unthreatened is preferable over setting mirror force"): a trap's
-        /// power is its card value (HandCardValue). Our known traps (not bait, not storm-proof) count; set power beyond half the total
-        /// costs OverHalfTrapWeight x the excess. Ignored with only one trap (user, 2026-11-24). Good reasons: their big face-up monsters
-        /// at least matching our set traps, the risk tolerance past OversetPressFrom (one more trap: our strongest set one's power
-        /// allowed on top), their Heavy Storm gone, or a hand of 7+ (it'd be discarded anyway).
+        /// <summary> Setting more than half our trap power (set + in hand) with no good reason: exposure isn't a
+        /// fixed number of sets - losing two set traps hurts more when they're our only two than when five more
+        /// wait in hand. By trap power, not count: a trap's power is its card value (HandCardValue). Our known
+        /// traps (not bait, not storm-proof) count; set power beyond half the total costs OverHalfTrapWeight x the
+        /// excess. Ignored with only one trap. Good reasons: their big face-up monsters at least matching our set
+        /// traps, the risk tolerance past OversetPressFrom (one more trap: our strongest set one's power allowed on
+        /// top), their Heavy Storm gone, or a hand of 7+ (it'd be discarded anyway).
         /// </summary>
         private double OverHalfTrapsExposure(SideSummary ours, SideSummary theirs)
         {
@@ -1188,7 +1209,8 @@ namespace BotTest.Game.AI.Brains
             return OverHalfTrapWeight * Math.Max(0, setPower - allowed);
         }
 
-        /// <summary>Set trap power beyond half our trap power costs this times the excess (OverHalfTrapsExposure). User, 2026-11-24.</summary>
+        /// <summary>Set trap power beyond half our trap power costs this times the excess
+        /// (OverHalfTrapsExposure).</summary>
         [Tunable("Set trap power (card value) beyond half our trap power (set + in hand) costs this times the excess, unless there's a good reason (their big threats, high risk tolerance, their Heavy Storm gone, a 7+ hand); ignored with only one trap. User, 2026-11-24.")]
         public static readonly Tuned<double> OverHalfTrapWeight = new(0.5);
 
@@ -1202,26 +1224,23 @@ namespace BotTest.Game.AI.Brains
         public int StrongMonsterAttack { get; init; } = 2000;
 
         /// <summary>
-        /// Within a line, each attack of ours worth a Mirror Force for them (a strong attacker, or two or more attack-position monsters)
-        /// that their set cards stay down through scales the Mirror Force chance for the line's later attacks by this (the brain's
-        /// EvidenceResidual; user, 2026-11-25: "If I haven't used mirror force on the first attack I'm significantly less likely to use it
-        /// on a later attack. the trap reads should get adjusted with each attack").
+        /// Within a line, each attack of ours worth a Mirror Force for them (a strong attacker, or two or
+        /// more attack-position monsters) that their set cards stay down through scales the Mirror Force chance for
+        /// the line's later attacks by this (the brain's EvidenceResidual).
         /// </summary>
         public double MirrorReadResidual { get; init; } = 1;
 
-        /// <summary>The Heavy Storm charge grows with the number of our set cards: x max(1, n x this) (CSV S2).</summary>
+        /// <summary>The Heavy Storm charge grows with the number of our set cards: x max(1, n x this).</summary>
         [Tunable("The Heavy Storm charge grows with the number of our set cards: x max(1, n x this) (CSV S2).")]
         public static readonly Tuned<double> OversetCurve = new(0.5);
 
         /// <summary>Our set cards that are bait (worth chaining when they're removed): not lost to a wipe (DeckBotBrain.BaitCardIds).</summary>
         public IReadOnlyCollection<int> BaitCodes { get; init; } = Array.Empty<int>();
 
-        /// <summary>
-        /// What a monster of ours needs protecting, in card units (user, 2026-11-16: "scaled by how good the monster you have to protect
-        /// is: a monster with low survivability but a powerful effect gives traps a high protection score, lower for monsters with
-        /// higher survivability or less powerful effects"): for each face-up monster, how good it is (its effects in full, its body at
-        /// ProtectBodyShare) times how likely it is to be lost (a bigger attacker of theirs on the field: certain; in their unknown
-        /// cards: AttackerOdds); the most of these. And how low our life points are, 0-1 (LowLpFullAt, LowLpScale).
+        /// <summary> What a monster of ours needs protecting, in card units: for each face-up monster, how good it
+        /// is (its effects in full, its body at ProtectBodyShare) times how likely it is to be lost (a bigger
+        /// attacker of theirs on the field: certain; in their unknown cards: AttackerOdds); the most of these. And
+        /// how low our life points are, 0-1 (LowLpFullAt, LowLpScale).
         /// </summary>
         private (double Monster, double Lp) ProtectionNeed(SideSummary ours, SideSummary theirs)
         {
@@ -1237,8 +1256,7 @@ namespace BotTest.Game.AI.Brains
                     : AttackerOdds is { } odds && (power + AttackerOddsStep) / AttackerOddsStep is var i && i < odds.Length ? odds[i] : 0;
                 monster = Math.Max(monster, good * lost);
             }
-            // Never quite 0, rising faster the lower our LP get (user, 2026-11-17: "taper exponentially - from near-0 around 8k to 4k and
-            // then going up to the full value of 1 when life points are at 100 (or lower)").
+            // Never quite 0, rising faster the lower our LP get.
             double lp = ours.LifePoints <= LowLpFullAt ? 1 : Math.Exp(-(ours.LifePoints - LowLpFullAt) / Math.Max(1, LowLpScale));
             return (monster, lp);
         }
@@ -1253,18 +1271,16 @@ namespace BotTest.Game.AI.Brains
                 if (value != 0)
                     into?.Invoke(rule, value);
             }
-            // Only a card that can act on their turn earns these: a trap or a quick-play spell. A set normal spell (Brain Control) can't
-            // protect or remove anything until our next turn, so it only pays for being set (SetSpellBase is 0.5 below a hand card) (user, 2026-11-17: "there
-            // should've been a penalty for setting a normal spell"; it was earning removal credit instead).
+            // Only a card that can act on their turn earns these: a trap or a quick-play spell. A set normal spell
+            // (Brain Control) can't protect or remove anything until our next turn, so it only pays for being set
+            // (SetSpellBase is 0.5 below a hand card).
             if (SearchHost.Cards.Get(code) is not { } setCard || !((setCard.Type & 0x4) != 0 || (setCard.Type & 0x2) != 0 && (setCard.Type & 0x10000) != 0))
                 return 0;
             // Protects a monster worth protecting; with our LP low, any card that stops or removes an attacker.
             Add("Set cards protecting monsters", ProtectionWeight * card.Protects * Math.Min(protectNeed, ProtectNeedCap));
             Add("Set cards protecting low LP", LowLpRemovalWeight * lpNeed * Math.Max(card.Protects, (card.Removes & Removes.Monster) != 0 ? 1 : 0));
-            // A trap that answers a monster (on its summon or attack, or at any time) waits for their next one. Their unknown hand is inert
-            // in the lines, so the lines alone rate such a trap a dead card (seen 2026-11-24: Bottomless not set, only Sangan's searches,
-            // all 1500 or less, were ever summoned; then X-Saber Airbellum hit us). User, 2026-11-24: for all traps, threats only, as the
-            // brain counts them (DeckBotBrain.IsBigThreatAsync): the chance their unknown cards (hand + draw) hold one it can hit.
+            // A trap that answers a monster (on its summon or attack, or at any time) waits for their next one.
+            // Their unknown hand is inert in the lines, so the lines alone rate such a trap a dead card. Estimate the chance that their unknown hand or draw contains a threat the trap can answer.
             if ((setCard.Type & 0x4) != 0 && (card.Protects > 0 || (card.Removes & Removes.Monster) != 0) && ThreatOdds is { } odds)
             {
                 int minAttack = TrapMinAttack.GetOrAdd(code, _ =>
@@ -1319,8 +1335,9 @@ namespace BotTest.Game.AI.Brains
         public static readonly Tuned<double> ProtectBodyShare = new(0.5);
         /// <summary>With our LP at LowLpFullAt or below, a set card that stops or removes an attacker gains this much (card units).</summary>
         [Tunable("With our LP at LowLpFullAt or below, a set card that stops or removes an attacker gains this much (card units); less as LP rise (LowLpScale).")]
-        // User, 2026-11-24: set traps protect our life points too, more the lower they are; raised from 0.6 / 1500 (it was ~0.05 a card at
-        // 4000 LP), the low end higher still: per card about 0.11 at 8000, 0.41 at 4000, 0.80 at 2000, 1.11 at 1000.
+        // set traps protect our life points too, more the lower they are; raised from 0.6 / 1500 (it was ~0.05 a
+        // card at 4000 LP), the low end higher still: per card about 0.11 at 8000, 0.41 at 4000, 0.80 at 2000, 1.11
+        // at 1000.
         public static readonly Tuned<double> LowLpRemovalWeight = new(1.5);
         [Tunable("Our LP at or below which a stopping/removing set card gets the full LowLpRemovalWeight.")]
         public static readonly Tuned<int> LowLpFullAt = new(100);
@@ -1357,11 +1374,10 @@ namespace BotTest.Game.AI.Brains
             code == SearchView.InertCard || SearchHost.Cards.Get(code) is not { } r ? UnknownSetWorth : (r.Type & 0x4) != 0 ? SetTrapBase : (r.Type & 0x2) != 0 && (r.Type & 0x10000) != 0 ? SetQuickPlayBase : SetSpellBase;
 
 
-        /// <summary>
-        /// What their unknown cards might do, since the lines don't guess at them (user, 2026-11-11: "a simple score for the
-        /// threat level of unknown cards based on the number of them and the explosivity of the deck"): each is a card of
-        /// theirs (0.5), and together they put our board at risk. The more unknown cards and the more explosive their deck, the
-        /// likelier they answer our best monster (and some of the rest), so a line that commits everything to the field pays more.
+        /// <summary> What their unknown cards might do, since the lines don't guess at them: each is a card of
+        /// theirs (0.5), and together they put our board at risk. The more unknown cards and the more explosive
+        /// their deck, the likelier they answer our best monster (and some of the rest), so a line that commits
+        /// everything to the field pays more.
         /// </summary>
         public double Threat(SideSummary ours)
         {
@@ -1412,8 +1428,9 @@ namespace BotTest.Game.AI.Brains
                 if (s.DariusRevives?.Contains(i) == true)
                     continue;
                 var m = s.Monsters[i];
+                double before = value;
                 var card = _values.Get(m.Code, side);
-                // Lyla's effect destroys a spell/trap: with none on the other side it's worth nothing (user, 2026-11-18).
+                // Lyla's effect destroys a spell/trap: with none on the other side it's worth nothing.
                 bool idle = SearchHost.Is(m.Code, LylaLightswornSorceress) && other != null && other.SpellCodes.Count == 0;
                 if (m.FaceUp)
                 {
@@ -1426,6 +1443,8 @@ namespace BotTest.Game.AI.Brains
                 else
                     Add("Set monsters: walls", WallValue);
                 Add(SideOverrides, Bonus(m.Code, m.FaceUp ? CardPlace.Field : CardPlace.Set, side));
+                if (into != null && value != before)
+                    into("By card" + SubPart + CardNames.GetWithId(m.Code), value - before);
             }
             // Set traps retain their hand value in CardAdvantageDelta. BoardScore measures the benefit of deploying them.
             // Face-up spells/traps are valued for their lasting effects.
@@ -1433,6 +1452,7 @@ namespace BotTest.Game.AI.Brains
             var ourSets = side == 0 ? s.SpellCodes.Where(c => !c.FaceUp && c.Code != SearchView.InertCard).Select(c => c.Code).ToList() : new List<int>();
             foreach (var (code, faceUp) in s.SpellCodes.Where(c => c.Code != SearchView.InertCard)) // stand-ins count in Threat
             {
+                double before = value;
                 var card = _values.Get(code, side);
                 bool setTrap = !faceUp && IsKnownTrap(code);
                 if (faceUp)
@@ -1445,6 +1465,8 @@ namespace BotTest.Game.AI.Brains
                     value += SetCardSituational(code, card, protectNeed, lpNeed, ourSets, s, other, into);
                 if (!setTrap)
                     Add(SideOverrides, Bonus(code, faceUp ? CardPlace.Field : CardPlace.Set, side));
+                if (into != null && value != before)
+                    into("By card" + SubPart + CardNames.GetWithId(code), value - before);
             }
             return value;
         }

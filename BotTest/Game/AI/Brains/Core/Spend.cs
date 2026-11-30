@@ -18,8 +18,7 @@ namespace BotTest.Game.AI.Brains
     {
         /// <summary>
         /// Whether we have used our Normal Summon this turn: a Normal Summon or monster set actually made (AfterMainMoveAsync),
-        /// not one a deck rule only planned. Seen 2026-11-13: the brain planned to set Ryko, the fixed Pot of Greed rule
-        /// played instead, and the Normal Summon counted as used, so "Gearframe first" was skipped and Fortress discarded it.
+        /// not one a deck rule only planned.
         /// </summary>
         protected virtual bool NormalSummonUsed(BotStateHeader header) => _normalSummonMadeTurn == header.CurrentTurn;
 
@@ -60,9 +59,8 @@ namespace BotTest.Game.AI.Brains
                 _rollChance = null;
                 HoldScaled(cardId, null, HoldSpendRule(cardId), holdChance);
             }
-            // Justified as lethal: the battle that follows is a lethal push, which later rules don't hold back (Gorz fear,
-            // chip into backrow): see DeckBotBrain.Commitments (user, 2026-11-12: Fortress summoned "lethal this turn", then
-            // no attack for fear of Gorz).
+            // Justified as lethal: the battle that follows is a lethal push, which later rules don't hold back
+            // (Gorz fear, chip into backrow): see DeckBotBrain.Commitments.
             else if (why.Contains("lethal") && !IsSearchTwin)
                 CommitLethalPush(context.Header.CurrentTurn, $"{what}: {why}");
             return why;
@@ -214,8 +212,7 @@ namespace BotTest.Game.AI.Brains
                 if (answers || faster)
                     return $"{what}: part of the big play the backrow was cleared for ({(answers ? $"answers {BoardAssessment.DescribeThreats(answered)}" : $"clock {BoardAssessment.Describe(clockNow)} -> {BoardAssessment.Describe(clockAfter)}")})";
                 // A monster of theirs that only the new one can run over this turn: what's ready to attack (face-up attack
-                // position, not attacked yet) can't. Seen 2026-11-11: Heavy Storm cleared the way, then Goyo was held as
-                // "no threat left" because Shura (1800, but in defence after Blizzard's revive) was counted against Freed (1700).
+                // position, not attacked yet) can't.
                 if (battleAhead && addsMonster)
                 {
                     var ready = botMonsters.Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack() && !card.Attacked)
@@ -240,15 +237,14 @@ namespace BotTest.Game.AI.Brains
                 return $"{what}: answers threat {BoardAssessment.DescribeThreats(answered)}" +
                        (answered.Count < threats.Count ? $" (not {BoardAssessment.DescribeThreats(threats.Except(answered))})" : "");
 
-            // Materials on the field doing nothing (in defence, already attacked, or beating none of their monsters): turning
-            // them into a monster that runs over what nothing ready to attack can is the play, not a spend to save for (user,
-            // 2026-11-12: Blizzard and Shura in defence held from Goyo / Armed Wing "no big threat" against two D.D. Warrior
-            // Ladies; "why didnt the bot synchro summon??? massive misplay").
+            // Materials on the field doing nothing (in defence, already attacked, or beating none of their
+            // monsters): turning them into a monster that runs over what nothing ready to attack can is the play,
+            // not a spend to save for.
             var materialList = (fieldMaterials ?? Array.Empty<DynamicCard>()).ToList();
             if (addsMonster && materialList.Count > 0 && defenders.Count > 0)
             {
-                // (Not "already attacked": in Main Phase 2 every attacker has, and the rule then overrode the spend rules'
-                // own hold on the very next decision - an inconsistency, seen 2026-11-12. Main Phase 1 only, below.)
+                // (Not "already attacked": in Main Phase 2 every attacker has, and the rule then overrode the spend
+                // rules' own hold on the very next decision - an inconsistency)
                 bool Idle(DynamicCard m) => !m.IsAttack() || defenders.All(d => EffectiveAttack(m) <= d.Power);
                 var ready = botMonsters.Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack() && !card.Attacked &&
                                                       !materialList.Any(m => m.CurrentCoordinates.Sequence == card.CurrentCoordinates.Sequence))
@@ -263,10 +259,10 @@ namespace BotTest.Game.AI.Brains
                 }
             }
 
-            // Round-robin 30 (user, 2026-11-13: "yes. also it's rare you'll ever want to synchro in mp2"): a synchro from field
-            // materials in Main Phase 1 when it hits harder this turn than its materials together (Knight + Plaguespreader into
-            // Goyo: 2800 instead of Knight's 1400 direct, then the synchro in Main Phase 2 anyway). Only into an open field or past
-            // what it beats; a material with a kill of its own to make first isn't idle (the rule above covers the rest).
+            // a synchro from field materials in Main Phase 1 when it hits harder this turn than its materials
+            // together (Knight + Plaguespreader into Goyo: 2800 instead of Knight's 1400 direct, then the synchro
+            // in Main Phase 2 anyway). Only into an open field or past what it beats; a material with a kill of its
+            // own to make first isn't idle (the rule above covers the rest).
             if (extraDeck && addsMonster && battleAhead && materialList.Count > 0 && Rule(DeckRules.SynchroBeforeBattle))
             {
                 int MaterialHit(DynamicCard m) => !m.IsFaceup() || !m.IsAttack() || m.Attacked ? 0
@@ -275,15 +271,13 @@ namespace BotTest.Game.AI.Brains
                 int materialHits = materialList.Sum(MaterialHit);
                 bool materialKills = defenders.Count > 0 && materialList.Any(m => MaterialHit(m) == 1);
                 int synchroHit = defenders.Count == 0 ? newAtk : 0;
-                // Damage alone only justifies it when the materials are expendable: a valuable material (Machina Fortress) is a
-                // better card than a synchro that merely hits a little harder (user, 2026-11-13: "fortress is a better card than
-                // gottoms and gottoms shouldn't be made"; seen: Plaguespreader revived, Cyber Dragon paid, for a Gottoms that then
-                // wasn't made).
+                // Damage alone only justifies it when the materials are expendable: a valuable material (Machina
+                // Fortress) is a better card than a synchro that merely hits a little harder.
                 bool expendable = materialList.All(m => TributeCost(m) <= ExpendableTributeCost);
                 if (expendable && !materialKills && synchroHit > materialHits && materialList.All(m => !m.Attacked))
                     return $"{what}: in Main Phase 1 it hits for {synchroHit}, more than its materials' {materialHits} together (expendable materials)";
-                // ...or it gets over a monster of theirs that neither its materials nor our other ready attackers can (user,
-                // 2026-11-13: "or gets over something the materials cant").
+                // ...or it gets over a monster of theirs that neither its materials nor our other ready attackers
+                // can.
                 int bestOther = botMonsters.Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack() && !card.Attacked)
                     .Select(EffectiveAttack).DefaultIfEmpty(0).Max();
                 var over = defenders.Where(d => !d.FaceDown && newAtk > d.Power && bestOther <= d.Power && !d.HonestBacked)
@@ -308,10 +302,9 @@ namespace BotTest.Game.AI.Brains
             if (clockAfter < clockNow)
             {
                 int theirClock = await TheirClockOnUsAsync();
-                // Behind, pressure only matters when it's close: one turn behind, with them not winning on their very next
-                // turn. Further behind, a faster clock doesn't change the race, and the resource is worth more held (user,
-                // 2026-11-11: Plaguespreader + Dark Grepher into Brionac at 400 LP against 7400 and an empty field, a 5-turn
-                // clock to 4, was "overkill": "just attack with grepher and save the plaguespreader resource for later").
+                // Behind, pressure only matters when it's close: one turn behind, with them not winning on their
+                // very next turn. Further behind, a faster clock doesn't change the race, and the resource is worth
+                // more held.
                 bool wins = clockAfter <= theirClock;
                 bool close = clockAfter - theirClock <= 1 && theirClock >= 2;
                 if (theirClock != BoardAssessment.NoClock && theirClock <= clockNow && (wins || close) && Rule(DeckRules.SpendWhenRacing))
@@ -332,8 +325,9 @@ namespace BotTest.Game.AI.Brains
                 return null;
             }
 
-            // A push is about damage and destroying things by battle this turn: with no Battle Phase ahead (Main Phase 2, turn 1)
-            // there is no push. Main Phase 2 is for defensive plays only, which have their own reasons above (user, 2026-11-13).
+            // A push is about damage and destroying things by battle this turn: with no Battle Phase ahead (Main
+            // Phase 2, turn 1) there is no push. Main Phase 2 is for defensive plays only, which have their own
+            // reasons above.
             if (!battleAhead && clockNow > holdWhenClockAtMost && clockAfter < clockNow)
             {
                 StapleNote(context, $"hold {what}: no push without a Battle Phase this turn (Main Phase 2 is for defensive plays only)");
@@ -374,7 +368,7 @@ namespace BotTest.Game.AI.Brains
                 // the more we'd lose, the less we push.
                 // (A flipped Ryko doesn't count: losing it to either costs nothing.)
                 bool overextends = !solemn && newAtk > 0 && botMonsters.Any(card => !IsSpentFlipMonster(card)) && TorrentialChance > 0;
-                // Less feared when pressing (the risk tolerance above its base: up to 60% less, as in the search; user, 2026-11-16).
+                // Less feared when pressing (the risk tolerance above its base: up to 60% less, as in the search).
                 double fear = 1 - BoardEvaluator.RiskDiscountMax * RiskPressNow;
                 if (overextends)
                     chance *= 1 - TorrentialChance * fear;
@@ -391,7 +385,7 @@ namespace BotTest.Game.AI.Brains
                                   $", {bigTurnWhy}" +
                                   $"{(OpponentDeckPredictor.HasListData && stops.Count > 0 ? $", their set cards stop it {string.Join("/", stops.Select(s => s.ToString("P0")))}" : "")}" +
                                   $"{spareText}) rolled {roll:0.00}";
-                // No roll (user, 2026-11-17): pushed at an even chance or more; the search's lines pay HoldSpend in proportion to the
+                // No roll: pushed at an even chance or more; the search's lines pay HoldSpend in proportion to the
                 // chance of holding either way (JustifySpendAsync).
                 _rollChance = 1 - chance;
                 if (roll < chance)

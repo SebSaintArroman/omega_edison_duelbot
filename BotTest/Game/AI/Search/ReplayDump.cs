@@ -4,11 +4,11 @@ using OmegaBotWrapper.Enum;
 
 namespace BotTest.Game.AI.Search
 {
-    /// <summary>
-    /// A live turn's replay input written to a file when its lines miss (user, 2026-11-25: "yes" to a tool that re-runs a live turn's replay):
-    /// the turn-start snapshot, every checkpoint of ours with the board we saw and the answer we sent, and the decision being searched (its
-    /// state, options and key). DuelSim replay-check loads it and runs the same search offline, so a replay fix can be checked without a duel.
-    /// Only what the replay and the search's root check use is kept (SearchView.Clone's fields, less the threat history and turn record).
+    /// <summary> A live turn's replay input written to a file when its lines miss: the turn-start snapshot, every
+    /// checkpoint of ours with the board we saw and the answer we sent, and the decision being searched (its state,
+    /// options and key). DuelSim replay-check loads it and runs the same search offline, so a replay fix can be
+    /// checked without a duel. Only what the replay and the search's root check use is kept (SearchView.Clone's
+    /// fields, less the threat history and turn record).
     /// </summary>
     internal static class ReplayDump
     {

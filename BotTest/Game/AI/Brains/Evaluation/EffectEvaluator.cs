@@ -16,16 +16,13 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public static class EffectEvaluator
     {
-        private sealed record Rule(string Name, Regex Pattern, double Value);
+        private sealed record Rule(string Name, Regex Pattern, Tuned<double> Value);
 
         private static Regex R(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // An effect's points as the tuning file gives them (EffectEvaluator.Effect.<name>), else the built-in value.
-        private static double V(string name, double value)
-        {
-            string text = Tuning.Entry($"EffectEvaluator.Effect.{name.Replace(' ', '-')}", value.ToString(System.Globalization.CultureInfo.InvariantCulture), "");
-            return double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : value;
-        }
+        private static Tuned<double> V(string name, double value) =>
+            Tuning.RegisterNumber($"EffectEvaluator.Effect.{name.Replace(' ', '-')}", value);
 
         static EffectEvaluator() => Tuning.Flush();
 
@@ -52,8 +49,8 @@ namespace BotTest.Game.AI.Brains
             new("searches the deck", R(@"from your deck to your hand|add .{0,80}? from your deck"), V("searches the deck", 4)),
             new("special summons from the deck", R(@"special summon .{0,80}? from your deck"), V("special summons from the deck", 4)),
             new("takes control", R(@"take control|gain control"), V("takes control", 5)),
-            // Negating effects/activations is strong; negating an attack only stalls one attack (like Necro Gardna).
-            // User, 2026-11-27: "negating an effect is a very strong keyword" (Stardust Dragon): 8 (was 4).
+            // Negating effects/activations is strong; negating an attack only stalls one attack (like Necro
+            // Gardna).
             new("negates", R(@"\bnegate(?![^.]{0,20}\battack\b)"), V("negates", 8)),
             new("negates an attack", R(@"\bnegate[^.]{0,20}\battack\b"), V("negates an attack", 0.5)),
             new("draws", R(@"\bdraw\b"), V("draws", 3)),
@@ -65,7 +62,7 @@ namespace BotTest.Game.AI.Brains
             new("protects itself", R(@"cannot be destroyed"), V("protects itself", 1.5)),
             new("inflicts damage", R(@"inflict .{0,30}? damage"), V("inflicts damage", 1)),
             new("discards the opponent's hand", R(@"discard .{0,40}? (from|in) your opponent's hand|your opponent discards"), V("discards the opponent's hand", 3)),
-            // A Fusion Material substitute (Versago): the same small score wherever it works, hand, field and GY (user, 2026-11-26).
+            // A Fusion Material substitute (Versago): the same small score wherever it works, hand, field and GY.
             new("substitutes for a Fusion Material", FusionSubstitute, V("substitutes for a Fusion Material", 0.3))
         };
 
@@ -75,9 +72,10 @@ namespace BotTest.Game.AI.Brains
         /// card you control to the hand to attack" reads as a cost, but it's a strong positive: it re-uses their own
         /// cards' effects (re-summon a Crystal Beast, re-set a trap) every turn on a 2000 beater.
         /// </summary>
-        private static readonly Dictionary<int, (double Bonus, string Why)> KnownCardAdjustments = new()
+        private static readonly Dictionary<int, (Tuned<double> Bonus, string Why)> KnownCardAdjustments = new()
         {
             [MistValleyFalcon] = (V("card.82199284", 4), "Mist Valley Falcon: its 'return a card to attack' recycles their own cards' effects, a strong positive"),
+            [FlamvellFiredog] = (V("card.23297235", 5), "Flamvell Firedog: recruits a FIRE monster after destroying a monster by battle, enabling a Main Phase 2 Synchro"),
             [GeminiSoldier] = (V("card.68366996", 5), "Gemini Soldier: survives a battle once per turn and summons a monster from the deck: an incredibly powerful effect on a 500 body")
         };
 
@@ -104,7 +102,7 @@ namespace BotTest.Game.AI.Brains
             @"banish (it|this card|them) when (it|they) leaves? the field|" +
             @"during the end phase[^.]*?return (this card|it) to (the|its owner's|your) hand|" +
             @"return (this card|it) to (the|its owner's|your) hand during the end phase" + "|" +
-            // The summoned monster's effects negated (Vayu's synchro): a drawback, not a negate effect (user, 2026-11-17).
+            // The summoned monster's effects negated (Vayu's synchro): a drawback, not a negate effect.
             @"(with|but) (its|their) effects? negated|(its|their) effects? (are|is) negated");
 
         // A Special Summon of a monster from the graveyard (not of itself, e.g. King of the Beasts).
@@ -124,7 +122,7 @@ namespace BotTest.Game.AI.Brains
         [Tunable("A monster that brings itself back from the graveyard (Plaguespreader, Treeborn, Machina Fortress): this many points there (one card regained).")]
         public static readonly Tuned<double> GraveSelfReviveValue = new(1.0);
         [Tunable("A graveyard effect that boosts ATK / DEF for a battle (Skill Successor): this many points there.")]
-        public static readonly Tuned<double> GraveStatBoostValue = new(0.75); // user, 2026-11-18 (was 0.5)
+        public static readonly Tuned<double> GraveStatBoostValue = new(0.75); // user,
 
         // "Banish this card (and ...) from your GY" as a cost: not a revive from the GY (Vayu's synchro comes from the Extra Deck).
         // What a summon sentence summons from: the part from "Special Summon" on (Vayu targets and banishes cards in the GY as its cost,
@@ -152,8 +150,8 @@ namespace BotTest.Game.AI.Brains
 
         private static readonly Regex RemovesAll = R(@"\b(destroy|banish|return) all\b");
 
-        // The sentence holding an effect, to read its trigger.
-        // Built once per rule and reused: compiling a regex per card and rule made scoring a card take milliseconds (2026-11-10).
+        // The sentence holding an effect, to read its trigger. Built once per rule and reused: compiling a regex
+        // per card and rule made scoring a card take milliseconds.
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<Regex, Regex> Sentences = new();
         private static Regex SentenceWith(Regex rule) => Sentences.GetOrAdd(rule, r => R($@"[^.]*(?:{r})[^.]*"));
         // Triggers only when the opponent destroys it (floaters like Giant Rat): the opponent can usually just not.
@@ -177,10 +175,9 @@ namespace BotTest.Game.AI.Brains
         internal static async Task<(double Score, string Why)> ScoreWithoutTargetEffectsAsync(int cardId, IReadOnlyCollection<int> ownerGraveIds) =>
             Corrected(await ScoreCoreAsync(cardId, ownerGraveIds, null, pressureOnly: false, depth: 0, targetsValued: true), cardId, inHand: true);
 
-        /// <summary>
-        /// What the card does from the graveyard (user, 2026-11-17: "a grave-effect-analyser to go with the hand and field ones"): only its
-        /// sentences that work while it's in the GY (Vayu's synchro, Plaguespreader's and Fortress's revives, Necro Gardna's negate, Treeborn
-        /// coming back), scored with the same effect values; no body. 0 for a card that does nothing there.
+        /// <summary> What the card does from the graveyard: only its sentences that work while it's in the GY
+        /// (Vayu's synchro, Plaguespreader's and Fortress's revives, Necro Gardna's negate, Treeborn coming back),
+        /// scored with the same effect values; no body. 0 for a card that does nothing there.
         /// </summary>
         public static async Task<(double Score, string Why)> ScoreInGraveAsync(int cardId, IReadOnlyCollection<int> ownerGraveIds) =>
             await ScoreCoreAsync(cardId, ownerGraveIds, null, pressureOnly: false, depth: 0, inGrave: true);
@@ -199,10 +196,9 @@ namespace BotTest.Game.AI.Brains
         /// destroy") are spent, and its own summoning procedure ("Special Summon this card from your hand") no longer
         /// matters, so neither counts. What it can still do (Faultroll's once-per-turn revive) does.
         /// </summary>
-        /// <param name="destroying">Scored as a target for our card effect that destroys it: its effects that trigger on that
-        /// destruction (Sangan's search, a floater's replacement) count against it instead of for it (user, 2026-11-13:
-        /// "effects like sangan that trigger on destruction should count negatively when selecting them for an effect that
-        /// would cause destruction"). Battle-only triggers ("destroyed by battle") don't fire, and are scored as usual.</param>
+        /// <param name="destroying">Scored as a target for our card effect that destroys it: its effects that
+        /// trigger on that destruction (Sangan's search, a floater's replacement) count against it instead of for
+        /// it. Battle-only triggers ("destroyed by battle") don't fire, and are scored as usual.</param>
         public static async Task<(double Score, string Why)> ScoreOnFieldAsync(int cardId, IReadOnlyCollection<int> ownerGraveIds, int? enemyBestBlocker = null,
             bool destroying = false) =>
             Corrected(await ScoreCoreAsync(cardId, ownerGraveIds, enemyBestBlocker, pressureOnly: false, depth: 0, onField: true, destroying: destroying), cardId, inHand: false);
@@ -214,9 +210,9 @@ namespace BotTest.Game.AI.Brains
         // "When this card is Synchro Summoned", "If this card is Normal or Special Summoned", "FLIP:"... (spent once on the field).
         private static readonly Regex OnSummonTrigger = R(
             @"(when|if) this card is (normal |special |synchro |xyz |fusion |tribute |flip )?(summoned|(normal or special|normal or flip) summoned)|^\s*flip:");
-        // An effect used from the hand only: its cost is the card itself in hand (D.D. Crow, Kuriboh, Honest: "discard this card").
-        // (Battle Fader: "Special Summon this card from your hand, then end the Battle Phase": seen 2026-11-18, a used Battle Fader on the field
-        // still scored its effect, and Substitoad tributed Junk Synchron instead of it.)
+        // An effect used from the hand only: its cost is the card itself in hand (D.D. Crow, Kuriboh, Honest:
+        // "discard this card"). (Battle Fader: "Special Summon this card from your hand, then end the Battle
+        // Phase")
         private static readonly Regex HandOnlyEffect = R(@"discard this card|this card from your hand|(send|banish|reveal) this card (from|in) your hand|while this card is in your hand");
         // Its own summoning procedure from the hand ("You can Special Summon this card (from your hand)").
         private static readonly Regex SelfSummonProcedure = R(@"special summon this card(?! from your (graveyard|gy))");
@@ -235,9 +231,9 @@ namespace BotTest.Game.AI.Brains
         public static Task<(double Score, string Why)> PressureAsync(int cardId, IReadOnlyCollection<int> ownerGraveIds, int ourBestBlocker) =>
             ScoreCoreAsync(cardId, ownerGraveIds, ourBestBlocker, pressureOnly: true, depth: 0);
 
-        // Scores by everything they depend on (2026-11-19 profile: the search's brain twins and card values re-read the same card texts with ~30
-        // regexes per call, about 2% of the search). The owner's graveyard is part of the key only for a card whose text mentions it.
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Card, int? Blocker, bool Pressure, int Depth, bool OnField, bool Destroying, bool InGrave, bool TargetsValued, string Grave),
+        // Scores by everything they depend on. The owner's graveyard is part of the key only for a card whose text
+        // mentions it.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Card, int? Blocker, bool Pressure, int Depth, bool OnField, bool Destroying, bool InGrave, bool TargetsValued, string Grave, TuningProfile? Profile, TagRules.BotStrategicState State),
             (double Score, string Why)> ScoreCache = new();
         private static readonly Regex MentionsGrave = new(@"graveyard|gy", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -247,7 +243,8 @@ namespace BotTest.Game.AI.Brains
             if (await CardDatabase.GetAsync(cardId) is not DBCardInfo card)
                 return (0, "unknown card");
             string grave = MentionsGrave.IsMatch(card.CardText ?? "") ? string.Join(",", ownerGraveIds.OrderBy(id => id)) : "";
-            var key = (cardId, enemyBestBlocker, pressureOnly, depth, onField, destroying, inGrave, targetsValued, grave);
+            var key = (cardId, enemyBestBlocker, pressureOnly, depth, onField, destroying, inGrave, targetsValued, grave,
+                TuningProfile.Current, StateTuning.Current);
             if (ScoreCache.TryGetValue(key, out var cached))
                 return cached;
             var scored = await ScoreCoreUncachedAsync(cardId, ownerGraveIds, enemyBestBlocker, pressureOnly, depth, onField, destroying, inGrave, targetsValued);
@@ -272,7 +269,7 @@ namespace BotTest.Game.AI.Brains
             {
                 score += BoardEvaluator.AtkValue(card.Attack); // the user's ATK table (BoardEvaluator.AtkTable), as everywhere
                 reasons.Add($"{card.Attack} ATK: {BoardEvaluator.AtkValue(card.Attack):0.00}");
-                // A Tuner opens synchros (user, 2026-11-17: "being a tuner should count towards the monster's effect score too").
+                // A Tuner opens synchros.
                 if ((card.Type & 0x1000) != 0 && !pressureOnly)
                 {
                     score += TunerValue;
@@ -296,8 +293,9 @@ namespace BotTest.Game.AI.Brains
                 {
                     sentences = sentences.Where(s => GraveyardEffect.IsMatch(s) || IsGraveyardPlaySentence(s) ||
                                                      ReferenceEquals(rule.Pattern, FusionSubstitute) && MentionsGrave.IsMatch(s)).ToList();
-                    // A comeback only after its own effect this turn (Stardust Dragon: "if the previous effect was applied this turn"):
-                    // a card that went to the GY any other way (destroyed by battle) can't use it: 0 (user, 2026-11-27).
+                    // A comeback only after its own effect this turn (Stardust Dragon: "if the previous effect was
+                    // applied this turn"): a card that went to the GY any other way (destroyed by battle) can't use
+                    // it: 0.
                     sentences = sentences.Where(s => !OwnEffectThisTurnCondition.IsMatch(s)).ToList();
                     if (sentences.Count == 0)
                         continue;
@@ -306,8 +304,8 @@ namespace BotTest.Game.AI.Brains
                 {
                     bool hadAny = sentences.Count > 0;
                     var notSpent = sentences.Where(s => !OnSummonTrigger.IsMatch(s) && !(rule.Name == "special summons" && SelfSummonProcedure.IsMatch(s))).ToList();
-                    // Graveyard effects (Vayu, Necro Gardna) can't be used while it's on the field, nor hand-only ones (D.D. Crow's "discard
-                    // this card": seen 2026-11-18, a summoned Crow kept its whole effect, at the field weight, and the search summoned it).
+                    // Graveyard effects (Vayu, Necro Gardna) can't be used while it's on the field, nor hand-only
+                    // ones (D.D. Crow's "discard this card").
                     var notGrave = notSpent.Where(s => !GraveyardEffect.IsMatch(s)).ToList();
                     sentences = notGrave.Where(s => !HandOnlyEffect.IsMatch(s)).ToList();
                     if (sentences.Count == 0)
@@ -330,11 +328,9 @@ namespace BotTest.Game.AI.Brains
                 string trigger = (rule.Name == "special summons"
                     ? sentences.FirstOrDefault(s => RevivesFromGraveyard.IsMatch(WithoutGraveCost(s)) && !RevivesItself.IsMatch(s))
                     : null) ?? sentences.FirstOrDefault() ?? "";
-                // A card that only summons itself (a union's "unequip and Special Summon it", Machina Fortress from the hand or GY): very
-                // small, and never the "repeatable" bonus (user, 2026-11-17: Peacekeeper's union effect scored like recruiting another monster
-                // every turn; "only count self-summon effects very small").
-                // A union's equip / unequip ("Unequip this card and Special Summon it") isn't a summon effect at all (user, 2026-11-17:
-                // "gearframe and peacekeeper don't have self-summon effects. union effects should not count as self-summons").
+                // A card that only summons itself (a union's "unequip and Special Summon it", Machina Fortress from
+                // the hand or GY): very small, and never the "repeatable" bonus. A union's equip / unequip
+                // ("Unequip this card and Special Summon it") isn't a summon effect at all.
                 if (rule.Name == "special summons")
                     sentences = sentences.Where(s => !UnionUnequip.IsMatch(s)).ToList();
                 if (rule.Name == "special summons" && sentences.Count == 0)
@@ -344,7 +340,7 @@ namespace BotTest.Game.AI.Brains
                 }
                 if (rule.Name == "special summons" && sentences.All(s => !SummonsAnother.IsMatch(s)))
                 {
-                    // From the graveyard, coming back is a whole card regained (user, 2026-11-17: Plaguespreader, Treeborn, Fortress).
+                    // From the graveyard, coming back is a whole card regained.
                     double self = inGrave ? GraveSelfReviveValue : SelfSummonValue;
                     score += self;
                     reasons.Add(inGrave ? $"revives itself from the GY: {self}" : $"summons itself: {self}");
@@ -397,8 +393,8 @@ namespace BotTest.Game.AI.Brains
                 }
                 else if (isMonster && OnDestroyedTrigger.IsMatch(trigger))
                 {
-                    // A search / recruit that needs the card to die only replaces it (user, 2026-11-17: Peacekeeper's search "goes +0 because it
-                    // has to die for it to be activated"): one card, not a share of a searcher's points.
+                    // A search / recruit that needs the card to die only replaces it: one card, not a share of a
+                    // searcher's points.
                     value = rule.Name is "searches the deck" or "special summons from the deck" ? OnDestroyedReplaceValue : value * OnDestroyedShare;
                     if (destroying && !DestroyedByBattleOnly.IsMatch(trigger))
                     {
@@ -412,8 +408,8 @@ namespace BotTest.Game.AI.Brains
                 {
                     reasons.Add(rule.Name);
                 }
-                // Removal of everything (Absolute Zero, Mirror Force, Heavy Storm, Torrential) is worth more than of one card
-                // (user, 2026-11-13: "destroying everything should be worth more than destroying a single card").
+                // Removal of everything (Absolute Zero, Mirror Force, Heavy Storm, Torrential) is worth more than
+                // of one card.
                 if (rule.Name is "destroys" or "banishes" or "bounces" && RemovesAll.IsMatch(trigger))
                 {
                     value *= AllRemovalFactor;
@@ -422,8 +418,9 @@ namespace BotTest.Game.AI.Brains
                 score += value;
             }
 
-            // From the graveyard, two things no rule above covers (user, 2026-11-17, sense-checking the GY scores): getting this card back to
-            // the hand (Indomitable Gladiator Beast) is a card regained; a stat boost (Skill Successor's banish) is a small edge in one battle.
+            // From the graveyard, two things no rule above covers: getting this card back to the hand (Indomitable
+            // Gladiator Beast) is a card regained; a stat boost (Skill Successor's banish) is a small edge in one
+            // battle.
             if (inGrave)
             {
                 var graveSentences = Regex.Matches(text, @"[^.]+").Select(m => m.Value).Where(s => GraveyardEffect.IsMatch(s) || IsGraveyardPlaySentence(s)).ToList();
@@ -442,8 +439,9 @@ namespace BotTest.Game.AI.Brains
             if (!pressureOnly && (KnownCardAdjustments.TryGetValue(cardId, out var adjust) ||
                                   card.Alias != 0 && KnownCardAdjustments.TryGetValue(card.Alias, out adjust)))
             {
-                score += adjust.Bonus;
-                reasons.Add($"{(adjust.Bonus >= 0 ? "+" : "")}{adjust.Bonus} ({adjust.Why})");
+                double bonus = adjust.Bonus;
+                score += bonus;
+                reasons.Add($"{(bonus >= 0 ? "+" : "")}{bonus} ({adjust.Why})");
             }
 
             if (onField && (card.Type & (int)CardType.Monster) != 0 && GraveyardEffect.IsMatch(text))
@@ -523,7 +521,7 @@ namespace BotTest.Game.AI.Brains
                     copies++;
             int partners = GraveyardClause.IsMatch(sentence.Value) ? (await GraveyardTargetsAsync(sentence.Value, ownerGraveIds)).Count : 0;
             double p = Math.Clamp(GraveBanishBase + GraveBanishPerPartner * Math.Min(partners, 4) - GraveBanishPerCopy * copies, 0.05, 0.9);
-            bool banish = p >= 0.5; // no roll (user, 2026-11-17): banish when it's at least an even chance
+            bool banish = p >= 0.5; // no roll: banish when it's at least an even chance
             string why = $"works from the GY: avoid sending it there ({copies} already in their GY, {partners} monster(s) it can use: " +
                          $"banish chance {p:P0} -> {(banish ? $"+{GraveyardEffectBanishBonus}, banish it" : "not worth it")})";
             return (banish ? GraveyardEffectBanishBonus : 0, why);

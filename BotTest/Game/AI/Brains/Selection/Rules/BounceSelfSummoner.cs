@@ -12,11 +12,9 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.bounce-self-summoner
-        /// Returning to the hand (Compulsory Evacuation Device, Brionac) a monster of theirs that Special Summons itself from the hand
-        /// (Machina Fortress, XX-Saber Faultroll, Cyber Dragon) only sends it back for a turn, outside an attack it's stopping: a large
-        /// hold on that target (user, 2026-11-25, Machina #109: Compulsory in their Draw Phase bounced Faultroll).
+        /// <summary> RULE deck.bounce-self-summoner Returning to the hand (Compulsory Evacuation Device, Brionac) a
+        /// monster of theirs that Special Summons itself from the hand (Machina Fortress, XX-Saber Faultroll, Cyber
+        /// Dragon) only sends it back for a turn, outside an attack it's stopping: a large hold on that target.
         /// </summary>
         private async Task<HashSet<int>> BouncedComesBackAsync(DecisionContext<SelectCardData> context)
         {

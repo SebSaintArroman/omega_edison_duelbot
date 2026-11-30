@@ -2,13 +2,11 @@ using OmegaBotWrapper;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Per-state parameters (user, 2026-11-25: "for all of these parameters, I want them separately tunable per state ... rather than having
-    /// state dependant workarounds like heavy storm fear, the state will just flip to the state's set of parameters"). Every tunable may have
-    /// a value per strategic state, written in the tuning file as <c>Key@State = value</c> next to its base line (<c>Key = value</c>):
-    /// <c>Mcts.HeavyStormFear@Desperate = 0</c>, <c>DeckBotBrain.HoldCost.deck.x@Conservative = 2.25</c>, <c>DeckBotBrain.Rule.deck.y@Desperate = 0</c>.
-    /// A state without its own value falls back along its chain: Desperate to Threatened (Desperate always acts Threatened), then the base.
-    /// Which state applies:
+    /// <summary> Per-state parameters. Every tunable may have a value per strategic state, written in the tuning
+    /// file as <c>Key@State = value</c> next to its base line (<c>Key = value</c>):
+    /// <c>Mcts.HeavyStormFear@Desperate = 0</c>, <c>DeckBotBrain.HoldCost.deck.x@Conservative = 2.25</c>,
+    /// <c>DeckBotBrain.Rule.deck.y@Desperate = 0</c>. A state without its own value falls back along its chain:
+    /// Desperate to Threatened (Desperate always acts Threatened), then the base. Which state applies:
     ///  - a brain's own numbers (its [Tunable] properties), rule probabilities and hold costs: that brain's strategic state (a search line's
     ///    brain: its state at that point of the line), switched at the start of every decision (DeckBotBrain.ApplyStateTuning);
     ///  - the shared static numbers (Tuned&lt;T&gt;): the ambient state: the live bot's state in its own flow, the root's state inside a
@@ -62,7 +60,15 @@ namespace BotTest.Game.AI.Brains
 
         private sealed class Holder
         {
-            public volatile byte State;
+            public volatile TagRules.BotStrategicState State;
+            public TuningProfile? Table;
+            public volatile double[]? TableRow;
+
+            public void Select(TagRules.BotStrategicState state)
+            {
+                State = state;
+                TableRow = Table?.TableRow(state);
+            }
         }
 
         private static readonly AsyncLocal<Holder?> Ambient = new();
@@ -71,7 +77,8 @@ namespace BotTest.Game.AI.Brains
         internal static volatile bool AnyStaticStateValues;
 
         /// <summary>The state whose static numbers apply in this flow (Base outside any bot or search).</summary>
-        public static TagRules.BotStrategicState Current => (TagRules.BotStrategicState)(Ambient.Value?.State ?? 0);
+        public static TagRules.BotStrategicState Current => Ambient.Value?.State ?? TagRules.BotStrategicState.Base;
+        internal static double[]? CurrentTableRow => Ambient.Value?.TableRow;
 
         private static int _installed;
 
@@ -87,15 +94,15 @@ namespace BotTest.Game.AI.Brains
             DuelBotWrapper.FlowStarting = bot =>
             {
                 previous?.Invoke(bot);
-                Ambient.Value = new Holder();
+                ScoringTable.Start(bot);
+                Ambient.Value = CreateHolder(TagRules.BotStrategicState.Base);
             };
         }
 
         /// <summary>The live bot's state changed: its flow's static numbers follow (a no-op outside a bot's run).</summary>
         public static void SetBotState(TagRules.BotStrategicState state)
         {
-            if (Ambient.Value is { } holder)
-                holder.State = (byte)state;
+            Ambient.Value?.Select(state);
         }
 
         /// <summary>A search's own ambient state for its duration (Mcts.Run, CheckLine): its lines all read the root's numbers. Synchronous
@@ -103,8 +110,15 @@ namespace BotTest.Game.AI.Brains
         public static Scope Use(TagRules.BotStrategicState state)
         {
             var before = Ambient.Value;
-            Ambient.Value = new Holder { State = (byte)state };
+            Ambient.Value = CreateHolder(state);
             return new Scope(before);
+        }
+
+        private static Holder CreateHolder(TagRules.BotStrategicState state)
+        {
+            var holder = new Holder { Table = TuningProfile.Current is { IsTable: true } table ? table : null };
+            holder.Select(state);
+            return holder;
         }
 
         public readonly struct Scope : IDisposable

@@ -16,8 +16,7 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        // Off since 2026-11-11 (user: "lets give up on the dead-time searches"): the tree grown during their turn never matched
-        // the board our turn started from. The turn-start search (TurnStartMs) prepares the turn instead. DUELBOT_DEADTIME_PLAN=1 turns it on.
+        // Turn-start search is the default. Set DUELBOT_DEADTIME_PLAN=1 to also plan during the opponent's turn.
         public static bool DeadTimePlanning { get; set; } = Environment.GetEnvironmentVariable("DUELBOT_DEADTIME_PLAN") == "1";
 
         /// <summary>Only this deck's brain (by class name: "HeroFrog" for HeroFrogBotBrain) searches in dead time (both DuelSim bots share the process), or null for any.</summary>
@@ -46,10 +45,9 @@ namespace BotTest.Game.AI.Brains
         /// (or as ours ends), our next turn; at the start of ours (Draw / Standby), the board as it stands. Only when the
         /// board changed since the last prompt (a new tree each time: a changed board is a different game).
         /// </summary>
-        /// <summary>
-        /// DuelSim: there's no human to wait for, so each bot searches its next turn for this long once per turn, as the turn
-        /// passes to its opponent, standing in for a human's turn (user, 2026-11-11: "run the background check as if there
-        /// were a human opponent for 3 seconds once per turn ... for both bots"). 0 = live (the background thread instead).
+        /// <summary> DuelSim: there's no human to wait for, so each bot searches its next turn for this long once
+        /// per turn, as the turn passes to its opponent, standing in for a human's turn. 0 = live (the background
+        /// thread instead).
         /// </summary>
         public static int SimulatedDeadTimeMs { get; set; }
 
@@ -64,8 +62,8 @@ namespace BotTest.Game.AI.Brains
             if (IsSearchTwin || SearchBudgetMs <= 0 || !PlaySearchSupported || session == null && !simulated)
                 return;
             var phase = (DuelPhase)header.CurrentPhase;
-            // Our next turn is searched from the moment ours ends (our End Phase, or the "end the turn" decision): live, their
-            // turn may bring us no prompt at all, and our Draw Phase is too late (seen 2026-11-10).
+            // Our next turn is searched from the moment ours ends (our End Phase, or the "end the turn" decision):
+            // live, their turn may bring us no prompt at all, and our Draw Phase is too late.
             bool theirTurn = header.CurrentPlayer == 1 || endingOurTurn || phase == DuelPhase.End;
             bool ourStart = !theirTurn && phase is DuelPhase.Draw or DuelPhase.Standby;
             if (!theirTurn && !ourStart)
@@ -148,8 +146,9 @@ namespace BotTest.Game.AI.Brains
                 attackerOdds = OpponentDeck.AttackerChances(BoardEvaluator.AttackerThresholds, unknownForAttack, AttackerStats);
             }
             attackerOdds ??= BoardEvaluator.GenericAttackerOdds(unknownForAttack);
-            // Threats in their unknown cards, for set traps (user, 2026-11-24): as attackerOdds, but bouncers and strong effects
-            // (IsBigThreatAsync's StrongEffectScore) count at any ATK. Without a deck read: the attacker odds alone.
+            // Threats in their unknown cards, for set traps: as attackerOdds, but bouncers and strong effects
+            // (IsBigThreatAsync's StrongEffectScore) count at any ATK. Without a deck read: the attacker odds
+            // alone.
             var values = new CardValues(view.OwnGrave, view.EnemyGrave);
             // Threat-tagged monsters (Machina Fortress, Archlord Kristya) count at any level: they're special summoned.
             static bool TaggedThreat(int id) => CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.Threat);
@@ -160,8 +159,9 @@ namespace BotTest.Game.AI.Brains
             lock (OpponentDeck)
                 threatOdds = OpponentDeck.ThreatChances(BoardEvaluator.AttackerThresholds, unknownForAttack, AttackerStats, EffectThreat, TaggedThreat);
             threatOdds ??= attackerOdds;
-            // Their hand monsters that stop a lethal battle (a win's chance): known in their hand = 1, else the deck read's chance. Honest
-            // only with an attack-position LIGHT monster of theirs out, Kalut only with a Blackwing (user, 2026-11-17).
+            // Their hand monsters that stop a lethal battle (a win's chance): known in their hand = 1, else the
+            // deck read's chance. Honest only with an attack-position LIGHT monster of theirs out, Kalut only with
+            // a Blackwing.
             var knownHand = KnownEnemyHand();
             double InHand(int id)
             {
@@ -173,8 +173,9 @@ namespace BotTest.Game.AI.Brains
             var theirAttackers = view.EnemyMonsters.Where(c => c.Code > 0 && (c.Position & 0x1) != 0).ToList();
             bool lightOut = theirAttackers.Any(c => (SearchHost.Attribute(c.Code) & 0x10) != 0);
             bool blackwingOut = theirAttackers.Any(c => SearchHost.Available && SearchHost.Cards.Get(c.Code)?.Name?.StartsWith("Blackwing") == true);
-            // Their next attacker for the sitting-duck check (user, 2026-11-18): the biggest Normal Summon (and tribute summon) left in their
-            // deck, plus what their known hand cards add (Kalut's +1400; Honest wins any battle). Without list data: NoListNormalAttack / NoListTributeAttack.
+            // Their next attacker for the sitting-duck check: the biggest Normal Summon (and tribute summon) left
+            // in their deck, plus what their known hand cards add (Kalut's +1400; Honest wins any battle). Without
+            // list data: NoListNormalAttack / NoListTributeAttack.
             (int Normal, int Tribute)? biggest;
             lock (OpponentDeck)
                 biggest = OpponentDeck.BiggestAttackers(AttackerStats);
@@ -275,8 +276,8 @@ namespace BotTest.Game.AI.Brains
                 return;
             }
             double Any(Func<int, double> chance) => 1 - unknown.Aggregate(1.0, (none, zone) => none * (1 - Math.Clamp(chance(zone), 0, 1)));
-            // The same clue the brain uses (TheirSetCards): a set card that stayed down when Mirror Force / Torrential would have
-            // been used is probably not that card (user, 2026-11-24: "give the search that clue").
+            // The same clue the brain uses (TheirSetCards): a set card that stayed down when Mirror Force /
+            // Torrential would have been used is probably not that card.
             double Cleared(int zone, Func<StapleEvidence, bool> cleared) =>
                 _clearedSetZones.TryGetValue(zone, out var e) && cleared(e) ? EvidenceResidual : 1;
             _unknownMirror = Any(zone => (OpponentDeck.SetZoneChance(zone, MirrorForce) ?? (TrapsNegated ? 0 : SetCardIsMirrorForceChance)) *
@@ -293,10 +294,9 @@ namespace BotTest.Game.AI.Brains
         private Func<SearchBrain>? SearchBrains(DuelBotWrapper bot) =>
             () => new SearchBrain(this, bot.DeckName ?? "", bot.DeckHash ?? "", PlaySearchWithBrain);
 
-        /// <summary>
-        /// What one of our cards is worth to this deck where it stands, on top of the generic card values (card units: a card
-        /// in hand is about 0.5-1), for scoring the MCTS's lines (user, 2026-11-11: "scored by the brain's rules about what
-        /// cards are good"). Runs on search threads: card data only, no live state. Default: nothing extra.
+        /// <summary> What one of our cards is worth to this deck where it stands, on top of the generic card values
+        /// (card units: a card in hand is about 0.5-1), for scoring the MCTS's lines. Runs on search threads: card
+        /// data only, no live state. Default: nothing extra.
         /// </summary>
         internal virtual double SearchCardBonus(int code, CardPlace place) => 0;
 
@@ -328,10 +328,9 @@ namespace BotTest.Game.AI.Brains
         private int _deckProbeTurn = -1;
         private (int Turn, int First, int Last, int[] Hand)? _deckProbe;
 
-        /// <summary>
-        /// Whether Omega's field info shows our deck in order (user, 2026-11-11: "just let it know its next card if omega allows
-        /// that"): once per turn of ours, logs what OwnSide.Main holds; at the next turn, whether the card drawn was its first or
-        /// last entry. Read from the logs before relying on it (SearchView.KnownTop).
+        /// <summary> Whether Omega's field info shows our deck in order: once per turn of ours, logs what
+        /// OwnSide.Main holds; at the next turn, whether the card drawn was its first or last entry. Read from the
+        /// logs before relying on it (SearchView.KnownTop).
         /// </summary>
         private void ProbeDeckOrder(DuelBotWrapper bot, BotStateHeader header, FieldInfo field)
         {
@@ -344,8 +343,8 @@ namespace BotTest.Game.AI.Brains
             {
                 var drawn = hand.Where(id => id > 0).GroupBy(id => id)
                     .Where(g => g.Count() > last.Hand.Count(id => id == g.Key)).Select(g => g.Key).ToList();
-                // Logged only if Omega ever names the deck's cards (it showed none: the draws are in the log's hand changes;
-                // user, 2026-11-12: the probe's lines weren't wanted).
+                // Logged only if Omega ever names the deck's cards (it showed none: the draws are in the log's hand
+                // changes).
                 if (drawn.Contains(last.First) || drawn.Contains(last.Last))
                     bot.LogNote($"deck probe: the {(drawn.Contains(last.First) ? "first" : "last")} entry of Omega's deck list was drawn");
             }

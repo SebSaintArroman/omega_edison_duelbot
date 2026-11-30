@@ -26,12 +26,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
     /// </summary>
     public sealed class HeroFrogBotBrain : DeckBotBrain
     {
-        // ------------------------------------------------------------------ tunable numbers (bot-tuning-HeroFrog.txt, user 2026-11-16)
+        // ------------------------------------------------------------------ tunable numbers
 
         [Tunable("The search's setup value for Treeborn Frog in our graveyard with no spell/trap of ours out (it comes back).")]
-        public static readonly Tuned<double> TreebornLiveValue = new(0.6); // an exception to "no deck graveyard values", like Jinzo (user, 2026-11-18: "what happened to this deck getting a bonus for setting treeborn frog up?")
+        public static readonly Tuned<double> TreebornLiveValue = new(0.6); // an exception to "no deck graveyard values", like Jinzo
         [Tunable("The search's setup value for Treeborn Frog in our graveyard while a spell/trap of ours blocks it (negative: a cost).")]
-        public static readonly Tuned<double> TreebornBlockedValue = new(-2); // blocked by our spell/trap it can't come back: cancels its GY reading (1.0) and costs 1.0 more, above the set-card bonuses (user, 2026-11-18)
+        public static readonly Tuned<double> TreebornBlockedValue = new(-2); // blocked by our spell/trap it can't come back: cancels its GY reading (1.0) and costs 1.0 more, above the set-card bonuses
         [Tunable("The search's setup value for the Dupe Frog lock (two face-up Dupe Frogs).")]
         public static readonly Tuned<double> DupeLockValue = new(2.0);
         [Tunable("The search's setup value for one face-up Dupe Frog.")]
@@ -93,8 +93,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             CardId.ElementalHEROOcean
         };
 
-        // Swap Frog's trigger: the Level 2- WATER Aqua sent from the deck to the graveyard, best first (user, 2026-11-18): Treeborn (it comes
-        // back), then Substitoad, then another Swap Frog; Dupe Frog last (its search only fires from the field).
+        // Swap Frog's trigger: the Level 2- WATER Aqua sent from the deck to the graveyard, best first: Treeborn
+        // (it comes back), then Substitoad, then another Swap Frog; Dupe Frog last (its search only fires from the
+        // field).
         private static readonly int[] SwapFrogSends =
         {
             CardId.TreebornFrog, CardId.Substitoad, CardId.SwapFrog, CardId.DupeFrog
@@ -146,22 +147,15 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             // Aoi -0.2 then -3.0: neutral within the noise, so both fire always again (as designed).
         }
 
-        // Version history (DuelSim records it per duel): 1 = 2026-11-09 first versioned build (Treeborn-first Substitoad,
-        // steals only to clear two cards, Raigeki on the biggest attacker). 2 = round 1: crash trades only with expendable
-        // monsters, Raiza avoids topdecking a Monarch that comes straight back, pressure summons into an open field,
-        // Gorz tribute summoned when dead in hand, Miracle Fusion off a field HERO (and a HERO summoned for it), Battle
-        // Fader / Aoi under test. 3 = round 3: no rules under test. 4 = user's notes (2026-11-09): new list, Swap Frog
-        // Normal Summoned + bounces itself in Main Phase 2, Treeborn always the cheapest tribute, Monarchs readily, Battle
-        // Fader only vs lethal, Miracle Fusion graveyard-first and held when not needed, no Gorz tribute; shared: floaters
-        // attacked.
-        public override int BrainVersion => 9; // v9: turn-start searches send their lines to moves short of them; replays draw the real cards (pre-errata ids); borrowed monsters may change position in the lines (shared). v8 (2026-11-11 sims): Fusion is removal + spares Treeborn, steal only past our battle, Dupe lock first when losing, Monarch takes the summon; v7 (2026-11-11 comments): Dupe lock in MP1 / from hand, no redundant backrow, doomed sets, EC for game only, Swap attacks + bounces, no Prodigy body, Fusion waits for battle; v6: turn planner, Dupe lock goal fix, MST bait fixes
+        // Recorded in duel results to identify the strategy version.
+        public override int BrainVersion => 9;
 
         /// <summary>
         /// Play search setup: Treeborn Frog in our graveyard comes back every Standby Phase, but only while we control no
         /// spells/traps (Treeborn first): worth more with an empty backrow, less with one.
         /// </summary>
-        // (The frog engine's plays were once protected from the search: its quick random playouts couldn't value them. Lines are
-        // played by the brain now, so the search's better move is played here too; user, 2026-11-17: "I don't like the sound of it".)
+        // (The frog engine's plays were once protected from the search: its quick random playouts couldn't value
+        // them. Lines are played by the brain now, so the search's better move is played here too)
 
         /// <summary>Treeborn Frog comes back in our Standby Phase (face-up defence, as the brain revives it) while we control no spells/traps.</summary>
         internal override void ProjectStandby(Search.SearchView view)
@@ -183,15 +177,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             return own => SearchSetupValue(own) + (own.GraveCodes.Any(IsTreeborn) ? 5 : 0);
         }
 
-        /// <summary>
-        /// A Monarch back in hand at the end of our turn after using its effect this turn (Swap Frog returning it in Main Phase 2), with no
-        /// other Monarch in hand: worth MonarchReturnValue. Next turn it's summoned again and removes the best card they bring out then
-        /// (user, 2026-11-24: "you want to bounce it back so that you can remove the best card they bring out next turn, not this turn ...
-        /// a bonus for returning a monarch to hand in mp2 if the deck has no other monarchs in hand").
+        /// <summary> A Monarch back in hand at the end of our turn after using its effect this turn (Swap Frog
+        /// returning it in Main Phase 2), with no other Monarch in hand: worth MonarchReturnValue. Next turn it's
+        /// summoned again and removes the best card they bring out then.
         /// </summary>
         internal override double SearchNextTurnValue(DuelSim.Engine.SideSummary own, IReadOnlyCollection<int> activatedThisTurn)
         {
-            // Only with Treeborn Frog set up (in the GY or on the field): next turn's tribute for the Monarch (user, 2026-11-24).
+            // Only with Treeborn Frog set up (in the GY or on the field): next turn's tribute for the Monarch.
             if (!own.GraveCodes.Any(code => Search.SearchHost.Is(code, CardId.TreebornFrog)) && !own.Monsters.Any(monster => Search.SearchHost.Is(monster.Code, CardId.TreebornFrog)))
                 return 0;
             var monarchsInHand = own.HandCodes.Where(code => Monarchs.Any(m => Search.SearchHost.Is(code, m))).ToList();
@@ -208,11 +200,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             // Treeborn in the graveyard comes back every Standby Phase, but only while we control no spells/traps.
             if (own.GraveCodes.Any(code => Search.SearchHost.Is(code, CardId.TreebornFrog)))
                 value += own.SpellCodes.Count == 0 ? TreebornLiveValue : TreebornBlockedValue;
-            // The Dupe lock: with two face-up Dupe Frogs they can't attack at all (each one can't be attacked while the other
-            // is there). One is worth a little (it soaks attacks); two, the lock, a lot (user, 2026-11-10: the search ended the
-            // turn rather than make the second Dupe Frog).
-            // On the field Dupe Frog is treated as "Des Frog", and the engine reports that code: tell it by Level 2 (Des Frog
-            // is 5), as IsDupe does (seen 2026-11-10: the lock counted nothing, so the turn planner never went for it).
+            // The Dupe lock: with two face-up Dupe Frogs they can't attack at all (each one can't be attacked while
+            // the other is there). One is worth a little (it soaks attacks); two, the lock, a lot. On the field
+            // Dupe Frog is treated as "Des Frog", and the engine reports that code: tell it by Level 2 (Des Frog is
+            // 5), as IsDupe does.
             int dupes = own.Monsters.Count(m => m.FaceUp && (Search.SearchHost.Is(m.Code, CardId.DupeFrog) ||
                                                               m.Code == CardId.DesFrog && m.Level == 2));
             value += dupes >= 2 ? DupeLockValue : dupes == 1 ? DupeOneValue : 0;
@@ -261,8 +252,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             await RefreshRewardOnDestroyAsync(enemyMonsters);
             var enemySpells = await GetEnemySpellCardsAsync();
             var botMonsters = await GetBotMonsterCardsAsync();
-            // Counted fresh every decision (it was only updated as a side effect of InDeckAsync and went stale: seen 2026-11-11,
-            // the Swap Frog route to the lock stopped after the first Dupe because the count still said 0).
+            // Counted fresh every decision (it was only updated as a side effect of InDeckAsync and went stale).
             _dupesOnField = botMonsters.Count(card => card.IsFaceup() && IsDupe(card));
             var botSpells = (await CurrentField.GetCardsInSpellZone()).ToList();
             var hand = await GetBotHandCardsAsync();
@@ -320,7 +310,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
 
             // 8. Raigeki Break on our turn: clear a threat or a set card in our way (a cheap discard: Treeborn best).
             if (await TryRaigekiMainAsync(context, state, hand, enemyMonsters, enemySpells) is IdleCmdResponse raigeki) return raigeki;
-            // 8a. Shared monster staples (Brain Control's other uses, Smashing Ground; round-robin 36, 47), after our own
+            // 8a. Shared monster staples (Brain Control's other uses, Smashing Ground), after our own
             // Monarch-tribute uses above.
             if (await TryMonsterStaplesAsync(context) is IdleCmdResponse monsterStaple) return monsterStaple;
 
@@ -354,18 +344,16 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             //     destroyed; no extra Frog is summoned).
             if (await TrySwapBounceAsync(context, state, botMonsters) is IdleCmdResponse bounce) return bounce;
 
-            // 9. The Normal Summon or Set (shared choice; Stratos first). Never Infernal Prodigy as a body (user, 2026-11-11:
-            //    its only purpose is the special summon from the hand as tribute fodder for a Monarch, done above, or in a
-            //    pinch a HERO on the field for Miracle Fusion, TryHeroForFusionAsync above).
+            // 9. The Normal Summon or Set (shared choice; Stratos first). Never Infernal Prodigy as a body.
             var nsState = state;
             foreach (var prodigy in (state.SummonableCards ?? Array.Empty<DynamicCard>()).Concat(state.MonsterSetableCards ?? Array.Empty<DynamicCard>())
                          .Where(card => IsId(card, CardId.EvilHEROInfernalProdigy)))
                 Hold(prodigy.ID, null, HeroFrogRules.ProdigyFodder);
             nsState.SummonableCards = (state.SummonableCards ?? Array.Empty<DynamicCard>())
                 .Where(card => !IsId(card, TributeSummons) && !IsId(card, CardId.EvilHEROInfernalProdigy)).ToArray();
-            // Never Swap Frog face-down: its effects are its summon trigger (a Frog to the graveyard) and its bounce, both lost
-            // when set; set it is a 500 DEF wall (seen 2026-11-11: set as a "value set", and Gearframe ran it over). Summoned,
-            // it dumps a Frog and goes back to the hand in Main Phase 2 to do it again.
+            // Never Swap Frog face-down: its effects are its summon trigger (a Frog to the graveyard) and its
+            // bounce, both lost when set; set it is a 500 DEF wall. Summoned, it dumps a Frog and goes back to the
+            // hand in Main Phase 2 to do it again.
             foreach (var swapSet in (state.MonsterSetableCards ?? Array.Empty<DynamicCard>()).Where(card => IsId(card, CardId.SwapFrog)))
                 Hold(swapSet.ID, MainAction.SetMonster, HeroFrogRules.SwapNeverSet);
             nsState.MonsterSetableCards = (state.MonsterSetableCards ?? Array.Empty<DynamicCard>())
@@ -417,11 +405,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             int oppHand = await OppHandAsync();
             bool water = botMonsters.Any(card => card.ID > 0 && card.IsFaceup() && IsWater(card));
             var kept = new List<DynamicCard>();
-            // Frogs don't like redundancy on the backrow (user, 2026-11-11): one answer to their monsters at a time (Aoi,
-            // Raigeki Break, Compulsory: the same issue), always, whether Treeborn is in the graveyard yet or still on the
-            // field / in the deck: each extra set card is one more that must be used (suboptimally) before Treeborn can come
-            // back, and a Monarch drawn then has nothing to tribute (seen 2026-11-10 and 2026-11-11: Raigeki Break and
-            // Compulsory both set; one had to be fired just to clear the zone).
+            // Frogs don't like redundancy on the backrow: one answer to their monsters at a time (Aoi, Raigeki
+            // Break, Compulsory: the same issue), always, whether Treeborn is in the graveyard yet or still on the
+            // field / in the deck: each extra set card is one more that must be used (suboptimally) before Treeborn
+            // can come back, and a Monarch drawn then has nothing to tribute.
             int[] monsterAnswers = { CardId.SpiritualWaterArtAoi, CardId.RaigekiBreak, CardId.CompulsoryEvacuationDevice };
             bool answerSet = (await CurrentField.GetCardsInSpellZone()).Any(card => card.ID > 0 && monsterAnswers.Any(id => IsId(card, id)));
             foreach (var card in sets)
@@ -433,8 +420,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                     Hold(card.ID, MainAction.SetSpell, HeroFrogRules.NoRedundantBackrow);
                     continue;
                 }
-                // Aoi needs cards in their hand to look at: set into an empty hand it only sits there holding Treeborn back
-                // (seen 2026-11-11: set with their hand at 0; Treeborn died and couldn't return while Aoi waited).
+                // Aoi needs cards in their hand to look at: set into an empty hand it only sits there holding
+                // Treeborn back.
                 if (IsId(card, CardId.SpiritualWaterArtAoi) && water && oppHand + 1 >= 2)
                     why = "Aoi: we have a WATER monster to tribute on their turn";
                 else if (IsId(card, CardId.RaigekiBreak) && hand.Count >= 2)
@@ -469,8 +456,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         {
             if (_treebornInGrave || _treebornOnField || await InDeckAsync(CardId.TreebornFrog) == 0 || !Rule(HeroFrogRules.SwapFrogSummon))
                 return null;
-            // Ocean in hand: Swap Frog comes out by discarding it instead (user, 2026-11-10: "most of the time you'll discard it
-            // for swap frog"), keeping the Normal Summon.
+            // Ocean in hand: Swap Frog comes out by discarding it instead, keeping the Normal Summon.
             var ocean = (await GetBotHandCardsAsync()).FirstOrDefault(card => IsId(card, CardId.ElementalHEROOcean));
             if (ocean.ID > 0 && TryGetSpecialSummon(state, CardId.SwapFrog, out var swapSpecial))
             {
@@ -490,10 +476,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         /// </summary>
         private async Task<IdleCmdResponse?> TrySwapBounceAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> botMonsters)
         {
-            // Only in Main Phase 2 (or turn 1, which has no Battle Phase): on the field Swap Frog attacks for 1000 and pumps
-            // Absolute Zero (a WATER monster) first (user, 2026-11-10). A Main Phase 1 whose Battle Phase would be skipped
-            // (nothing of ours can attack) counts as no battle ahead: bounce now, or the turn ends with it still out (seen
-            // 2026-11-11: Swap Frog in defence, the Battle Phase skipped, no bounce).
+            // Only in Main Phase 2 (or turn 1, which has no Battle Phase): on the field Swap Frog attacks for 1000
+            // and pumps Absolute Zero (a WATER monster) first. A Main Phase 1 whose Battle Phase would be skipped
+            // (nothing of ours can attack) counts as no battle ahead: bounce now, or the turn ends with it still
+            // out.
             bool battleAhead = state.CanBattlePhase && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && context.Header.CurrentTurn > 1 &&
                                await BattleWorthEnteringAsync() == null;
             bool summonLeft = !NormalSummonUsed(context.Header) &&
@@ -519,14 +505,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         {
             if (!TryGetActivable(state, CardId.MiracleFusion, out var fusion))
                 return null;
-            // Absolute Zero is for a turn it attacks (or wipes their board): not in Main Phase 2, where it only banishes the
-            // materials for nothing (user, 2026-11-11: "why miracle fusion on mp2? ... just set up the dupe lock and pass"),
-            // unless holding it loses the duel.
+            // Absolute Zero is for a turn it attacks (or wipes their board): not in Main Phase 2, where it only
+            // banishes the materials for nothing, unless holding it loses the duel.
             bool fusionBattleAhead = (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase && context.Header.CurrentTurn > 1;
-            // Miracle Fusion is removal more than a monster (user, 2026-11-11): Absolute Zero leaving the field destroys all
-            // their monsters, so whatever removes it (a trap, a bigger attacker, Brionac) takes their board with it. With
-            // monsters of theirs out it works in Main Phase 2 too (seen 2026-11-11: held in Main Phase 2 against their Gorz
-            // and token, which would have attacked into it and died with it).
+            // Miracle Fusion is removal more than a monster: Absolute Zero leaving the field destroys all their
+            // monsters, so whatever removes it (a trap, a bigger attacker, Brionac) takes their board with it. With
+            // monsters of theirs out it works in Main Phase 2 too.
             var theirMonsters = (await GetEnemyMonsterCardsAsync()).Where(card => !IsStolen(card)).ToList();
             bool wipeTargets = theirMonsters.Count >= 2 || theirMonsters.Any(card => card.IsFaceup() && card.Attack >= 2500);
             bool losing = await WeLoseNextTurnAsync();
@@ -537,8 +521,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 return null;
             }
             var grave = (await GetBotGraveyardCardsAsync()).Where(card => card.ID > 0 && card.HasType(CardType.Monster)).ToList();
-            // Graveyard materials first, always (an Absolute Zero there is a HERO too; seen 2026-11-09 banishing Ocean
-            // from the field with a Zero in the graveyard).
+            // Graveyard materials first, always (an Absolute Zero there is a HERO too).
             var hero = grave.Where(IsHero)
                 .OrderBy(card => IsId(card, CardId.EvilHEROInfernalProdigy) ? 0 : IsId(card, CardId.ElementalHEROAbsoluteZero) ? 1
                     : IsId(card, CardId.ElementalHEROOcean) ? 2 : 3)
@@ -556,13 +539,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 .OrderBy(card => StaplePriorityIndex(WaterMaterials, card)).FirstOrDefault();
             if (water.ID <= 0)
             {
-                // The only WATER left is Treeborn Frog: never banish the engine for it (seen 2026-11-11: the search fused
-                // Treeborn from the field with Absolute Zero from the graveyard, and the deck had no plays after).
+                // The only WATER left is Treeborn Frog: never banish the engine for it.
                 Hold(CardId.MiracleFusion, MainAction.Activate, HeroFrogRules.FusionSparesTreeborn);
-                // A WATER for it through Swap Frog: its Normal Summon trigger sends a Frog from the deck (not Treeborn) to the
-                // graveyard, and Miracle Fusion follows (seen 2026-11-11: Miracle Fusion sat in hand for five turns against a
-                // lone Goyo Guardian; Absolute Zero there was 4000 ATK with two Dupes and Substitoad beside it). Room for Swap
-                // Frog and Absolute Zero both.
+                // A WATER for it through Swap Frog: its Normal Summon trigger sends a Frog from the deck (not
+                // Treeborn) to the graveyard, and Miracle Fusion follows. Room for Swap Frog and Absolute Zero
+                // both.
                 if ((wipeTargets || losing) && !NormalSummonUsed(context.Header) && TryGetSummonable(state, CardId.SwapFrog, out var swapForWater) &&
                     (await GetBotMonsterCardsAsync()).Count <= 3 && Rule(HeroFrogRules.FusionWaterViaSwap))
                 {
@@ -572,8 +553,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 }
                 return null;
             }
-            // Held when our board already has the attack it needs (user rule, 2026-11-09): our best attacker beats
-            // everything of theirs, unless Absolute Zero makes this turn lethal.
+            // Held when our board already has the attack it needs: our best attacker beats everything of theirs,
+            // unless Absolute Zero makes this turn lethal.
             var ours = (await GetBotMonsterCardsAsync()).Where(card => card.IsFaceup() && card.IsAttack() &&
                 !(card.CurrentCoordinates.Location == hero.CurrentCoordinates.Location && card.CurrentCoordinates.Sequence == hero.CurrentCoordinates.Sequence)).ToList(); // (not the HERO it banishes)
             var theirs = await GetEnemyMonsterCardsAsync();
@@ -586,9 +567,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 !(card.CurrentCoordinates.Sequence == hero.CurrentCoordinates.Sequence && card.CurrentCoordinates.Location == hero.CurrentCoordinates.Location));
             bool zeroLethal = theirs.Count == 0 && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase &&
                               ours.Sum(EffectiveAttack) < oppLp && ours.Sum(EffectiveAttack) + zeroAtk >= oppLp;
-            // No monster of theirs: nothing for the wipe to hit, Absolute Zero is only a 2500 body that eats one of their
-            // traps (seen 2026-11-11: fused into an empty field and two sets, Bottomless Trap Hole banished it for free).
-            // Fine when it makes lethal, when they have no set card (2500 of pressure), or when holding loses.
+            // No monster of theirs: nothing for the wipe to hit, Absolute Zero is only a 2500 body that eats one of
+            // their traps. Fine when it makes lethal, when they have no set card (2500 of pressure), or when
+            // holding loses.
             if (theirs.Count == 0 && (await GetEnemySpellCardsAsync()).Any(card => !card.IsFaceup()) && !zeroLethal && !losing &&
                 Rule(HeroFrogRules.FusionIsRemoval))
             {
@@ -628,8 +609,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             // Stealing only pays when it clears a second card: the Monarch alone deals with a lone card.
             string? twoCards = await StealClearsTwoAsync(hand, enemyMonsters,
                 mainOne && state.CanBattlePhase && context.Header.CurrentTurn > 1 ? botMonsters : null);
-            // Only when the Monarch really comes out this turn (round-robin 25b: the hold stood on turns with no Monarch summon;
-            // user, 2026-11-13: "plan this all from the start"): a tribute on the field, or fodder we can make this turn.
+            // Only when the Monarch really comes out this turn: a tribute on the field, or fodder we can make this
+            // turn.
             bool monarchComing = CheapestTributes(botMonsters.Where(card => card.ID > 0)).Any() ||
                                  botMonsters.All(card => card.ID <= 0) && (TryGetSpecialSummon(state, CardId.EvilHEROInfernalProdigy, out _) ||
                                                                           TryGetActivable(state, CardId.OneForOne, out _) ||
@@ -686,8 +667,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                     return await MonarchRoutineAsync(context, oneForOne.MainActivateFromIndex(), new RoutineStep(MainAction.Activate, CardId.OneForOne, "One for One"), hand, enemyMonsters, stolen: 0);
                 }
             }
-            // No other way: Swap Frog's own special summon (discarding a WATER) is the fodder (user, 2026-11-10: it's normally
-            // not worth the discard, but a Monarch coming out is).
+            // No other way: Swap Frog's own special summon (discarding a WATER) is the fodder.
             if (TryGetSpecialSummon(state, CardId.SwapFrog, out var swapFodder) && Rule(HeroFrogRules.SwapFodder))
             {
                 Note(context, "special summon Swap Frog (discarding a WATER): the only tribute fodder for the Monarch in hand");
@@ -697,10 +677,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         }
 
         /// <summary>
-        /// The Monarch setup as a routine (DeckBotBrain.TurnPlan, user 2026-11-12): the setup move now, then "tribute summon a
-        /// Monarch", whichever is in hand (Caius first, then Raiza, Thestalos, Des Frog). Caius / Raiza only when their field
-        /// still has a card after the setup (a steal takes one of theirs): their trigger is mandatory and would hit ours.
-        /// With their field empty the routine ends in Thestalos (or Des Frog); with neither in hand, there's no routine.
+        /// The Monarch setup as a routine (DeckBotBrain.TurnPlan): the setup move now, then "tribute
+        /// summon a Monarch", whichever is in hand (Caius first, then Raiza, Thestalos, Des Frog). Caius / Raiza
+        /// only when their field still has a card after the setup (a steal takes one of theirs): their trigger is
+        /// mandatory and would hit ours. With their field empty the routine ends in Thestalos (or Des Frog); with
+        /// neither in hand, there's no routine.
         /// </summary>
         private async Task<IdleCmdResponse?> MonarchRoutineAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse first, RoutineStep firstStep,
             List<DynamicCard> hand, List<DynamicCard> enemyMonsters, int stolen)
@@ -729,13 +710,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         /// </summary>
         private async Task<string?> StealClearsTwoAsync(List<DynamicCard> hand, List<DynamicCard> enemyMonsters, List<DynamicCard>? ourAttackers = null)
         {
-            // Their monsters our attackers already beat in battle this turn don't need a card (seen 2026-11-11: Enemy
-            // Controller took Dark Grepher for Raiza while our Gorz ran it over anyway; Raiza alone could have taken the set
-            // card). Greedy: each attacker, weakest first, takes the weakest face-up monster it beats.
+            // Their monsters our attackers already beat in battle this turn don't need a card. Greedy: each
+            // attacker, weakest first, takes the weakest face-up monster it beats.
             var theirs = enemyMonsters.Where(card => !IsStolen(card)).ToList();
-            // The Monarch attacks too (user, 2026-11-13, round-robin 24: "only if they have more than one card that can't just
-            // be attacked over ... raiza and caius can target backrow too if they can attack over all monsters on the field"):
-            // its 2400 counts among the attackers, so its trigger is free for the backrow.
+            // The Monarch attacks too: its 2400 counts among the attackers, so its trigger is free for the backrow.
             int monarchAtk = hand.Where(card => IsId(card, TributeSummons)).Select(card => card.Attack).DefaultIfEmpty(0).Max();
             int beaten = ourAttackers == null ? 0
                 : BeatenInBattle(theirs, ourAttackers.Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack() && !card.Attacked).Select(EffectiveAttack)
@@ -799,9 +777,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             int oppHand = await OppHandAsync();
             // Their best card on the field for Caius / Raiza (a DARK monster gives Caius 1000 damage too).
             var targets = enemyMonsters.Where(card => !IsStolen(card)).ToList();
-            // Not a monster our attackers (the Monarch itself included) run over this turn anyway: the trigger takes a card
-            // battle can't, a face-down monster or a set card (seen 2026-11-11: Raiza put Gearframe back on their deck,
-            // then attacked their face-down Hamster, which brought Ryko; Raiza on the face-down, then Gearframe by battle).
+            // Not a monster our attackers (the Monarch itself included) run over this turn anyway: the trigger
+            // takes a card battle can't, a face-down monster or a set card.
             if ((DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase && context.Header.CurrentTurn > 1 &&
                 Rule(HeroFrogRules.MonarchTakesWhatBattleCant))
             {
@@ -928,10 +905,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         ///    ending by tributing Substitoad itself for the second Dupe Frog: they can't attack at all. Alone, Substitoad
         ///    becomes Des Frog once Treeborn is set up.
         /// </summary>
-        /// <summary>
-        /// The Dupe lock with Substitoad alone and nothing cheap to tribute: Swap Frog's special summon (discarding a WATER)
-        /// is the first tribute (Swap Frog -> Dupe Frog, then Substitoad itself -> the second Dupe Frog). Normally Swap
-        /// Frog's special summon isn't worth the discard; for the lock it is, when there's no other way (user, 2026-11-10).
+        /// <summary> The Dupe lock with Substitoad alone and nothing cheap to tribute: Swap Frog's special summon
+        /// (discarding a WATER) is the first tribute (Swap Frog -> Dupe Frog, then Substitoad itself -> the second
+        /// Dupe Frog). Normally Swap Frog's special summon isn't worth the discard; for the lock it is, when
+        /// there's no other way.
         /// </summary>
         private async Task<IdleCmdResponse?> TrySwapFodderForLockAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> botMonsters)
         {
@@ -949,10 +926,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             return swap.SpecialSummon();
         }
 
-        /// <summary>
-        /// Dupe Frog from the hand completes the lock (user, 2026-11-11: "make sure it's setting up the dupe lock"): Normal
-        /// Summon it with a Dupe Frog already out (two Dupes: they can't attack at all), or with Substitoad out and a Dupe
-        /// left in the deck (Substitoad then tributes itself for the second).
+        /// <summary> Dupe Frog from the hand completes the lock: Normal Summon it with a Dupe Frog already out (two
+        /// Dupes: they can't attack at all), or with Substitoad out and a Dupe left in the deck (Substitoad then
+        /// tributes itself for the second).
         /// </summary>
         private async Task<IdleCmdResponse?> TryDupeFromHandAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> botMonsters)
         {
@@ -971,11 +947,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         /// <summary>The turn the Dupe lock was put ahead of everything else (Substitoad then goes straight for the Dupes).</summary>
         private int _lockFirstTurn = -1;
 
-        /// <summary>
-        /// Losing on board, the Dupe lock comes before a Monarch (seen 2026-11-11: at 300 LP against Gorz, Goyo and Armed Wing
-        /// the bot summoned Thestalos, which died next turn and so did we; Substitoad into two Dupe Frogs stops every attack).
-        /// Normal Summon Substitoad when it can reach two Dupe Frogs this turn (a monster to tribute and two Dupes in the deck,
-        /// or one Dupe out and one in the deck).
+        /// <summary> Losing on board, the Dupe lock comes before a Monarch. Normal Summon Substitoad when it can
+        /// reach two Dupe Frogs this turn (a monster to tribute and two Dupes in the deck, or one Dupe out and one
+        /// in the deck).
         /// </summary>
         private async Task<IdleCmdResponse?> TryDupeLockFirstAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> botMonsters,
             List<DynamicCard> enemyMonsters)
@@ -1021,12 +995,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         /// <summary>The turn the Swap Frog route to the Dupe lock started (its steps follow one another).</summary>
         private int _swapLockTurn = -1;
 
-        /// <summary>
-        /// The Dupe lock from the hand through Swap Frog, when the Dupes are in hand rather than the deck (seen 2026-11-11: two
-        /// Dupe Frogs, Substitoad and Swap Frog in hand, the deck out of Dupes; Substitoad came out with nothing to make, and
-        /// an OTK followed). Special summon Swap Frog (discarding a WATER that isn't a Dupe), Normal Summon a Dupe Frog, Swap
-        /// Frog returns itself to the hand (that grants one more summon of a small WATER Aqua), the second Dupe Frog.
-        /// Wanted when we're losing on board or have no Monarch to play instead.
+        /// <summary> The Dupe lock from the hand through Swap Frog, when the Dupes are in hand rather than the
+        /// deck. Special summon Swap Frog (discarding a WATER that isn't a Dupe), Normal Summon a Dupe Frog, Swap
+        /// Frog returns itself to the hand (that grants one more summon of a small WATER Aqua), the second Dupe
+        /// Frog. Wanted when we're losing on board or have no Monarch to play instead.
         /// </summary>
         private async Task<IdleCmdResponse?> TryDupeLockViaSwapAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> hand,
             List<DynamicCard> botMonsters, List<DynamicCard> enemyMonsters)
@@ -1115,8 +1087,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             var toads = ours.Where(card => IsId(card, CardId.Substitoad)).ToList();
             bool alone = ours.Count == toads.Count;
             bool IsDes(DynamicCard card) => IsId(card, CardId.DesFrog) && !IsDupe(card);
-            // A battle ahead only when one is worth entering: with nothing that can attack (Treeborn, Substitoad), the lock
-            // goes up in Main Phase 1 rather than waiting for a Battle Phase that does nothing (user, 2026-11-11).
+            // A battle ahead only when one is worth entering: with nothing that can attack (Treeborn, Substitoad),
+            // the lock goes up in Main Phase 1 rather than waiting for a Battle Phase that does nothing.
             bool battleAhead = (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && state.CanBattlePhase && context.Header.CurrentTurn > 1 &&
                                await BattleWorthEnteringAsync() == null;
             // Tribute: the cheapest monster that isn't a Dupe Frog (it stays for the lock) or the last Substitoad (the
@@ -1160,8 +1132,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                     (tribute, summon, why) = (toads[0], CardId.DesFrog, "alone, Treeborn set up: Substitoad becomes Des Frog (1900)");
             }
             else if (_dupesOnField >= 2 && desAllowed && others.Count > 0 && Rule(HeroFrogRules.LockThenClock))
-                // The lock is up: spare fodder (Treeborn comes back every Standby Phase) becomes a clock behind it (seen
-                // 2026-11-11: two Dupes, Treeborn and Substitoad sat for eight turns doing nothing).
+                // The lock is up: spare fodder (Treeborn comes back every Standby Phase) becomes a clock behind it.
                 (tribute, summon, why) = (others[0], CardId.DesFrog, "the Dupe lock is up: spare fodder becomes Des Frog (1900), a clock behind the lock");
             else if (dupesInDeck > 0 && others.Count > 0)
                 (tribute, summon, why) = (others[0], CardId.DupeFrog, "Dupe Frog for the lock");
@@ -1268,7 +1239,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             : IsId(card, CardId.DupeFrog) ? 2
             : IsId(card, CardId.EvilHEROInfernalProdigy) ? 3
             : IsId(card, CardId.Substitoad) ? 7 // the deck's best card
-            : IsId(card, CardId.ElementalHEROOcean) ? 1 // a weak card, in for being a WATER HERO: Swap Frog's discard (user, 2026-11-10)
+            : IsId(card, CardId.ElementalHEROOcean) ? 1 // a weak card, in for being a WATER HERO: Swap Frog's discard
             : IsId(card, CardId.JunkSynchron) ? 4
             : IsId(card, Monarchs) ? 6
             : IsId(card, CardId.BattleFader) ? 6
@@ -1283,8 +1254,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         /// </summary>
         protected override double TributeCost(DynamicCard card)
         {
-            // Treeborn is always the cheapest tribute: it comes back (user rule, 2026-11-09). Only a banish is worth
-            // protecting it from.
+            // Treeborn is always the cheapest tribute: it comes back. Only a banish is worth protecting it from.
             if (IsId(card, CardId.TreebornFrog))
                 return -1;
             if (IsStolen(card))
@@ -1304,8 +1274,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             return base.TributeCost(card);
         }
 
-        // Substitoad is the engine, never expendable (the shared default counts any small Level 4 or lower monster as expendable:
-        // seen 2026-11-11, it was sent into a face-down Ryko as the "cheap" attacker and the flip killed it).
+        // Substitoad is the engine, never expendable (the shared default counts any small Level 4 or lower monster
+        // as expendable).
         protected override bool IsExpendable(DynamicCard card) =>
             !IsId(card, CardId.Substitoad) &&
             (base.IsExpendable(card) ||
@@ -1316,7 +1286,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         protected override int SafeSummonPriority(DynamicCard card, List<DynamicCard> hand) =>
             IsId(card, CardId.ElementalHEROStratos) ? 0
             : IsId(card, CardId.Substitoad) ? 1
-            : IsId(card, CardId.ElementalHEROOcean) ? 9 // a very low priority summon (user, 2026-11-10)
+            : IsId(card, CardId.ElementalHEROOcean) ? 9 // a very low priority summon
             : 3;
 
         protected override string? BattleDeathPayoff(DynamicCard card) =>
@@ -1324,10 +1294,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             : base.BattleDeathPayoff(card);
 
         /// <summary>
-        /// Absolute Zero: every monster of theirs destroyed. (Not Dupe Frog: its search is a nice to have, and every Frog it
-        /// could get is worse than Dupe on the field, so it's never worth crashing; user, 2026-11-12. Not Treeborn Frog:
-        /// its graveyard effect isn't triggered by being destroyed, and coming back gains nothing; user, 2026-11-12. Payoffs are
-        /// only effects that trigger when the card is destroyed.)
+        /// Absolute Zero: every monster of theirs destroyed. (Not Dupe Frog: its search is a nice to
+        /// have, and every Frog it could get is worse than Dupe on the field, so it's never worth crashing)
         /// </summary>
         protected override double BattleDeathGain(DynamicCard card, DynamicCard killer, List<DynamicCard> theirMonsters) =>
             IsId(card, CardId.ElementalHEROAbsoluteZero) ? theirMonsters.Sum(TargetThreat)
@@ -1379,7 +1347,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
 
         public override async Task<int> OnSelectChainAsync(DecisionContext<SelectChainData> context, CancellationToken ct = default)
         {
-            // Our Goyo Guardian taking the monster it destroyed: always (seen 2026-11-10: Vayu passed on taking Card Trooper).
+            // Our Goyo Guardian taking the monster it destroyed: always.
             if (OwnTakeControlTrigger(context) is int takeControl)
                 return takeControl;
             var state = context.StateData;
@@ -1464,8 +1432,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 }
             }
 
-            // A set Jar of Greed (or other bait) their effect is about to remove: use it now (shared bait rule; user, 2026-11-12:
-            // a Jar of Greed lost to their removal "should NEVER happen").
+            // A set Jar of Greed (or other bait) their effect is about to remove: use it now (shared bait rule).
             if (options.Any(IsOurSetCard) &&
                 await TryChainBaitAsync(context) is int bait)
                 return bait;
@@ -1513,11 +1480,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             return null;
         }
 
-        /// <summary>
-        /// A set card of ours that their effect targets for removal (Lyla's destroy, MST): it's lost when the chain resolves,
-        /// so the bar for using it is only whether it does anything (user, 2026-11-11): Compulsory bounces their best monster
-        /// that isn't a spent flip monster (bouncing a face-up Ryko lets them set it again); Raigeki Break, whose only cost is
-        /// the discard, hits their best card when we have a cheap discard. Null when nothing of ours is targeted.
+        /// <summary> A set card of ours that their effect targets for removal (Lyla's destroy, MST): it's lost when
+        /// the chain resolves, so the bar for using it is only whether it does anything: Compulsory bounces their
+        /// best monster that isn't a spent flip monster (bouncing a face-up Ryko lets them set it again); Raigeki
+        /// Break, whose only cost is the discard, hits their best card when we have a cheap discard. Null when
+        /// nothing of ours is targeted.
         /// </summary>
         private async Task<int?> TryDoomedSetAsync(DecisionContext<SelectChainData> context, DynamicCard[] options)
         {
@@ -1566,9 +1533,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             var hand = await GetBotHandCardsAsync();
             var treeborn = (await GetBotMonsterCardsAsync()).FirstOrDefault(card => card.IsFaceup() && IsId(card, CardId.TreebornFrog));
             var steal = BestStealTarget(await GetEnemyMonsterCardsAsync(), brainControl: false);
-            // Enemy Controller (user, 2026-11-10): its position-change effect is rubbish; the good one is the second: tribute
-            // our Treeborn Frog to take one of their monsters, in the Standby Phase so Treeborn comes straight back. Free:
-            // their monster for the turn, to tribute for a Monarch or simply to attack with.
+            // Enemy Controller: its position-change effect is rubbish; the good one is the second: tribute our
+            // Treeborn Frog to take one of their monsters, in the Standby Phase so Treeborn comes straight back.
+            // Free: their monster for the turn, to tribute for a Monarch or simply to attack with.
             if (index < 0 || treeborn.ID <= 0 || steal.ID <= 0 || _ourSpellTraps > 0 || !Rule(HeroFrogRules.EnemyControllerStandby))
                 return null;
             var enemy = await GetEnemyMonsterCardsAsync();
@@ -1577,9 +1544,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 use = $"tribute it for the Monarch ({twoCards})";
             else
             {
-                // Without a Monarch: only to go for game (user, 2026-11-11: a borrowed monster is theirs again at the End Phase,
-                // and a spent Ryko taken for a 200 hit was pointless): their field otherwise empty, and the borrowed monster plus
-                // our attackers reach their life points.
+                // Without a Monarch: only to go for game: their field otherwise empty, and the borrowed monster
+                // plus our attackers reach their life points.
                 var rest = enemy.Where(card => !(card.ID == steal.ID && card.CurrentCoordinates.Sequence == steal.CurrentCoordinates.Sequence)).ToList();
                 int ourAttack = (await GetBotMonsterCardsAsync())
                     .Where(card => card.IsFaceup() && card.IsAttack() && !IsId(card, CardId.TreebornFrog))
@@ -1601,8 +1567,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         private async Task<bool> FaderNowAsync(DecisionContext<SelectChainData> context)
         {
             var attacker = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
-            // Only when this attack plus their attacks still to come would be lethal (then on the first one): it ends
-            // the whole Battle Phase. Otherwise take the damage (user rule, 2026-11-09).
+            // Only when this attack plus their attacks still to come would be lethal (then on the first one): it
+            // ends the whole Battle Phase. Otherwise take the damage.
             int damage = attacker.Attack + (await GetEnemyMonsterCardsAsync())
                 .Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked &&
                                !(card.CurrentCoordinates.Sequence == attacker.CurrentCoordinates.Sequence && card.ID == attacker.ID))
@@ -1656,10 +1622,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             }
             if (phase == DuelPhase.End)
             {
-                // Clearing our zone only matters when Treeborn is in the graveyard waiting for it; with Treeborn already on the
-                // field the set Raigeki Break waits for their attack. Never on a monster our board runs over next turn anyway
-                // (seen 2026-11-11: Raigeki Break + Enemy Controller spent on Sirocco at their End Phase, Treeborn already
-                // out and our Caius bigger).
+                // Clearing our zone only matters when Treeborn is in the graveyard waiting for it; with Treeborn
+                // already on the field the set Raigeki Break waits for their attack. Never on a monster our board
+                // runs over next turn anyway.
                 if (!_treebornInGrave || !Rule(HeroFrogRules.RaigekiClearsForTreeborn))
                     return null;
                 var ourAttackers = (await GetBotMonsterCardsAsync()).Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack()).Select(EffectiveAttack);
@@ -1669,8 +1634,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                     .Concat(await GetEnemySpellCardsAsync()).ToList();
                 if (enemy.Count == 0)
                     return null;
-                // Not a set card they can chain in response (a Jar of Greed just draws them a card: round-robin 25a); one set
-                // this turn can't be activated yet, so it's fine (user, 2026-11-13).
+                // Not a set card they can chain in response (a Jar of Greed just draws them a card); one set this
+                // turn can't be activated yet, so it's fine.
                 bool Chainable(DynamicCard card) => card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone && !card.IsFaceup() &&
                                                     !EnemySetThisTurn(card.CurrentCoordinates.Sequence);
                 var target = enemy.OrderBy(card => Chainable(card) ? 1 : 0).ThenByDescending(OpponentThreat).First();
@@ -1684,8 +1649,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
 
         // ------------------------------------------------------------------ prompts
 
-        // A planner line taking Stratos' destroy over its search (both on offer) pays the suggestion cost: it searches almost
-        // always (user, 2026-11-10), and a planned option is answered before the brain is asked.
+        // A planner line taking Stratos' destroy over its search (both on offer) pays the suggestion cost: it
+        // searches almost always, and a planned option is answered before the brain is asked.
         internal override double PlanSuggestions(IReadOnlyList<Search.PlanStep> steps, int index, IReadOnlyList<string> offered, DuelSim.Engine.SideSummary theirs)
         {
             double cost = base.PlanSuggestions(steps, index, offered, theirs);
@@ -1699,9 +1664,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         public override async Task<int> OnSelectOptionAsync(DecisionContext<SelectOptionData> context, CancellationToken ct = default)
         {
             var options = context.StateData.Options ?? Array.Empty<int>();
-            // The nth choice of this card (1 = first), by its string index: the numbering differs between servers (EDOPro
-            // numbers Enemy Controller's / Stratos' choices 1 and 2, Omega 0 and 1), the order doesn't. Asking for index 2
-            // found nothing on Omega, and the default switched their monster to defence (seen twice, 2026-11-10).
+            // The nth choice of this card (1 = first), by its string index: the numbering differs between servers
+            // (EDOPro numbers Enemy Controller's / Stratos' choices 1 and 2, Omega 0 and 1), the order doesn't.
+            // Asking for index 2 found nothing on Omega, and the default switched their monster to defence.
             int Find(int official, int nth)
             {
                 var own = Enumerable.Range(0, options.Length).Where(i => options[i] >> 4 == official || options[i] >> 4 == official + 20)
@@ -1714,9 +1679,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 _enemyControllerMode = 0;
                 return ec;
             }
-            // Stratos: almost always search a HERO (user, 2026-11-10). Destroying their Spell/Traps only when that clears the
-            // way for lethal this turn: no monster of theirs, our attackers deal their life points, and set cards could stop it.
-            // Only one choice offered (the other has no target): that one.
+            // Stratos: almost always search a HERO. Destroying their Spell/Traps only when that clears the way for
+            // lethal this turn: no monster of theirs, our attackers deal their life points, and set cards could
+            // stop it. Only one choice offered (the other has no target): that one.
             int stratosChoices = options.Count(o => o >> 4 == CardId.ElementalHEROStratos || o >> 4 == CardId.ElementalHEROStratos + 20);
             if (stratosChoices == 1)
                 return Find(CardId.ElementalHEROStratos, 1);
@@ -1729,8 +1694,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 bool open = (await GetEnemyMonsterCardsAsync()).Count == 0;
                 int ourAttack = (await GetBotMonsterCardsAsync()).Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked).Sum(card => card.Attack);
                 bool lethal = open && theirSets && ourAttack >= await CurrentField.GetBotLifePoints(isOwnSide: false);
-                // Or nothing left to search: the deck's two HERO targets (Ocean, Infernal Prodigy) are both out of the deck
-                // already (user, 2026-11-10: "you may as well destroy").
+                // Or nothing left to search: the deck's two HERO targets (Ocean, Infernal Prodigy) are both out of
+                // the deck already.
                 bool nothingToSearch = await InDeckAsync(CardId.ElementalHEROOcean) == 0 && await InDeckAsync(CardId.EvilHEROInfernalProdigy) == 0;
                 bool destroyIt = lethal || nothingToSearch;
                 Note(context, lethal ? "Stratos: destroy their Spell/Traps: it clears the way for lethal"
@@ -1746,9 +1711,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             int id = context.StateData.CardID;
             bool smallFrog = id is CardId.DupeFrog or CardId.TreebornFrog or CardId.Substitoad or CardId.SwapFrog
                 or CardId.SwapFrog + 20 or CardId.BattleFader;
-            // Swap Frog in attack position when it can hit something this turn (user, 2026-11-11: "may as well have summoned
-            // that swap frog in attack and attacked with it"): our Main Phase 1 with a battle to come, and their field empty,
-            // a face-down (assumed beaten by 1000), or a face-up monster it beats.
+            // Swap Frog in attack position when it can hit something this turn: our Main Phase 1 with a battle to
+            // come, and their field empty, a face-down (assumed beaten by 1000), or a face-up monster it beats.
             if (id is CardId.SwapFrog or CardId.SwapFrog + 20 && positions.Contains((byte)CardPosition.FaceUpAttack) &&
                 context.Header.CurrentPlayer == 0 && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && context.Header.CurrentTurn > 1)
             {
@@ -1772,8 +1736,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             var card = context.StateData.EffectCard;
             if (card.IsCode(CardId.GorzTheEmissaryOfDarkness))
                 return await GorzNowAsync(context, await GetEnemyMonsterCardsAsync()) != null;
-            // Ocean (our Standby Phase, asked as a yes/no): only with a target worth it, never Ocean itself (user, 2026-11-10:
-            // "ocean shouldn't return itself to the hand"; seen: it bounced itself, the only HERO on offer).
+            // Ocean (our Standby Phase, asked as a yes/no): only with a target worth it, never Ocean itself.
             if (IsId(card, CardId.ElementalHEROOcean))
             {
                 if (await OceanTargetAsync(context) is DynamicCard target)
@@ -1784,8 +1747,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 Note(context, "don't use Ocean: nothing worth returning (never Ocean itself)");
                 return false;
             }
-            // Swap Frog never sends itself away (user, 2026-11-12, round-robin 40: with no frogs left in the deck it was the only
-            // legal card, twice, and the tribute fodder it was summoned as went to the graveyard). No frog in the deck: don't.
+            // Swap Frog never sends itself away. No frog in the deck: don't.
             if (IsId(card, CardId.SwapFrog))
             {
                 int frogsInDeck = 0;
@@ -1830,8 +1792,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 return picks.Select(x => (byte)x.Index).ToList();
             }
 
-            // A Monarch goes back to the hand (Swap Frog's cost) so it's summoned again next turn and removes what they bring out then
-            // (user, 2026-11-24). The pick is held (the search pays to break it):
+            // A Monarch goes back to the hand (Swap Frog's cost) so it's summoned again next turn and removes what
+            // they bring out then. The pick is held (the search pays to break it):
             //  - always without Treeborn set up (in the GY or on the field): next turn's tribute isn't ready ("if treeborn isn't set
             //    up, this should never be done at all");
             //  - otherwise before Main Phase 2 (it attacks first), unless their backrow or a monster is set: then bouncing before the
@@ -1855,17 +1817,14 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                     .ThenBy(x => x.Card.CurrentCoordinates.Location == (byte)CardLocation.Grave ? 0 : 1)
                     .ThenBy(x => EffectiveAttack(x.Card)), "fusion material (unplanned)");
 
-            // (Swap Frog summoned for Miracle Fusion's WATER used to send a Frog other than Treeborn. No more: Treeborn always; user, 2026-11-18:
-            // "swap frog should always send treeborn frog".)
-
             // Miracle Fusion: which fusion -> Absolute Zero.
             if (hint == DHint.SPSUMMON && In(CardLocation.Extra) && indexed.Any(x => IsId(x.Card, CardId.ElementalHEROAbsoluteZero)))
                 return Pick(indexed.OrderBy(x => IsId(x.Card, CardId.ElementalHEROAbsoluteZero) ? 0 : 1), "fusion summon");
 
-            // A monster from the deck (Substitoad, One for One): the one we planned. Unplanned (the search activated it), Treeborn first while
-            // it isn't set up: Swap Frog (its trigger sends Treeborn to the graveyard), else Dupe Frog > Treeborn > Swap Frog (user, 2026-11-18:
-            // "what happened to ... the routine about going into swap frog, sending treeborn and then bouncing swap?"). Without a plan, the
-            // other picks are held while the setup is on offer, so a line that skips it pays for it.
+            // A monster from the deck (Substitoad, One for One): the one we planned. Unplanned (the search
+            // activated it), Treeborn first while it isn't set up: Swap Frog (its trigger sends Treeborn to the
+            // graveyard), else Dupe Frog > Treeborn > Swap Frog. Without a plan, the other picks are held while the
+            // setup is on offer, so a line that skips it pays for it.
             if (hint == DHint.SPSUMMON && allOurs && indexed.Any(x => x.Card.CurrentCoordinates.Location == (byte)CardLocation.Deck))
             {
                 int planned = _deckSummonPick;
@@ -1881,8 +1840,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 return Pick(indexed.OrderBy(x => Array.FindIndex(order, id => id > 0 && IsId(x.Card, id)) is int i and >= 0 ? i : order.Length), "special summon from the deck");
             }
 
-            // Swap Frog's trigger: Treeborn into the graveyard, always (user, 2026-11-18). Any other card it could send is held, so a search line
-            // that sends one (Dupe Frog, for its search) pays for it.
+            // Swap Frog's trigger: Treeborn into the graveyard, always. Any other card it could send is held, so a
+            // search line that sends one (Dupe Frog, for its search) pays for it.
             if (hint == DHint.TOGRAVE && allOurs && indexed.Any(x => IsId(x.Card, CardId.TreebornFrog) && x.Card.CurrentCoordinates.Location == (byte)CardLocation.Deck) &&
                 Rule(HeroFrogRules.SwapSendsTreeborn))
                 foreach (int other in indexed.Where(x => !IsId(x.Card, CardId.TreebornFrog)).Select(x => x.Card.ID).Distinct())

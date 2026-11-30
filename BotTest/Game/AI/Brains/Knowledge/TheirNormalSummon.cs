@@ -4,11 +4,11 @@ using OmegaBotWrapper.States;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// Whether they've used their Normal Summon / Set this turn (user, 2026-11-25: "record it"): a card in their hand that needs a
-    /// Tribute Summon (Tytannial) keeps its full value only while they still can (CardRuleRegistry.TributableHandCorrection). Read on
-    /// their turn at each prompt of ours: a monster of theirs that wasn't in its zone at the turn's start, not from the Extra Deck and not
-    /// Special Summoned (face-up, or a Set face-down one), was Normal Summoned or Set.
+    /// <summary> Whether they've used their Normal Summon / Set this turn: a card in their hand that needs a
+    /// Tribute Summon (Tytannial) keeps its full value only while they still can
+    /// (CardRuleRegistry.TributableHandCorrection). Read on their turn at each prompt of ours: a monster of theirs
+    /// that wasn't in its zone at the turn's start, not from the Extra Deck and not Special Summoned (face-up, or a
+    /// Set face-down one), was Normal Summoned or Set.
     /// </summary>
     public abstract partial class DeckBotBrain
     {

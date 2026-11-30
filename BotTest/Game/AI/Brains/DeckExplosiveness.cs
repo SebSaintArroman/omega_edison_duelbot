@@ -10,7 +10,7 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public static class DeckExplosiveness
     {
-        // The built-in values; ByType is these as the tuning file gives them (DeckExplosiveness.<type>, user 2026-11-16: every number tweakable).
+        // The built-in values; ByType is these as the tuning file gives them (DeckExplosiveness.<type>).
         private static readonly Dictionary<string, double> Defaults = new(StringComparer.OrdinalIgnoreCase)
         {
             ["Frog OTK"] = 0.85,          // Combo
@@ -37,18 +37,23 @@ namespace BotTest.Game.AI.Brains
             ["Diva Frog"] = 0.3,          // Control
         };
 
-        private static readonly Lazy<IReadOnlyDictionary<string, double>> Tuned = new(() =>
+        private static readonly Lazy<IReadOnlyDictionary<string, Tuned<double>>> Tuned = new(() =>
         {
-            var tuned = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var tuned = new Dictionary<string, Tuned<double>>(StringComparer.OrdinalIgnoreCase);
             foreach (var (type, value) in Defaults)
             {
-                string text = Tuning.Entry($"DeckExplosiveness.{type.Replace(' ', '-')}", value.ToString(System.Globalization.CultureInfo.InvariantCulture), "how explosive this deck type is, 0-1");
-                tuned[type] = double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : value;
+                tuned[type] = Tuning.RegisterNumber($"DeckExplosiveness.{type.Replace(' ', '-')}", value);
             }
             Tuning.Flush();
             return tuned;
         });
 
-        public static IReadOnlyDictionary<string, double> ByType => Tuned.Value;
+        internal static void Initialize() => _ = Tuned.Value;
+
+        internal static double Get(string type, double fallback)
+        {
+            Tuning.EnsureLoaded();
+            return Tuned.Value.TryGetValue(type, out var value) ? value.Value : fallback;
+        }
     }
 }

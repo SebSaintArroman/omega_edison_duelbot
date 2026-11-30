@@ -8,12 +8,10 @@ using OmegaBotWrapper.Struct;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>
-    /// The real turn's record for the search (TurnRecord): what our turn has done that the line penalties (LineTally)
-    /// depend on, so lines started later in the turn count the same history as the reused tree's older lines (user,
-    /// 2026-11-13). Wiped, with the reused trees, only when we draw cards mid-turn or the opponent activates a card or effect
-    /// (user: "it should only be drawing cards or opponent card/effect activations that force commitment-wipes"; our own
-    /// chains while carrying out the plan are part of it). A wipe also ends a routine being followed.
+    /// <summary> The real turn's record for the search (TurnRecord): what our turn has done that the line penalties
+    /// (LineTally) depend on, so lines started later in the turn count the same history as the reused tree's older
+    /// lines. Wiped, with the reused trees, only when we draw cards mid-turn or the opponent activates a card or
+    /// effect. A wipe also ends a routine being followed.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
@@ -48,9 +46,8 @@ namespace BotTest.Game.AI.Brains
             _recEnemyFaceUp = null;
         }
 
-        /// <summary>
-        /// At every real decision (after the board is read): a new turn starts a new record; in our turn, it's wiped when hidden
-        /// information comes into play, which the plan couldn't simulate (user, 2026-11-13):
+        /// <summary> At every real decision (after the board is read): a new turn starts a new record; in our turn,
+        /// it's wiped when hidden information comes into play, which the plan couldn't simulate:
         /// <list type="number">
         /// <item>we drew cards;</item>
         /// <item>a card came out of their deck: a search (Sangan), a recruit (Shining Angel), a draw or a mill;</item>
@@ -78,8 +75,7 @@ namespace BotTest.Game.AI.Brains
             string? why = null;
             if (_recDrew)
                 why = "we drew cards: a new hand";
-            // Cards that left our deck without us choosing them: a mill (seen 2026-11-16: Ryko's flip milled 3, and the next decision's
-            // tree, whose lines milled other cards, had no node for it: a DESYNC). New information, like a draw.
+            // Cards that left our deck without us choosing them: a mill. New information, like a draw.
             else if (unseenFromOurDeck > 0)
                 why = $"{unseenFromOurDeck} card(s) left our deck unseen (a mill): cards the plan couldn't know";
             else if (deckChange < 0)
@@ -107,9 +103,9 @@ namespace BotTest.Game.AI.Brains
                 .SelectMany(z => z.Cards ?? Array.Empty<int>()).Where(id => id > 0);
 
         /// <summary>
-        /// A card that reached their graveyard or banished pile since the previous decision without having been face-up on their
-        /// field or played from their hand: a face-down card we didn't know (our MST on a set card: seen 2026-11-15, a set Burial
-        /// from a Different Dimension, and the tree that never knew it desynced). Its name, or null.
+        /// A card that reached their graveyard or banished pile since the previous decision without
+        /// having been face-up on their field or played from their hand: a face-down card we didn't know (our MST
+        /// on a set card). Its name, or null.
         /// </summary>
         private string? HiddenCardRevealed(FieldInfo field, int handDrop)
         {

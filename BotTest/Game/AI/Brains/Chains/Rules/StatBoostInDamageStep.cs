@@ -54,11 +54,10 @@ namespace BotTest.Game.AI.Brains
         /// one go early (StatBoostMayGoEarlyAsync) or it's doomed.</summary>
         private async Task HoldEarlyStatChangesAsync(DecisionContext<SelectChainData> context, DuelPhase phase)
         {
-            // Exception: their card just activated depends on ATK (Bottomless: "1500 or more ATK"): a stat change can answer it, e.g.
-            // Shrink on our own monster to get under it (user, 2026-11-15).
-            // "The damage step": an attack in progress (either side's). The phase reads BattleStart through the whole battle, live and in
-            // DuelSim, so it can't tell (seen 2026-11-15: every damage-step boost was being held).
-            // (Battle Phase only: the under-attack flag can be stale in the Main Phase - seen 2026-11-16, Skill Successor chained in Main Phase 1.)
+            // Exception: their card just activated depends on ATK (Bottomless: "1500 or more ATK"): a stat change
+            // can answer it, e.g. Shrink on our own monster to get under it. "The damage step": an attack in
+            // progress (either side's). The phase reads BattleStart through the whole battle, live and in DuelSim,
+            // so it can't tell. (Battle Phase only: the under-attack flag can be stale in the Main Phase.)
             bool attackInProgress = phase is DuelPhase.Damage or DuelPhase.DamageCal ||
                                     phase is DuelPhase.BattleStart or DuelPhase.BattleStep or DuelPhase.Battle &&
                                     (await CurrentField.IsBotUnderAttack() || await CurrentField.IsBotUnderAttack(false));

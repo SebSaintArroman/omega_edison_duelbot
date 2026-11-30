@@ -13,10 +13,10 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>
-        /// RULE deck.safe-summon
-        /// Summon something that beats (or meets nothing to fight) their strongest face-up attacker and is a real attacker: a weak
-        /// monster face-up is just exposed, and a small value-set monster (Shield Warrior, Necro Gardna, Vayu...) is worth more set
-        /// (it bluffs a Ryko and still reaches the graveyard; user, 2026-11-11). The deck's order first, then the biggest.
+        /// RULE deck.safe-summon Summon something that beats (or meets nothing to fight) their strongest
+        /// face-up attacker and is a real attacker: a weak monster face-up is just exposed, and a small value-set
+        /// monster (Shield Warrior, Necro Gardna, Vayu...) is worth more set (it bluffs a Ryko and still reaches
+        /// the graveyard). The deck's order first, then the biggest.
         /// </summary>
         private IdleCmdResponse? SafeSummon(SummonSituation s)
         {

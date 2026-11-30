@@ -12,11 +12,10 @@ namespace BotTest.Game.AI.Brains
 {
     public abstract partial class DeckBotBrain
     {
-        /// <summary>
-        /// RULE deck.plague-summon-for-synchro
-        /// Plaguespreader Zombie is summoned face-up only as the first step of its synchro routine (TryPlagueSummonSynchroAsync),
-        /// never as an attacker; on its own it's set (user, 2026-11-13). Takes it out of the summon options, and returns the
-        /// Plaguespreader the safe summon would otherwise have been (default: none).
+        /// <summary> RULE deck.plague-summon-for-synchro Plaguespreader Zombie is summoned face-up only as the
+        /// first step of its synchro routine (TryPlagueSummonSynchroAsync), never as an attacker; on its own it's
+        /// set. Takes it out of the summon options, and returns the Plaguespreader the safe summon would otherwise
+        /// have been (default: none).
         /// </summary>
         private DynamicCard PlagueOnlySummonedForSynchro(SummonSituation s)
         {

@@ -51,8 +51,8 @@ namespace BotTest.Game.AI.Brains
         private static readonly System.Text.RegularExpressions.Regex OnSummonEffectText = new(
             @"when this card is (normal |special |flip )?summoned",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
-        // Concurrent: the search's brain twins fill these caches from their own threads (a plain Dictionary corrupted itself
-        // there: "operations that change non-concurrent collections must have exclusive access", seen 2026-11-11).
+        // Concurrent: the search's brain twins fill these caches from their own threads (a plain Dictionary
+        // corrupted itself there: "operations that change non-concurrent collections must have exclusive access").
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> OnSummonEffectCache = new();
 
         /// <summary>Whether a card has an effect when it is summoned (read from its text, cached).</summary>
@@ -71,10 +71,10 @@ namespace BotTest.Game.AI.Brains
             OnSummonEffectCache.TryGetValue(card.ID, out bool has) && has;
 
         /// <summary>
-        /// Extra removal value of a card beyond its own score. None now: Grand Mole's worth is in its card score (a general
-        /// its CardRules correction, user 2026-11-13: "mole should be a general bonus"), so it counts wherever it's scored.
-        /// Kept so callers stay simple; it still learns which cards bounce their attacker (read from the text), so a Grand
-        /// Mole we haven't seen on the field yet is known as one.
+        /// Extra removal value of a card beyond its own score. None now: Grand Mole's worth is in its
+        /// card score (a general its CardRules correction), so it counts wherever it's scored. Kept so callers stay
+        /// simple; it still learns which cards bounce their attacker (read from the text), so a Grand Mole we
+        /// haven't seen on the field yet is known as one.
         /// </summary>
         protected async Task<(double Bonus, string Why)> RemovalValueBonusAsync(int cardId)
         {
@@ -111,8 +111,8 @@ namespace BotTest.Game.AI.Brains
             {
                 if (await CardDatabase.GetAsync(id) is DBCardInfo info && (info.Type & (int)CardType.Monster) == 0 &&
                     MonsterRemovalText.IsMatch(info.CardText ?? "") && !(info.CardText ?? "").Contains("1500 or more") &&
-                    // Not one that costs a monster of ours (Icarus Attack tributes a Blackwing): spending it and a body on the
-                    // bouncer is worse than the bounce (seen 2026-11-10: Bora held back from Grand Mole "for Icarus Attack").
+                    // Not one that costs a monster of ours (Icarus Attack tributes a Blackwing): spending it and a
+                    // body on the bouncer is worse than the bounce.
                     !TributeCostText.IsMatch(info.CardText ?? ""))
                     return info.Name;
             }
@@ -131,11 +131,10 @@ namespace BotTest.Game.AI.Brains
         private int _bouncersGoneLastSeen;
         private int _bouncersGoneAtBounce;
 
-        /// <summary>
-        /// Cheap Grand Mole tracking for every prompt, including the quick "pass" chain prompts in the opponent's turn:
-        /// Mole is often summoned, bounces our set monster and returns to their hand within one Battle Phase, all while
-        /// we're only asked whether to chain Jar of Greed. Missing that left us setting Ryko into a known Mole
-        /// (2026-11-06, four times in one duel).
+        /// <summary> Cheap Grand Mole tracking for every prompt, including the quick "pass" chain prompts in the
+        /// opponent's turn: Mole is often summoned, bounces our set monster and returns to their hand within one
+        /// Battle Phase, all while we're only asked whether to chain Jar of Greed. Missing that left us setting
+        /// Ryko into a known Mole.
         /// </summary>
         protected async Task TrackBouncersAsync()
         {

@@ -7,8 +7,8 @@ namespace BotTest.Game.AI.Search
     /// <summary>One answer of ours in the real game since the last searched decision: the prompt's kind and the answer as a key.</summary>
     internal sealed record ReplayStep(BotState State, string Key, string Label)
     {
-        /// <summary>The answer's exact key (zones kept), tried before the loose <see cref="Key"/>: with two copies of a card on the field
-        /// the loose key took the first one (seen 2026-11-18: the replay changed the position of the other Machina Gearframe).</summary>
+        /// <summary>The answer's exact key (zones kept), tried before the loose <see cref="Key"/>: with two copies
+        /// of a card on the field the loose key took the first one.</summary>
         public string? Exact { get; init; }
     }
 
@@ -18,21 +18,19 @@ namespace BotTest.Game.AI.Search
     /// </summary>
     internal sealed record ReplayReveal(int Code, bool FromHand, bool Monster, int Zone, int AfterOurAnswers)
     {
-        /// <summary>What it targeted, as the bot saw it (controller 0 = ours): their pick in the replay (seen 2026-11-15: their
-        /// Compulsory Evacuation Device bounced Darius in the real game, a random monster in the replay).</summary>
+        /// <summary>What it targeted, as the bot saw it (controller 0 = ours): their pick in the replay.</summary>
         public IReadOnlyList<(int Controller, int Location, int Sequence)>? Targets { get; init; }
     }
 
-    /// <summary>
-    /// The way from the last searched (rebuildable) decision of our turn to a chain window: the search can't load an open chain,
-    /// so each line rebuilds that decision's board and plays the real game's moves up to the window, then searches from there
-    /// (user, 2026-11-15: "mid-chain planning is very important"). <see cref="TargetKey"/> is the window as the bot sees it
+    /// <summary> The way from the last searched (rebuildable) decision of our turn to a chain window: the search
+    /// can't load an open chain, so each line rebuilds that decision's board and plays the real game's moves up to
+    /// the window, then searches from there. <see cref="TargetKey"/> is the window as the bot sees it
     /// (DecisionKey): a line that gets somewhere else is thrown away.
     /// </summary>
     internal sealed record ReplayScript(BotState AnchorState, IReadOnlyList<ReplayStep> Ours, IReadOnlyList<ReplayReveal> Theirs, string TargetKey)
     {
-        /// <summary>Our hand and field cards now (field: location, zone, code): their picks of our cards in the replay take what really
-        /// left (seen 2026-11-15: Machina Fortress's discard took Waboku from our hand; the replay discarded at random).</summary>
+        /// <summary>Our hand and field cards now (field: location, zone, code): their picks of our cards in the
+        /// replay take what really left.</summary>
         public IReadOnlyList<int> OurHandNow { get; init; } = Array.Empty<int>();
         public IReadOnlySet<(int Location, int Sequence, int Code)> OurFieldNow { get; init; } = new HashSet<(int, int, int)>();
     }
@@ -191,8 +189,8 @@ namespace BotTest.Game.AI.Search
                 foreach (string w in wanted)
                 {
                     int found = -1;
-                    // A copy no chain link targets yet first: three Jinzo - Returners in one chain each target a different Jinzo (DuelSim
-                    // 2026-11-26: the graveyard's order differs in the line, the exact picks missed, and all three took the first copy).
+                    // A copy no chain link targets yet first: three Jinzo - Returners in one chain each target a
+                    // different Jinzo.
                     for (int pass = 0; pass < 2 && found < 0; pass++)
                         for (int i = 0; i < cardsToPick.Length; i++)
                             if (!used.Contains(i) && Loose(cardsToPick[i]) == w &&
