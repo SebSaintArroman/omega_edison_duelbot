@@ -91,8 +91,8 @@ A duel is also cut off after 20 minutes (`--timeout-min`) or at turn 150.
 dotnet build DuelSim\DuelSim.csproj          # after any bot change
 DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe evolve                  # Vayu, until Ctrl+C
 DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe evolve --generations 20 --duels 100 --workers 6
-DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe params vayu-test-1      # what the champion changes vs Vayu
-DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe run vayu-test-1 Vayu --duels 50   # play a variant like any deck
+DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe params vayu-test-existing      # what the champion changes vs Vayu
+DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe run vayu-test-existing Vayu --duels 50   # play a variant like any deck
 ```
 
 **What gets tuned** (159 values for Vayu). The original deck (`Vayu`) always plays the values in the code, untouched.
@@ -104,14 +104,14 @@ DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe run vayu-test-1 Vayu --duels 50   #
 - **New rules:** mutation can't write them. Add them by hand as candidates (a gate that defaults to 0 via `RuleGates.DefaultOverrides`), and evolve can switch them on if they win.
 
 **How a generation works:**
-1. `vayu-test-1` is the champion. It starts as a copy of Vayu's defaults.
-2. `vayu-test-2`, the challenger, is the champion with random values changed (`--mutations 8`). Numbers are scaled by about ±30% (`--strength 0.3`), small integers move by ±1, and rule probabilities move by about ±0.15. Probabilities stay in 0–1.
+1. `vayu-test-existing` is the champion. It starts as a copy of Vayu's defaults.
+2. `vayu-test-challenger`, the challenger, is the champion with random values changed (`--mutations 8`). Numbers are scaled by about ±30% (`--strength 0.3`), small integers move by ±1, and rule probabilities move by about ±0.15. Probabilities stay in 0–1.
 3. They play `--duels` duels (default 100), split across `--workers` parallel DuelSim processes.
 4. The challenger becomes the new champion only if it wins at least `--accept` of the decided duels (default 55%), so lucky noise rarely wins.
 5. Every `--baseline-every` generations (default 5), the champion also plays the original Vayu (`--baseline-duels`), to catch overfitting to its own mirror.
 
 **Files:**
-- `tuning/vayu-test-1.json` / `-2.json`: the variants (base deck, a note on where they came from, every parameter).
+- `tuning/vayu-test-existing.json` / `vayu-test-challenger.json`: the variants (base deck, a note on where they came from, every parameter).
 - `tuning/vayu-test-history.csv`: one row per match (wins, draws, errors, deck-outs, average turns, accepted, changes). It opens in Excel.
 - `tuning/vayu-test-evolve.log`: the readable log.
 - `out/evolve/vayu-test/gen-NNNN-*/`: per-worker results and logs. The duel folders are deleted unless `--keep-duels`.
@@ -120,7 +120,7 @@ DuelSim\bin\Debug\net9.0\win-x64\DuelSim.exe run vayu-test-1 Vayu --duels 50   #
 
 **Speed:** about 20 s per duel per worker, so 100 duels on 6–7 workers takes roughly 5 minutes per generation (plus a baseline every 5 generations).
 
-**Using a result:** `params vayu-test-1` lists the changed values. To keep them, copy them into the brain's property defaults in the code.
+**Using a result:** `params vayu-test-existing` lists the changed values. To keep them, copy them into the brain's property defaults in the code.
 
 ## Rule win rates (analysis of many duels)
 

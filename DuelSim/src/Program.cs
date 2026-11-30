@@ -13,15 +13,16 @@ public static class Program
 
         Usage:
           DuelSim run <deckA> <deckB> [--duels N] [--seed N] [--format MasterDuel] [--no-bot-logs] [--timeout-min N]
-          DuelSim run ... [--out DIR] [--result FILE.json]   (also: a deck can be a tuned variant from tuning/, e.g. vayu-test-1)
+          DuelSim run ... [--out DIR] [--result FILE.json]   (also: a deck can be a tuned variant from tuning/, e.g. vayu-test-existing)
           DuelSim run ... [--search MS] [--search-a MS] [--search-b MS] [--search-horizon N]   [--dead-time MS]   (MCTS: ms per decision, turns ahead; optional simulated dead-time search, off by default)
           DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose]   (re-run a live turn's replay the bot saved on a miss: BotTest/duel-logs/replays)
           DuelSim search-bench <deckA> <deckB> | --scenario FILE.json  [--ms MS] [--threads N] [--horizon N] [--repeat N] [--trace KEY] [--profile-puzzle-parse]   (MCTS on one position: best line, lines/s)
           DuelSim evolve [--base Vayu] [--name vayu-test] [--generations N] [--duels 100] [--workers N]
                          [--mutations 8] [--strength 0.3] [--accept 0.55] [--baseline-every 5] [--baseline-duels 100]
                          [--seed N] [--keep-duels]
-                                       tune the base deck's parameters: <name>-1 = champion, <name>-2 = challenger
-          DuelSim run ... [--tuning-a FILE] [--tuning-b FILE]   (each side's own tuning values: bot-tuning.txt format, only the numbers it changes)
+                         [--opponents DECK,DECK] [--seeds-per-opponent N] [--stage-trials 100] [--search MS]
+                                       tune the base deck's parameters: <name>-existing = champion, <name>-challenger = challenger
+          DuelSim run ... [--tuning-a FILE] [--tuning-b FILE]   (scoring-table CSV or legacy bot-tuning.txt overrides)
           DuelSim tuning [--list [FILE.json]]   list tunables and ranges; tidies a legacy file only when DUELBOT_TUNING selects one
           DuelSim scoring-table FILE.csv    migrate legacy tuning into complete deck/state columns
           DuelSim params <variant>     what a tuned variant changes vs its base deck
@@ -637,12 +638,25 @@ public static class Program
                     int i = Array.IndexOf(args, name);
                     return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback;
                 }
+                string format = Option("--format", "MasterDuel");
+                TuningProfile? LoadSide(string option, string deck)
+                {
+                    if (!args.Contains(option))
+                        return null;
+                    string path = Option(option, "");
+                    if (!string.Equals(Path.GetExtension(path), ".csv", StringComparison.OrdinalIgnoreCase))
+                        return TuningProfile.Load(path, console.WriteLine);
+                    string baseDeck = (Tuning.Variant.LoadTable(paths, deck)?.Key ?? Tuning.Variant.TryLoad(paths, deck)?.Base) ?? deck;
+                    string deckId = MatchRunner.FindDeck(format, baseDeck).DeckId;
+                    return ScoringTable.Read(path).TryGetValue(deckId, out var profile)
+                        ? profile : throw new InvalidDataException($"{path} has no scoring columns for '{deckId}'.");
+                }
                 var options = new MatchOptions(
                     DeckA: args[1],
                     DeckB: args[2],
                     Duels: int.Parse(Option("--duels", "1")),
                     Seed: int.Parse(Option("--seed", Environment.TickCount.ToString())),
-                    Format: Option("--format", "MasterDuel"),
+                    Format: format,
                     BotLogs: !args.Contains("--no-bot-logs"),
                     DuelTimeout: TimeSpan.FromMinutes(double.Parse(Option("--timeout-min", "20"))),
                     OutputRoot: args.Contains("--out") ? Option("--out", "") : null,
@@ -652,18 +666,21 @@ public static class Program
                     SearchMsA: int.TryParse(Option("--search-a", Option("--search", "")), out int sa) ? sa : null,
                     SearchMsB: int.TryParse(Option("--search-b", Option("--search", "")), out int sb) ? sb : null,
                     ThinkMsB: int.Parse(Option("--think-b", "0")),
-                    TuningA: args.Contains("--tuning-a") ? BotTest.Game.AI.Brains.TuningProfile.Load(Option("--tuning-a", ""), console.WriteLine) : null,
-                    TuningB: args.Contains("--tuning-b") ? BotTest.Game.AI.Brains.TuningProfile.Load(Option("--tuning-b", ""), console.WriteLine) : null);
+                    TuningA: LoadSide("--tuning-a", args[1]),
+                    TuningB: LoadSide("--tuning-b", args[2]),
+                    ReplayAudit: !args.Contains("--no-replay-audit"));
                 if (options.TuningA != null || options.TuningB != null)
                 {
                     // Every brain's numbers and rule costs registered, so a misspelt key in a profile is caught before the duels.
-                    RegisterAllTunables();
+                    if (options.TuningA is { IsTable: false } || options.TuningB is { IsTable: false })
+                        RegisterAllTunables();
                     foreach (var (side, profile) in new[] { ("A", options.TuningA), ("B", options.TuningB) })
                         if (profile != null)
                         {
                             console.WriteLine($"deck {side} plays with {profile.Name}: {profile.Values.Count} value(s) of its own");
-                            foreach (string unknown in profile.UnknownKeys())
-                                console.WriteLine($"  !! {profile.Name}: no tunable '{unknown}' (renamed or removed?) - ignored");
+                            if (!profile.IsTable)
+                                foreach (string unknown in profile.UnknownKeys())
+                                    console.WriteLine($"  !! {profile.Name}: no tunable '{unknown}' (renamed or removed?) - ignored");
                         }
                 }
                 if (args.Contains("--search-horizon"))
@@ -699,7 +716,11 @@ public static class Program
                     BaselineDuels: int.Parse(Opt("--baseline-duels", "100")),
                     Seed: int.Parse(Opt("--seed", "1")),
                     KeepDuels: args.Contains("--keep-duels"),
-                    Format: Opt("--format", "MasterDuel"));
+                    Format: Opt("--format", "MasterDuel"),
+                    Opponents: Opt("--opponents", "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+                    SeedsPerOpponent: int.Parse(Opt("--seeds-per-opponent", "3")),
+                    SearchMs: args.Contains("--search") ? int.Parse(Opt("--search", "")) : null,
+                    StageTrials: int.Parse(Opt("--stage-trials", "100")));
                 using var cts = new CancellationTokenSource();
                 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); console.WriteLine("stopping after the current match..."); };
                 return await new Tuning.Evolver(paths, evolve, console).RunAsync(cts.Token);
@@ -707,6 +728,16 @@ public static class Program
 
             case "params":
             {
+                if (args.Length >= 2 && Tuning.Variant.LoadTable(paths, args[1]) is { } table)
+                {
+                    var baseline = ScoringTable.ForDeck(table.Key) ??
+                        throw new InvalidOperationException($"No baseline scoring table for '{table.Key}'.");
+                    var changes = Tuning.BrainParams.Diff(baseline.Values, table.Value.Values);
+                    console.WriteLine($"{args[1]} (based on {table.Key})");
+                    console.WriteLine(changes.Count == 0 ? "  same as the scoring table" : "  " +
+                        string.Join(Environment.NewLine + "  ", changes));
+                    return 0;
+                }
                 // params <variant>: what it changes vs its base deck's defaults.
                 if (args.Length < 2 || Tuning.Variant.TryLoad(paths, args[1]) is not { } variant)
                 {

@@ -17,8 +17,14 @@ internal static class ScoringTable
     internal static DuelBotWrapper Attach(DuelBotWrapper bot, string deck)
     {
         if (ForDeck(deck) is { } profile)
-            Bots.Add(bot, profile);
+            Attach(bot, profile);
         return bot;
+    }
+
+    internal static void Attach(DuelBotWrapper bot, TuningProfile profile)
+    {
+        Bots.Remove(bot);
+        Bots.Add(bot, profile);
     }
 
     internal static TuningProfile? ForDeck(string deck)
@@ -44,12 +50,17 @@ internal static class ScoringTable
     private static IReadOnlyDictionary<string, TuningProfile> Load()
     {
         var path = Find();
-        var profiles = new Dictionary<string, TuningProfile>(StringComparer.OrdinalIgnoreCase);
         if (path == null && Tuning.FilePath != null)
-            return profiles;
+            return new Dictionary<string, TuningProfile>(StringComparer.OrdinalIgnoreCase);
         if (path == null)
             throw new FileNotFoundException($"Could not locate {FileName} beside the executable or in the BotTest project.");
 
+        return Read(path);
+    }
+
+    internal static IReadOnlyDictionary<string, TuningProfile> Read(string path)
+    {
+        var profiles = new Dictionary<string, TuningProfile>(StringComparer.OrdinalIgnoreCase);
         using var reader = new TextFieldParser(path) { TrimWhiteSpace = false };
         reader.SetDelimiters(",");
         string[] header = reader.ReadFields() ?? [];
@@ -95,12 +106,12 @@ internal static class ScoringTable
             foreach (string key in staticKeys)
                 if (!values.ContainsKey(key))
                     throw new InvalidDataException($"Missing scoring row '{key}' for '{deck}'.");
-            profiles.Add(deck, new TuningProfile($"{FileName} ({deck})", values, isTable: true));
+            profiles.Add(deck, new TuningProfile($"{Path.GetFileName(path)} ({deck})", values, isTable: true));
         }
         return profiles;
     }
 
-    private static string? Find()
+    internal static string? Find()
     {
         if (Tuning.FilePath is { } legacy)
         {
@@ -167,7 +178,7 @@ internal static class ScoringTable
             return key;
 
         int dot = key.IndexOf('.');
-        return key.Insert(dot + 1, Category(key[..dot], key[(dot + 1)..]) + ".");
+        return dot < 0 ? key : key.Insert(dot + 1, Category(key[..dot], key[(dot + 1)..]) + ".");
     }
 
     private static string TuningKey(string key)

@@ -30,7 +30,8 @@ public sealed record MatchOptions(
     /// <summary>Deck A's / deck B's own tuning values (--tuning-a / --tuning-b: a file in the bot-tuning.txt format listing only the numbers
     /// that side changes); null = the tuning file's for that side.</summary>
     BotTest.Game.AI.Brains.TuningProfile? TuningA = null,
-    BotTest.Game.AI.Brains.TuningProfile? TuningB = null);
+    BotTest.Game.AI.Brains.TuningProfile? TuningB = null,
+    bool ReplayAudit = true);
 
 public sealed record DuelOutcome(int Number, string FirstDeck, string SecondDeck, DuelResult Result, string Folder, int Warnings);
 
@@ -56,6 +57,21 @@ public sealed class MatchRunner
     /// <summary>A deck by id or name, or a tuned variant (tuning/<name>.json): its base deck playing the variant's parameters.</summary>
     public DeckDefinition ResolveDeck(string format, string deck)
     {
+        if (Tuning.Variant.LoadTable(_paths, deck) is { } table)
+        {
+            var definition = FindDeck(format, table.Key);
+            return definition with
+            {
+                DeckId = deck,
+                DeckName = deck,
+                Factory = () =>
+                {
+                    var bot = definition.Factory();
+                    ScoringTable.Attach(bot, table.Value);
+                    return bot;
+                }
+            };
+        }
         if (Tuning.Variant.TryLoad(_paths, deck) is not { } variant)
             return FindDeck(format, deck);
         var baseDeck = FindDeck(format, variant.Base);
@@ -140,7 +156,8 @@ public sealed class MatchRunner
         using var botConsole = new StreamWriter(Path.Combine(folder, "bot-console.txt"), false, Encoding.UTF8) { AutoFlush = false };
         transcript.WriteLine($"Duel {number}: player 0 = {first.Def.DeckId} (goes first), player 1 = {second.Def.DeckId}");
 
-        using var host = new DuelHost(_cards, _scripts, first.List, second.List, options.Seed + number);
+        int duelSeed = unchecked(options.Seed + number);
+        using var host = new DuelHost(_cards, _scripts, first.List, second.List, duelSeed);
         var sync = new object();
         host.Event += line => { lock (sync) transcript.WriteLine(line); };
         host.Warning += line =>
@@ -196,8 +213,9 @@ public sealed class MatchRunner
         {
             if (Tuning.BrainParams.FindBrain(bots[seat]) is BotTest.Game.AI.Brains.DeckBotBrain searcher)
             {
+                searcher.SetSimulationSeed(unchecked(duelSeed * 31 + seat));
                 searcher.SearchBudgetMs = ((seat == 0) == aFirst ? options.SearchMsA : options.SearchMsB) ?? searcher.SearchBudgetMs;
-                searcher.ReplayAudit = true; // each turn replayed from its start in the engine, hits and misses logged (TurnReplay)
+                searcher.ReplayAudit = options.ReplayAudit;
             }
             DuelSim.Bridge.OmegaEmulator.ThinkMs[seat] = (seat == 0) == aFirst ? 0 : options.ThinkMsB;
         }
@@ -297,10 +315,11 @@ public sealed class MatchRunner
 
     private static void WriteResult(string file, MatchOptions options, List<DuelOutcome> outcomes)
     {
-        int Wins(string deck) => outcomes.Count(o => !o.Result.IsDraw &&
-                                                     (o.Result.Winner == 0 ? o.FirstDeck : o.SecondDeck).Equals(deck, StringComparison.OrdinalIgnoreCase));
-        var result = new RunResult(options.DeckA, options.DeckB, outcomes.Count, Wins(options.DeckA), Wins(options.DeckB),
-            outcomes.Count(o => o.Result.IsDraw), outcomes.Count(o => o.Result.Error != null),
+        int winsA = outcomes.Count(o => !o.Result.IsDraw && o.Result.Winner == (o.Number % 2 == 1 ? 0 : 1));
+        int winsB = outcomes.Count(o => !o.Result.IsDraw) - winsA;
+        var result = new RunResult(options.DeckA, options.DeckB, outcomes.Count, winsA, winsB,
+            outcomes.Count(o => o.Result.IsDraw && o.Result.Reason != "cancelled"),
+            outcomes.Count(o => o.Result.Error != null || o.Result.Reason == "cancelled"),
             outcomes.Count(o => o.Result.Reason.Contains("deck out", StringComparison.OrdinalIgnoreCase)),
             outcomes.Count > 0 ? outcomes.Average(o => o.Result.Turns) : 0);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);

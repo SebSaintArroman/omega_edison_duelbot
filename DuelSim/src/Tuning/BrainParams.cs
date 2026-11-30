@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using BotTest.Game.AI.Brains;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using OmegaBotWrapper;
@@ -111,7 +112,9 @@ public static class BrainParams
             double old = current[name];
             bool isInt = types.TryGetValue(name, out var t) && t == typeof(int);
             double value;
-            if (IsRule(name))
+            if (name.Contains(".Rule.", StringComparison.Ordinal))
+                value = old >= 0.5 ? 0 : 1;
+            else if (IsRule(name))
                 // Rule probabilities move additively: e.g. 1 -> 0.85, or a switched-off candidate 0 -> 0.15.
                 value = Math.Clamp(old + Gaussian(rng) * strength * 0.5, 0, 1);
             else if (isInt && Math.Abs(old) < 10)
@@ -126,7 +129,7 @@ public static class BrainParams
                 value = Math.Round(value);
             else
                 value = Math.Round(value, 4);
-            if (value == old)
+            if (!double.IsFinite(value) || value == old)
                 continue;
             result[name] = value;
             changes.Add($"{name}: {Format(old)} -> {Format(value)}");
@@ -159,6 +162,28 @@ public static class BrainParams
 /// </summary>
 public sealed class Variant
 {
+    public static string CsvPath(SimPaths paths, string name) => Path.Combine(paths.Tuning, $"{name}.csv");
+
+    internal static KeyValuePair<string, TuningProfile>? LoadTable(SimPaths paths, string name)
+    {
+        string path = CsvPath(paths, name);
+        if (!File.Exists(path))
+            return null;
+        var decks = ScoringTable.Read(path);
+        if (decks.Count != 1)
+            throw new InvalidDataException($"{path} must contain exactly one deck.");
+        return decks.Single();
+    }
+
+    internal static void SaveTable(SimPaths paths, string name, string deck, Dictionary<string, double> values)
+    {
+        string path = CsvPath(paths, name);
+        string temp = path + ".tmp";
+        using (var writer = File.CreateText(temp))
+            ScoringTable.Write(writer, new Dictionary<string, Dictionary<string, double>> { [deck] = values });
+        File.Move(temp, path, overwrite: true);
+    }
+
     [JsonProperty("base")] public string Base { get; set; } = "";
     [JsonProperty("note")] public string? Note { get; set; }
     [JsonProperty("params")] public SortedDictionary<string, double> Params { get; set; } = new(StringComparer.Ordinal);

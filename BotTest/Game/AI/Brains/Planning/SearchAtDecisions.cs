@@ -167,6 +167,13 @@ namespace BotTest.Game.AI.Brains
             return left.SelectMany(entry => Enumerable.Repeat(entry.Key, entry.Value)).ToList();
         }
         private int _searchSeed = Environment.TickCount;
+        private Random? _simulationRandom;
+
+        internal void SetSimulationSeed(int seed)
+        {
+            _searchSeed = seed;
+            _simulationRandom = new Random(seed);
+        }
         // Whether our Normal Summon looked used at this turn's last main-phase decision (for battle decisions).
         private (int Turn, bool Used) _normalSummonSeen = (-1, false);
         // This brain's own tree for the turn when there's no dead-time search (DuelSim): decisions of the turn still share it.
@@ -368,7 +375,8 @@ namespace BotTest.Game.AI.Brains
                 bot.LogNote($"search: set window without an explored set plan: {fallback.Label} (the next decision plans the rest)");
                 return fallback.Response;
             }
-            var order = cards.OrderBy(_ => Random.Shared.Next()).ToList();
+            var random = _simulationRandom ?? Random.Shared;
+            var order = cards.OrderBy(_ => random.Next()).ToList();
             string Label(string key) => spellSets.First(c => c.Key == key).Label;
             bot.LogNote($"search: set window: {plan!.Label}; in a random order: {string.Join(" -> ", order.Select(Label))}");
             var rest = order.Skip(1).Select(k => new PlanStep(BotState.SelectIdleCmd, k, Label(k))).ToList();
