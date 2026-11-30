@@ -1,5 +1,6 @@
 ﻿using BotTest.Game.AI.Search;
 using DuelSim.Engine;
+using OmegaBotWrapper.Logging;
 using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Brains
@@ -30,8 +31,12 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Additional card units for a face-up Stardust Dragon with active effects.")]
         public static readonly Tuned<double> StardustFieldBonus = new(2.0);
 
+        [Tunable("Additional card units for a face-up monster with an active battle recruitment effect.")]
+        public static readonly Tuned<double> BattleRecruitmentFieldBonus = new(0.5);
+
         internal static double MonsterFieldEffect(int code, double points) =>
-            FieldEffectWeight * Taper(points) + (SearchHost.Is(code, StardustDragon) ? StardustFieldBonus : 0);
+            FieldEffectWeight * Taper(points) + (SearchHost.Is(code, StardustDragon) ? StardustFieldBonus : 0) +
+            (EffectEvaluator.IsBattleRecruiter(code) ? BattleRecruitmentFieldBonus : 0);
 
         /// <summary>A monster in the graveyard without a graveyard effect: this share of its field worth.</summary>
         [Tunable("A monster in the graveyard without a graveyard effect (or an override): this share of its field worth (face-up, printed ATK, field effects). Spells/traps without one: 0. User, 2026-11-18.")]
@@ -180,6 +185,7 @@ namespace BotTest.Game.AI.Brains
                     value += HandCardValue(code, 0) * Mcts.PressuringReserveWeight;
                 Card("Hand", code, value);
             }
+            Card("Hand", 0, side.Hand - side.HandCodes.Count);
             for (int i = 0; i < side.Monsters.Count; i++)
             {
                 var monster = side.Monsters[i];
@@ -438,7 +444,8 @@ namespace BotTest.Game.AI.Brains
         /// <param name="length">For a won line: its length (prompts), ranked last.</param>
         public double Evaluate(DuelHost host, double penalty = 0, (SideSummary Ours, SideSummary Theirs, bool Attacked)? ourTurnEnd = null,
             double winRisk = 0, int cardsSpent = 0, int length = 0, double center = 0, IReadOnlyList<int>? noClock = null, IReadOnlyCollection<int>? activatedThisTurn = null,
-            IDictionary<string, double>? parts = null, IReadOnlyDictionary<string, double>? centerParts = null)
+            IDictionary<string, double>? parts = null, IReadOnlyDictionary<string, double>? centerParts = null,
+            bool applyMain2BodyDiscount = true)
         {
             // The score breakdown (parts, card units): each term of the line's board difference by name, the position terms against the
             // decision's own (centerParts), so the parts add up to the line's difference from the position now (penalty aside: the caller
@@ -503,7 +510,7 @@ namespace BotTest.Game.AI.Brains
             }
             // Our face-up monsters summoned in Main Phase 2 (or on the duel's first turn, no battle possible) count
             // only Main2BoardShare of their board value: they can't attack this turn and stay exposed.
-            double main2 = Main2BodyDiscount(ours, noClock);
+            double main2 = applyMain2BodyDiscount ? Main2BodyDiscount(ours, noClock) : 0;
             diff -= main2;
             Part("Monsters summoned in Main Phase 2", -main2);
             before = diff;
@@ -820,8 +827,8 @@ namespace BotTest.Game.AI.Brains
         /// and attack with the biggest Level 4-or-lower monster left in their deck, or, with a monster of theirs on
         /// the field to tribute, the biggest Level 5-6 one (TheirNormalAttack, TheirTributeAttack); their face-up
         /// attack-position monsters attack too; known hand cards that boost an attacker are used (TheirKnownBoost:
-        /// Kalut), and a known Honest wins any battle. As our turn ends: the most valuable face-up monster of ours
-        /// that attacker would destroy (ATK in attack position, DEF in defence), at SittingDuckWeight.
+        /// Kalut), and a known Honest wins any battle. As our turn ends: the most valuable monster of ours
+        /// that attacker would destroy (ATK in attack position, DEF in defence or set), at SittingDuckWeight.
         /// </summary>
         public double SittingDuckExposure(SideSummary ours, SideSummary theirs, bool lylaEffectUsed = false)
         {
@@ -833,26 +840,38 @@ namespace BotTest.Game.AI.Brains
             if (attack <= 0)
                 return 0;
             attack += TheirKnownBoost;
+            bool skillSuccessor = !TrapsNegatedIn(ours, theirs) && ours.SpellCodes.Any(card => !card.FaceUp && SearchHost.Is(card.Code, SkillSuccessor));
             double worst = 0;
-            foreach (var m in ours.Monsters.Where(m => m.FaceUp))
+            for (int i = 0; i < ours.Monsters.Count; i++)
             {
-                if (ExpendableUntilOurNextTurn(m, lylaEffectUsed))
+                var m = ours.Monsters[i];
+                if (ours.DariusRevives?.Contains(i) == true || ExpendableUntilOurNextTurn(m, lylaEffectUsed) ||
+                    CardRuleRegistry.HasUnconditionalTag(m.Code, TagRules.Tag.GoodDiscard) ||
+                    (m.Type & (int)OmegaBotWrapper.Enum.CardType.Flip) != 0 ||
+                    EffectEvaluator.HasBattleLossPayoff(m.Code))
                     continue;
-                int power = m.AttackPosition ? m.Attack : m.Defense;
-                bool destroyed = TheirHonestKnown || (m.AttackPosition ? power <= attack : power < attack);
-                if (destroyed)
-                    // Losing a monster in DEF also loses the attacker it could be next turn.
-                    worst = Math.Max(worst, MonsterLoss(Power(m) < m.Attack ? m with { AttackPosition = true } : m, 0));
+
+                bool attackingPosition = m.FaceUp && m.AttackPosition;
+                int power = attackingPosition ? m.Attack : m.Defense;
+                if (skillSuccessor && attackingPosition)
+                    power += 400;
+                if (TheirHonestKnown || (attackingPosition ? power <= attack : power < attack))
+                {
+                    // Losing a set or defending monster also loses the attacker it could be next turn.
+                    var potentialAttacker = m with { FaceUp = true, AttackPosition = true };
+                    worst = Math.Max(worst, Math.Max(MonsterLoss(m, 0), MonsterLoss(potentialAttacker, 0)));
+                }
             }
             return SittingDuckWeight * worst;
         }
 
         /// <summary>
-        /// A monster of ours that's expendable as our turn ends, so the sitting duck leaves it out: a Lyla that used her destroy this turn
-        /// (face-up in defence; her Main Phase effect, not her End Phase mill, which she does every turn she's face-up). Expendability from the effect lasts one turn.
+        /// Small tokens and a defending Lyla that already used her Main Phase destruction are expendable at turn end.
+        /// Lyla's End Phase mill does not make her expendable.
         /// </summary>
-        private static bool ExpendableUntilOurNextTurn((int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated) m,
+        private bool ExpendableUntilOurNextTurn((int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated) m,
             bool lylaEffectUsed) =>
+            (m.Type & (int)OmegaBotWrapper.Enum.CardType.Token) != 0 && m.Attack < StrongMonsterAttack ||
             lylaEffectUsed && m.FaceUp && !m.AttackPosition && IsLyla(m.Code);
 
         private static bool IsLyla(int code) =>
@@ -860,6 +879,8 @@ namespace BotTest.Game.AI.Brains
 
         [Tunable("Our face-up monsters summoned in Main Phase 2 (or on the duel's first turn) count this share of their board value; monster sets count in full. User, 2026-11-18.")]
         public static readonly Tuned<double> Main2BoardShare = new(0.25); // user, 2026-11-19: "strengthen the penalty for summoning something in mp2"
+
+        internal bool BenefitsFromBeingSet(int code) => code > 0 && _values.Get(code, 0).LikesSet;
 
         /// <summary>What our face-up Main Phase 2 summons (by card) lose of their board value: (1 - Main2BoardShare) of each one's worth.</summary>
         private double Main2BodyDiscount(SideSummary ours, IReadOnlyList<int>? codes)

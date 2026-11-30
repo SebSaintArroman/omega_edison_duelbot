@@ -5,7 +5,7 @@ namespace BotTest.Game.AI.Brains
 {
     /// <summary> Effects valued by the cards they can fetch at the decision instead of keyword points: a search
     /// from the deck, a Special Summon from the hand / deck / GY / banishment, a send from the deck to the GY.
-    /// Triggers that need a battle or the card's destruction (Shura, Gladiator tag-outs, Dupe Frog) keep their
+    /// Triggers that need a battle, destruction or another card's summon effect (Shura, Dupe Frog, Darius) keep their
     /// keyword points: their target isn't a sure thing. Self-summons (Gorz, Cyber Dragon, Dark Armed Dragon) aren't
     /// target effects. The sentence reading is shared by EffectEvaluator (which leaves these sentences out of its
     /// points when asked) and BoardEvaluator (which values them).
@@ -28,7 +28,7 @@ namespace BotTest.Game.AI.Brains
         private static readonly Regex TargetRevive = R($@"\btarget(?:ing)? {Count} ([^;]{{1,100}}?) in your (?:graveyard|gy)[^;]*;[^.]*?\bspecial summon (?:that target|it|that monster)\b");
         private static readonly Regex ReturnAll = R(@"\bspecial summon as many of your banished monsters as possible");
         // A trigger that needs a battle or the card's destruction: not a sure thing, so it keeps its keyword points.
-        private static readonly Regex Conditional = R(@"\bdestroyed\b|\bsent (?:from the field )?to the (?:graveyard|gy)\b|\bbattle\b|\battacks?\b|\bdamage\b");
+        private static readonly Regex Conditional = R(@"\bdestroyed\b|\bsent (?:from the field )?to the (?:graveyard|gy)\b|\bbattle\b|\battacks?\b|\bdamage\b|\bspecial summoned by the effect of\b");
         // A cost before the effect's semicolon: "discard 1 DARK monster;", "Send 1 monster from your hand to the GY;".
         private static readonly Regex DiscardCost = R($@"\bdiscard {Count} ([^;]*?);");
         private static readonly Regex HandSendCost = R($@"\bsend {Count} ([^;]*?) from your hand to the (?:graveyard|gy);");

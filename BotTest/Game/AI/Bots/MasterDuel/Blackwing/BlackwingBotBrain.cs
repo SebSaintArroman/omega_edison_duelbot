@@ -261,6 +261,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
             // No pointless small-Blackwing summons and no Blackwing sets, whichever step would pick them.
             state = await WithoutPointlessSummonsAsync(context, state, hand, botMonsters, enemyMonsters);
             context = context with { StateData = state };
+            if (context.Header.CurrentTurn > 1 && state.CanBattlePhase && botMonsters.Count == 0 &&
+                (state.SummonableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(CardId.BlackwingShuraTheBlueFlame)) &&
+                Rule(BlackwingRules.DevelopShuraBeforeSetting))
+            {
+                HoldPhaseMove(Search.SearchActions.SetWindowKey, BlackwingRules.DevelopShuraBeforeSetting);
+                HoldPhaseMove("end", BlackwingRules.DevelopShuraBeforeSetting);
+            }
             // A free Bora with no purpose this turn is held whichever play the brain makes first.
             BoraPurposeHold(context, state, botMonsters, enemyMonsters);
             // Sirocco's effect with nothing to gain, whichever play the brain makes first.
@@ -785,31 +792,28 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
 
         protected override int[] ValueSetIds => ValueSets;
 
-        // Icarus Attack needs a Winged Beast of ours to tribute: set it only with one on the field, and one copy at
-        // a time. Refreshed every decision.
+        // Icarus can be set ahead of a tribute. Keep only one copy on the backrow at a time.
         private int _wingedOnField, _icarusSet;
 
-        private bool IcarusNotUsable(DynamicCard card) =>
-            card.IsCode(CardId.IcarusAttack) && (_wingedOnField == 0 || _icarusSet > 0) && Rule(BlackwingRules.IcarusSetNeedsWing);
+        private bool IcarusAlreadyOut(DynamicCard card) =>
+            card.IsCode(CardId.IcarusAttack) && _icarusSet > 0 && Rule(BlackwingRules.IcarusOneSet);
 
         protected override async Task<bool> DeckIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move)
         {
             if (move.Action != MainAction.SetSpell ||
                 !(context.StateData.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(
                     card => card.IsCode(CardId.IcarusAttack) && card.ActionIndex is { Length: > (int)MainAction.SetSpell } indexes &&
-                        indexes[(int)MainAction.SetSpell] == move.Index) || !Rule(BlackwingRules.IcarusSetNeedsWing))
+                        indexes[(int)MainAction.SetSpell] == move.Index) || !Rule(BlackwingRules.IcarusOneSet))
                 return true;
 
-            var monsters = await GetBotMonsterCardsAsync();
             var spells = await CurrentField.GetCardsInSpellZone();
-            return monsters.Any(card => card.IsFaceup() && (card.Race & (int)CardRace.WingedBeast) != 0) &&
-                !spells.Any(card => card.IsCode(CardId.IcarusAttack));
+            return !spells.Any(card => card.IsCode(CardId.IcarusAttack));
         }
 
         // Burial is set as bait too, but only with 2+ banished monsters we care about to return when it is chained.
         private int _banishedForBait;
         protected override bool IsSetCandidate(DynamicCard card) =>
-            base.IsSetCandidate(card) && !IcarusNotUsable(card) || card.IsCode(CardId.BurialFromADifferentDimension) && _banishedForBait >= BurialBaitAt;
+            base.IsSetCandidate(card) && !IcarusAlreadyOut(card) || card.IsCode(CardId.BurialFromADifferentDimension) && _banishedForBait >= Math.Max(1, BurialBaitAt);
 
         // Safe Normal Summon order. Dark Grepher's effect needs a DARK to discard; without one it's just a 1700 body, and
         // Lyla (same ATK) at least mills, so Grepher with nothing to pitch goes after the others.
@@ -1215,17 +1219,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
 
         // Banished monsters worth getting back with Burial: Vayu and its partners, Necro Gardna, Plaguespreader (they
         // work from the graveyard). Other monsters there don't really matter.
-        private static readonly int[] BurialWorthy =
-        {
-            CardId.BlackwingVayuTheEmblemOfHonor,
-            CardId.BlackwingSiroccoTheDawn,
-            CardId.BlackwingElphinTheRaven,
-            CardId.BlackwingArmedWing,
-            CardId.BlackwingArmorMaster,
-            CardId.NecroGardna,
-            CardId.PlaguespreaderZombie
-        };
-
         /// <summary>Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).</summary>
         [Tunable("Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).")]
         public int BurialBaitAt { get; set; } = 2;
@@ -1236,7 +1229,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         private async Task<int> RefreshOurBanishedAsync()
         {
             _ourBanishedMonsters = (await CurrentField.GetCardsInLocation(CardLocation.Removed))
-                .Count(card => card.IsCode(BurialWorthy));
+                .Count(card => CardRuleRegistry.HasUnconditionalTag(card.ID, TagRules.Tag.GoodDiscard));
             return _ourBanishedMonsters;
         }
 
@@ -1244,7 +1237,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         // with a Winged Beast out to tribute is bait as well: used rather than lost to their removal.
         protected override IReadOnlyCollection<int> BaitCardIds =>
             DefaultBaitCards
-                .Concat(_ourBanishedMonsters >= BurialBaitAt ? new[] { CardId.BurialFromADifferentDimension } : Array.Empty<int>())
+                .Concat(_ourBanishedMonsters >= Math.Max(1, BurialBaitAt) ? new[] { CardId.BurialFromADifferentDimension } : Array.Empty<int>())
                 .Concat(_wingedOnField > 0 ? new[] { CardId.IcarusAttack } : Array.Empty<int>())
                 .ToArray();
 
@@ -1257,10 +1250,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
             return await base.AlternativePlaysAsync() + pairs + plague;
         }
 
-        // A Heavy Storm doesn't cost us a set Burial (Quick-Play: chained in response).
         protected override IReadOnlyCollection<int> StormProofSets { get; } = new[]
         {
-            JarOfGreed, LegacyOfYataGarasu, TrapDustshoot, CardId.BurialFromADifferentDimension
+            JarOfGreed, LegacyOfYataGarasu, TrapDustshoot
         };
 
         /// <summary>
@@ -2549,6 +2541,13 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
 
         private static bool IsBlackwing(DynamicCard card) => card.IsCode(OurBlackwings);
 
+        internal static int ShuraVayuPick(SelectCardData data) =>
+            data is { SelectionHint: (int)DHint.SPSUMMON, Minimum: 1, Maximum: 1, SelectableCards: { } cards } &&
+            cards.All(card => card.CurrentCoordinates.Controller == 0 &&
+                card.CurrentCoordinates.Location == (byte)CardLocation.Deck && IsBlackwing(card))
+                ? Array.FindIndex(cards, card => card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor))
+                : -1;
+
         /// <summary>Aggro tuning (set in the constructor): push more, hold less.</summary>
         private void ApplyAggroTuning()
         {
@@ -2988,6 +2987,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             bool reviveTarget = (await GetBotGraveyardCardsAsync()).Any(card => IsBlackwing(card) && card.Level <= 4 && card.HasType(CardType.Monster) &&
                                                                                  !card.HasType(CardType.Synchro) && !card.HasType(CardType.Tuner));
             bool bodyInHand = hand.Any(card => card.IsCode(CardId.BlackwingBoraTheSpear, CardId.BlackwingGaleTheWhirlwind));
+            bool prisonReady = (state.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(CardId.DimensionalPrison)) ||
+                (await CurrentField.GetCardsInSpellZone()).Any(card => !card.IsFaceup() && card.IsCode(CardId.DimensionalPrison));
             var ourFaceUp = botMonsters.Where(card => card.IsFaceup()).ToList();
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
 
@@ -3000,6 +3001,10 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 if (whirlwind && !card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)) return "Black Whirlwind searches";
                 if (card.IsCode(CardId.BlackwingBlizzardTheFarNorth) && reviveTarget) return "Blizzard revives a Blackwing to synchro with";
                 if (bodyInHand) return "Bora / Gale come out next to it";
+                if (prisonReady && botMonsters.Count == 0 && card.IsCode(CardId.BlackwingShuraTheBlueFlame) &&
+                    enemyMonsters.Count == 1 && enemyMonsters[0].IsFaceup() && enemyMonsters[0].IsAttack() &&
+                    !enemyMonsters[0].IsCode(CardId.ThoughtRulerArchfiend) && enemyMonsters[0].Attack >= card.Attack)
+                    return "Dimensional Prison covers their attacker";
                 bool tuner = card.HasType(CardType.Tuner);
                 if (ourFaceUp.Any(m => m.HasType(CardType.Tuner) != tuner && !m.HasType(CardType.Synchro))) return "a synchro with our monster";
                 return null;
@@ -3318,9 +3323,8 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 return Pick(chosen, $"Black Whirlwind searches ({why})");
             }
             // Shura's summon from the deck: Vayu first, else the biggest attacker.
-            if (hint == DHint.SPSUMMON && From(CardLocation.Deck) && indexed.All(x => IsBlackwing(x.Card)) &&
-                indexed.Any(x => x.Card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)) && Rule(BlackwingRules.ShuraTakesVayu))
-                return Pick(indexed.First(x => x.Card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor)), "Shura summons from the deck (Vayu: free, and it works from the graveyard)");
+            if (ShuraVayuPick(context.StateData) is int vayu && vayu >= 0)
+                return Pick(indexed[vayu], "Shura summons from the deck (Vayu: free, and it works from the graveyard)");
             // Shura's summon from the deck / Blizzard's revive from the graveyard: the biggest attacker.
             if (hint == DHint.SPSUMMON && (From(CardLocation.Deck) || From(CardLocation.Grave)) && indexed.All(x => IsBlackwing(x.Card)))
                 // A non-Tuner first: with Blizzard (a Tuner) it makes a synchro.

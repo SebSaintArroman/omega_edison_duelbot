@@ -35,7 +35,7 @@ namespace BotTest.Game.AI.Brains
         public Assessment Evaluate(
             IReadOnlyCollection<int> deck, IReadOnlyCollection<int> hand, IReadOnlyList<StrategicCard> ownMonsters,
             IReadOnlyList<StrategicCard> ownSpells, IReadOnlyList<StrategicCard> enemyMonsters, int enemyHand, int ownLp, int enemyLp,
-            TagRules.BotStrategicState standing)
+            TagRules.BotStrategicState standing, bool canSetPrison = false)
         {
             // standing: the LP / card advantage standing (StandingState), worked out by the caller with its evaluator.
 
@@ -70,11 +70,17 @@ namespace BotTest.Game.AI.Brains
             if (threats.Count == 0)
                 return new(threats, 0, Standing: standing);
 
-            var eligibleThreats = ownMonsters.Where(card => card.FaceUp).Concat(ownSpells)
+            var prospective = canSetPrison && ownSpells.Count < 5
+                ? hand.Where(id => SearchHost.Is(id, DimensionalPrison)).Take(5 - ownSpells.Count)
+                    .Select(id => new StrategicCard(id, -1, 0, 0, false, false, false))
+                : Enumerable.Empty<StrategicCard>();
+            var eligibleThreats = ownMonsters.Where(card => card.FaceUp).Concat(ownSpells).Concat(prospective)
                 .Where(answer => answer.Code > 0 && !answer.Disabled)
                 .Select(answer => Enumerable.Range(0, threats.Count).Where(index =>
                 {
                     var threat = threats[index];
+                    if (answer.Zone == -1 && !threat.AttackPosition)
+                        return false;
                     return (CardRuleRegistry.TagsFor(answer.Code, context with
                     {
                         ThreatCardId = threat.Code,

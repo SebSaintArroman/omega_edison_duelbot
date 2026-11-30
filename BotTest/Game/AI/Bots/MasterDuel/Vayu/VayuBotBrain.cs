@@ -722,7 +722,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
         // Burial is set as bait too, but only with 2+ banished monsters we care about to return when it is chained.
         private int _banishedForBait;
         protected override bool IsSetCandidate(DynamicCard card) =>
-            base.IsSetCandidate(card) || card.IsCode(CardId.BurialFromADifferentDimension) && _banishedForBait >= BurialBaitAt;
+            base.IsSetCandidate(card) || card.IsCode(CardId.BurialFromADifferentDimension) && _banishedForBait >= Math.Max(1, BurialBaitAt);
 
         // Safe Normal Summon order. Dark Grepher's effect needs a DARK to discard; without one it's just a 1700 body, and
         // Lyla (same ATK) at least mills, so Grepher with nothing to pitch goes after the others.
@@ -1125,17 +1125,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
 
         // Banished monsters worth getting back with Burial: Vayu and its partners, Necro Gardna, Plaguespreader (they
         // work from the graveyard). Other monsters there don't really matter.
-        private static readonly int[] BurialWorthy =
-        {
-            CardId.BlackwingVayuTheEmblemOfHonor,
-            CardId.BlackwingSiroccoTheDawn,
-            CardId.BlackwingElphinTheRaven,
-            CardId.BlackwingArmedWing,
-            CardId.BlackwingArmorMaster,
-            CardId.NecroGardna,
-            CardId.PlaguespreaderZombie
-        };
-
         /// <summary>Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).</summary>
         [Tunable("Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).")]
         public int BurialBaitAt { get; set; } = 2;
@@ -1146,13 +1135,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
         private async Task<int> RefreshOurBanishedAsync()
         {
             _ourBanishedMonsters = (await CurrentField.GetCardsInLocation(CardLocation.Removed))
-                .Count(card => card.IsCode(BurialWorthy));
+                .Count(card => CardRuleRegistry.HasUnconditionalTag(card.ID, TagRules.Tag.GoodDiscard));
             return _ourBanishedMonsters;
         }
 
         // A set Burial is bait too, but only with enough worth bringing back when it's chained.
         protected override IReadOnlyCollection<int> BaitCardIds =>
-            _ourBanishedMonsters >= BurialBaitAt ? DefaultBaitCards.Append(CardId.BurialFromADifferentDimension).ToArray() : DefaultBaitCards;
+            _ourBanishedMonsters >= Math.Max(1, BurialBaitAt) ? DefaultBaitCards.Append(CardId.BurialFromADifferentDimension).ToArray() : DefaultBaitCards;
 
         /// <summary>Gorz hold roll: hand plays plus graveyard plays (each live Vayu pair, Plaguespreader).</summary>
         protected override async Task<int> AlternativePlaysAsync()
@@ -1163,10 +1152,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Vayu
             return await base.AlternativePlaysAsync() + pairs + plague;
         }
 
-        // A Heavy Storm doesn't cost us a set Burial (Quick-Play: chained in response).
         protected override IReadOnlyCollection<int> StormProofSets { get; } = new[]
         {
-            JarOfGreed, LegacyOfYataGarasu, TrapDustshoot, CardId.BurialFromADifferentDimension
+            JarOfGreed, LegacyOfYataGarasu, TrapDustshoot
         };
 
         /// <summary>

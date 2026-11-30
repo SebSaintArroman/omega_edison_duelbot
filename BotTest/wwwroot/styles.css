@@ -1189,7 +1189,8 @@ option {
   background: linear-gradient(180deg, rgba(241, 195, 111, 0.08), rgba(241, 195, 111, 0.02));
 }
 
-.comment-form textarea {
+.comment-form textarea,
+.comment-item textarea {
   width: 100%;
   resize: vertical;
   min-height: 5.5rem;
@@ -1210,6 +1211,7 @@ option {
 }
 
 .comment-form textarea:focus,
+.comment-item textarea:focus,
 .follow-toggle input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -1297,6 +1299,11 @@ kbd {
   font-size: 0.72rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.comment-item textarea,
+.comment-actions {
+  margin-top: 0.45rem;
 }
 
 .comment-meta time {

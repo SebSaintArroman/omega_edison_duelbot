@@ -295,7 +295,7 @@ namespace BotTest.Game.AI.Search
             for (int i = 0; i < cards.Length; i++)
             {
                 var at = cards[i].CurrentCoordinates;
-                bool code = cards[i].ID == reveal.Code || SearchHost.CanonicalId(cards[i].ID) == SearchHost.CanonicalId(reveal.Code);
+                bool code = DecisionKey.Canon(cards[i].ID) == DecisionKey.Canon(reveal.Code);
                 bool place = reveal.FromHand ? at.Location == (byte)CardLocation.Hand
                     : at.Location == (byte)(reveal.Monster ? CardLocation.MonsterZone : CardLocation.SpellZone);
                 if (code && place)

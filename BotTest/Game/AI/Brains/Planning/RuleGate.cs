@@ -27,7 +27,18 @@ namespace BotTest.Game.AI.Brains
 
         public async Task<object?> GateAsync(BotState state, object data, object answer, CancellationToken ct = default)
         {
-            if (IsSearchTwin || _trackedBot is not { } bot || !SearchHost.Available || _ownTurnParity < 0 || !SearchWanted(bot))
+            if (IsSearchTwin || _trackedBot is not { } bot)
+                return null;
+            if (this is Bots.MasterDuel.Blackwing.BlackwingBotBrain && data is SelectCardData summon &&
+                Bots.MasterDuel.Blackwing.BlackwingBotBrain.ShuraVayuPick(summon) is int vayu && vayu >= 0)
+            {
+                if (answer is IList<byte> { Count: 1 } picked && picked[0] == vayu)
+                    return null;
+                bot.LogNote("card rule: Shura summons Vayu from the deck");
+                DropPlan(bot, "Shura summons Vayu");
+                return new List<byte> { (byte)vayu };
+            }
+            if (!SearchHost.Available || _ownTurnParity < 0 || !SearchWanted(bot))
                 return null;
             if (Answers(state, data) is not { Count: >= 2 } answers || KeyOf(state, data, answer, answers) is not string key)
                 return null;
@@ -111,6 +122,9 @@ namespace BotTest.Game.AI.Brains
             if (Allows(key))
             {
                 bot.LogNote($"search: rule gate: {Label(answers, key)} passes ({Had(key)})");
+                if (data is BattleCmdData battle && (battle.AttackableCards?.Length ?? 0) == 0 &&
+                    (battle.ActivableCards?.Length ?? 0) == 0)
+                    LogBreakdowns(bot, check, key, options.ToHashSet());
                 return null;
             }
             // Never offered by the line's engine at all (in any copy): not a rule's removal but a key the line

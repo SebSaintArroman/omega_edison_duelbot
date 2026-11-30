@@ -148,7 +148,7 @@ namespace BotTest.Game.AI.Brains
                 if (_trackedBot != bot || _gameField == null)
                     AttachToBot(bot);
                 (int Threats, int Answers)? coverage = null;
-                try { coverage = await AssessStrategicStateAsync(bot); }
+                try { coverage = await AssessStrategicStateAsync(bot, state == BotState.SelectIdleCmd && IsOwnTurn(header)); }
                 catch (Exception ex) { bot.LogNote($"strategic state assessment failed: {ex.Message}"); }
                 var strategicState = StrategicState;
                 string detail = (coverage is { } counts ? $" ({counts.Answers}/{counts.Threats} threats covered)" : "") +
@@ -221,7 +221,7 @@ namespace BotTest.Game.AI.Brains
             return (0, null);
         }
 
-        private async Task<(int Threats, int Answers)> AssessStrategicStateAsync(DuelBotWrapper bot)
+        private async Task<(int Threats, int Answers)> AssessStrategicStateAsync(DuelBotWrapper bot, bool canSetPrison = false)
         {
             var field = await CurrentField.GetBotField();
             var own = field.OwnSide;
@@ -238,7 +238,7 @@ namespace BotTest.Game.AI.Brains
             var tracker = IsSearchTwin ? new ThreatenedState() : _threatenedState;
             var result = tracker.Evaluate(deck, hand, monsters.Select(Convert).ToArray(),
                 spells.Select(Convert).ToArray(), enemy.Select(Convert).ToArray(),
-                field.EnemySide.Hand?.Length ?? 0, own.LifePoints, field.EnemySide.LifePoints, await StandingAsync(bot));
+                field.EnemySide.Hand?.Length ?? 0, own.LifePoints, field.EnemySide.LifePoints, await StandingAsync(bot), canSetPrison);
             _assessedStrategicState = result.State;
             return (result.Threats.Count, result.Answers);
         }
@@ -634,7 +634,7 @@ namespace BotTest.Game.AI.Brains
             }
             bool ours = start.Turn % 2 == _ownTurnParity;
             var checkpoints = _checkpoints.Select(c => c.ToReplay()).ToList();
-            var replay = TurnReplay.Prepare(start.View, ours, start.Turn, checkpoints);
+            var replay = TurnReplay.Prepare(start.View, ours, start.Turn, checkpoints, options);
             replay.Start.BlankNextDraw = !ours;
             var now = _checkpoints[^1].View;
             string rootKey = DecisionKey.Of(rootState, now, options);

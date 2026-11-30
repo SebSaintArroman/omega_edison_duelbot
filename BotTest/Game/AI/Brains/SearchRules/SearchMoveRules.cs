@@ -149,7 +149,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>The threats on their board (ThreatenedState), kept per search position so a line's history carries on.</summary>
-        public ThreatenedState.Assessment AssessThreats(DuelHost host, SideSummary own, SideSummary enemy)
+        public ThreatenedState.Assessment AssessThreats(DuelHost host, SideSummary own, SideSummary enemy, bool canSetPrison = false)
         {
             if (!enemy.Monsters.Any(card => card.FaceUp) && !own.SpellCodes.Any(card => SearchHost.Is(card.Code, BottomlessTrapHole)))
             {
@@ -160,7 +160,7 @@ namespace BotTest.Game.AI.Brains
             var history = _threatHistories.GetValue(host, _ => _view.ThreatHistory.Copy());
             return history.Evaluate(own.DeckCodes, own.HandCodes, host.StrategicCards(0, false),
                 host.StrategicCards(0, true), host.StrategicCards(1, false), enemy.Hand, own.LifePoints, enemy.LifePoints,
-                Standing(own, enemy));
+                Standing(own, enemy), canSetPrison);
         }
 
         // ------------------------------------------------------------------ main phase
@@ -208,7 +208,8 @@ namespace BotTest.Game.AI.Brains
                 bool checkRules = ourTurn && prompt.Player == 0;
                 _own = checkRules ? host?.Summary(0) : null;
                 _theirs = checkRules ? host?.Summary(1) : null;
-                _threatAssessment = host != null && _own != null && _theirs != null ? rules.AssessThreats(host, _own, _theirs) : null;
+                _threatAssessment = host != null && _own != null && _theirs != null ? rules.AssessThreats(host, _own, _theirs,
+                    (idle.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(card => SearchHost.Is(card.ID, DimensionalPrison))) : null;
                 _strategicState = rules._state == TagRules.BotStrategicState.Desperate ? rules._state : _threatAssessment?.State ?? rules._state;
                 _phase = rules.RealPhase(host);
                 _repositionable = idle.ReposableCards ?? Array.Empty<DynamicCard>();
@@ -550,8 +551,10 @@ namespace BotTest.Game.AI.Brains
         public byte? ForcedSearchPick(Prompt prompt, DuelHost host)
         {
             if (prompt.Player != 0 ||
-                prompt.Data is not SelectCardData { SelectionHint: (int)DHint.ATOHAND, Minimum: 1, Maximum: 1, SelectableCards: { } offered } ||
+                prompt.Data is not SelectCardData { SelectionHint: var hint, Minimum: 1, Maximum: 1, SelectableCards: { } offered } ||
                 host.ResolvingChainEffect is not { Player: 0, Code: var id })
+                return null;
+            if (hint != (int)DHint.ATOHAND && !(hint == (int)DHint.SPSUMMON && SearchHost.Is(id, BlackwingShuraTheBlueFlame)))
                 return null;
             var own = host.Summary(0);
             var context = new CardRuleRegistry.Context(own.DeckCodes, own.HandCodes, 0, 0, 0, false,

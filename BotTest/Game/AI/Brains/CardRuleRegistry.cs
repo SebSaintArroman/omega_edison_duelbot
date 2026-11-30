@@ -158,7 +158,7 @@ namespace BotTest.Game.AI.Brains
             .Where(rule => (rule.Tags & tag) != 0)
             .SelectMany(rule => rule.Ids).Distinct().ToArray();
 
-        private static bool HasUnconditionalTag(int id, TagRules.Tag tag) =>
+        internal static bool HasUnconditionalTag(int id, TagRules.Tag tag) =>
             ((ForCard(id)?.Tags ?? TagRules.Tag.None) & tag) != 0 ||
             CardRules.Categories.Any(category => category.TagsToDisableWhen == null &&
                 (category.Tags & tag) != 0 && category.Matches(id));

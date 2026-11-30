@@ -12,7 +12,7 @@ internal sealed class Prompt
     public required int Player { get; init; }
     public required BotState State { get; init; }
     public required byte MessageId { get; init; }
-    public required object Data { get; init; }
+    public required object Data { get; set; }
     public required Func<byte[], byte[]?> Translate { get; init; }
     public List<byte[]> Fallbacks { get; init; } = new();
     /// <summary>Answered by the simulator without asking the bot (Omega never shows these).</summary>

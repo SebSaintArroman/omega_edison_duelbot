@@ -1045,20 +1045,6 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Cards that take a monster of theirs until the End Phase: Brain Control, Mind Control, Change of Heart.</summary>
         private static readonly int[] TemporaryControlIds = { BrainControl, MindControl, ChangeOfHeart };
 
-        /// <summary>Two runs' score breakdowns of one move, combined (weighted by the lines behind each: Mcts.PartLines).</summary>
-        private static IReadOnlyDictionary<string, double>? MergeParts(IReadOnlyDictionary<string, double>? a, IReadOnlyDictionary<string, double>? b)
-        {
-            if (a == null || b == null)
-                return a ?? b;
-            double na = a.TryGetValue(Mcts.PartLines, out var x) ? x : 0, nb = b.TryGetValue(Mcts.PartLines, out var y) ? y : 0;
-            if (na + nb <= 0)
-                return a;
-            var merged = new Dictionary<string, double> { [Mcts.PartLines] = na + nb };
-            foreach (var name in a.Keys.Union(b.Keys).Where(k => k != Mcts.PartLines))
-                merged[name] = ((a.TryGetValue(name, out var p) ? p : 0) * na + (b.TryGetValue(name, out var q) ? q : 0) * nb) / (na + nb);
-            return merged;
-        }
-
         /// <summary>The breakdown's confidence intervals: this many standard errors either side (95%).</summary>
         private const double BreakdownZ = 1.96;
 
@@ -1070,37 +1056,40 @@ namespace BotTest.Game.AI.Brains
         /// named "part:: category" is a sub-row splitting that part (BoardEvaluator.SubPart); invariant numbers,
         /// card units.
         /// </summary>
-        private static void LogBreakdowns(DuelBotWrapper bot, SearchOutcome outcome, string playedKey, IReadOnlySet<string> legal)
+        private static void LogBreakdowns(DuelBotWrapper bot, SearchOutcome outcome, string playedKey, IReadOnlySet<string> legal, string? brainKey = null)
         {
             var moves = outcome.Root.Where(s => legal.Contains(s.Key) || s.Key == playedKey)
-                .OrderByDescending(s => s.Key == playedKey).ThenByDescending(s => s.Mean).ToList();
+                .OrderByDescending(s => s.Key == playedKey).ThenByDescending(s => s.Key == brainKey).ThenByDescending(s => s.Mean).ToList();
             foreach (var move in moves)
-                LogBreakdown(bot, move, outcome.Details?.TryGetValue(move.Key, out var d) == true ? d : null,
-                    outcome.ScoredLines?.TryGetValue(move.Key, out var line) == true ? line : null, move.Key == playedKey);
+            {
+                if (outcome.Continuations == null || !outcome.Continuations.TryGetValue(move.Key, out var continuations))
+                    continue;
+                for (int i = 0; i < continuations.Count; i++)
+                    LogBreakdown(bot, move.Label, continuations[i], move.Key == playedKey && i == 0);
+            }
         }
 
-        private static void LogBreakdown(DuelBotWrapper bot, RootStat move, RootDetail? detail, List<LineStepStat>? line, bool played)
+        private static void LogBreakdown(DuelBotWrapper bot, string move, ScoredContinuation continuation, bool played)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             static string Clean(string s) => s.Replace('|', '/').Replace(';', ',').Replace('=', '-').Replace('~', '-').Replace('^', ' ');
             string Num(double v) => v.ToString("0.###", inv);
-            var parts = detail?.Parts ?? new Dictionary<string, double>();
+            var parts = continuation.Parts;
             static bool IsCardChange(string name) => name.Contains(OmegaBotWrapper.Logging.ScoreBreakdown.CardChanges);
-            var rows = parts.Where(p => p.Key != Mcts.PartLines && p.Key != BoardEvaluator.LethalPart &&
+            var rows = parts.Where(p => p.Key != BoardEvaluator.LethalPart &&
                 (Math.Abs(p.Value) >= 0.005 || IsCardChange(p.Key) || p.Key is BoardEvaluator.OurBoardDelta or BoardEvaluator.TheirBoardDelta
                     or BoardEvaluator.OurAdvantageDelta or BoardEvaluator.TheirAdvantageDelta))
                 .Select(p => $"{Clean(p.Key)}={(IsCardChange(p.Key) ? p.Value.ToString("G", inv) : Num(p.Value))}");
             double lethal = parts.TryGetValue(BoardEvaluator.LethalPart, out var l) ? l : 0;
-            int lines = parts.TryGetValue(Mcts.PartLines, out var n) ? (int)n : detail?.Lines ?? 0;
-            // A rollout step (past the tree's end) has no score of its own: "rollout" as its kind, its numbers empty.
-            var steps = (line ?? new List<LineStepStat>()).Select(s => s.Rollout
-                ? string.Join('~', Clean(s.Label), s.Ours ? "us" : "them", s.TheirTurn ? "next" : "now", "", "", "0", "rollout")
-                : string.Join('~', Clean(s.Label), s.Ours ? "us" : "them", s.TheirTurn ? "next" : "now",
-                    Num(BoardEvaluator.CardUnits(s.Value)), Num(BoardEvaluator.CardUnitsErr(s.Value, BreakdownZ * s.StdErr)), s.Visits.ToString(inv), "tree"));
-            bot.LogNote(string.Join('|', "score breakdown", Clean(move.Label),
-                Num(BoardEvaluator.CardUnits(move.Mean)), lines.ToString(inv),
-                Num(detail?.LossRate ?? 0), Num(lethal), string.Join(';', rows),
-                played ? "played" : "alternative", Num(BoardEvaluator.CardUnitsErr(move.Mean, BreakdownZ * move.StdErr)), string.Join('^', steps)));
+            var steps = continuation.Steps.Select(s => string.Join('~', Clean(s.Label), s.Ours ? "us" : "them",
+                s.TheirTurn ? "next" : "now", Num(BoardEvaluator.CardUnits(s.Value)),
+                Num(BoardEvaluator.CardUnitsErr(s.Value, BreakdownZ * s.StdErr)), s.Visits.ToString(inv), "tree"));
+            bot.LogNote(string.Join('|', "score breakdown", Clean(move),
+                Num(BoardEvaluator.CardUnits(continuation.Value)), continuation.ScoredLines.ToString(inv),
+                Num(continuation.LossRate), Num(lethal), string.Join(';', rows),
+                played ? "played" : "alternative", Num(BoardEvaluator.CardUnitsErr(continuation.Value, BreakdownZ * continuation.StdErr)),
+                string.Join('^', steps), Clean(continuation.Divergence ?? ""),
+                continuation.SharedPosition ? "shared" : "branch"));
         }
 
         /// <summary>Two runs' line totals per move, combined (weighted by lines).</summary>
@@ -1119,7 +1108,7 @@ namespace BotTest.Game.AI.Brains
                 int n = x.Lines + y.Lines;
                 double W(double p, double q) => n == 0 ? 0 : (p * x.Lines + q * y.Lines) / n;
                 merged[key] = new RootDetail(n, W(x.WinRate, y.WinRate), W(x.LossRate, y.LossRate), W(x.OurLp, y.OurLp), W(x.TheirLp, y.TheirLp),
-                    W(x.OurBoard, y.OurBoard), W(x.TheirBoard, y.TheirBoard), W(x.Penalty, y.Penalty), MergeParts(x.Parts, y.Parts));
+                    W(x.OurBoard, y.OurBoard), W(x.TheirBoard, y.TheirBoard), W(x.Penalty, y.Penalty));
             }
             return merged;
         }
@@ -1349,7 +1338,7 @@ namespace BotTest.Game.AI.Brains
                 evaluator = MakeEvaluator(view);
                 // The brain's holds at this decision: what its lines pay for the moves it held back (the twin records the same at
                 // every later decision of a line).
-                rootHolds = HoldsFor(offered);
+                rootHolds = HoldsFor(offered.Append(SearchActions.SetWindowKey));
                 if (rootHolds.Count > 0)
                     bot.LogNote($"search: moves the brain's rules hold back here (a line that makes one pays the cost in the scoring): {string.Join(", ", rootHolds.Select(kv => $"{DescribeKey(kv.Key)} ({kv.Value.Rule}, {kv.Value.Cost:0.#})"))}");
                 _prepared = (turn, rootState, view, evaluator, rootHolds);

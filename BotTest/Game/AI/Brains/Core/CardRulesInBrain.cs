@@ -251,6 +251,14 @@ namespace BotTest.Game.AI.Brains
             var phase = (DuelPhase)context.Header.CurrentPhase;
             if (card.IsCode(ReturnFromTheDifferentDimension))
                 return phase != DuelPhase.Main2;
+            if (card.IsCode(CallOfTheHaunted, RaigekiBreak))
+            {
+                bool ourTurn = context.Header.CurrentPlayer == 0;
+                if (CardRules.ReactiveTrapMayActivate(card.ID, ourTurn, phase, doomed: false, opponentAttacking: false))
+                    return true;
+                return CardRules.ReactiveTrapMayActivate(card.ID, ourTurn, phase, await DoomedAsync(card, context.Header),
+                    IsBattlePhase(phase) && await CurrentField.IsBotUnderAttack());
+            }
             if (card.IsCode(GorzTheEmissaryOfDarkness))
                 return await GorzNowAsync(context, new()) != null;
             if (card.IsCode(CompulsoryEvacuationDevice) && _battleFaderSentTurn == context.Header.CurrentTurn &&
@@ -260,7 +268,8 @@ namespace BotTest.Game.AI.Brains
             if (card.IsCode(BurialFromADifferentDimension))
             {
                 var rules = new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false,
-                    IsOurTurn: IsOwnTurn(context.Header), OwnBanished: (await CurrentField.GetBotField()).OwnSide.Banish);
+                    IsOurTurn: IsOwnTurn(context.Header), IsDoomed: await DoomedAsync(card, context.Header),
+                    OwnBanished: (await CurrentField.GetBotField()).OwnSide.Banish);
                 return (CardRuleRegistry.TagsFor(card.ID, rules) & TagRules.Tag.DoNotActivate) == 0;
             }
             if (!card.IsCode(SkillSuccessor) || phase is DuelPhase.Damage or DuelPhase.DamageCal)

@@ -1,4 +1,8 @@
 Key,Vayu@Base,Vayu@Threatened,Vayu@Desperate,Vayu@Pressuring,Vayu@Conservative,MachinaControl@Base,MachinaControl@Threatened,MachinaControl@Desperate,MachinaControl@Pressuring,MachinaControl@Conservative,HeroFrog@Base,HeroFrog@Threatened,HeroFrog@Desperate,HeroFrog@Pressuring,HeroFrog@Conservative,Blackwing@Base,Blackwing@Threatened,Blackwing@Desperate,Blackwing@Pressuring,Blackwing@Conservative,BlackwingHybrid@Base,BlackwingHybrid@Threatened,BlackwingHybrid@Desperate,BlackwingHybrid@Pressuring,BlackwingHybrid@Conservative,GladiatorControl@Base,GladiatorControl@Threatened,GladiatorControl@Desperate,GladiatorControl@Pressuring,GladiatorControl@Conservative,MachinaJinzo@Base,MachinaJinzo@Threatened,MachinaJinzo@Desperate,MachinaJinzo@Pressuring,MachinaJinzo@Conservative
+BlackwingBotBrain.HoldCost.blackwing.develop-shura-before-setting,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
+BlackwingBotBrain.HoldCost.blackwing.save-brain-control-for-sirocco,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
+BlackwingBotBrain.Rule.blackwing.develop-shura-before-setting,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+BlackwingBotBrain.Rule.blackwing.save-brain-control-for-sirocco,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Strategy.BurialBaitAt,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
 BlackwingBotBrain.Strategy.BurialRankNecro,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
 BlackwingBotBrain.Strategy.BurialRankNecroSecond,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5
@@ -42,7 +46,7 @@ BlackwingBotBrain.HoldCost.blackwing.hybrid-setup-first,1.5,1.5,1.5,1.5,1.5,1.5,
 BlackwingBotBrain.HoldCost.blackwing.icarus-end-phase,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.icarus-free-tribute,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.icarus-push,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
-BlackwingBotBrain.HoldCost.blackwing.icarus-set-needs-wing,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
+BlackwingBotBrain.HoldCost.blackwing.icarus-one-set,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.icarus-waits-for-their-turn,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
 BlackwingBotBrain.HoldCost.blackwing.kalut-boost,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.kalut-stays-in-hand,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
@@ -54,7 +58,6 @@ BlackwingBotBrain.HoldCost.blackwing.no-pointless-summon,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.no-summon-with-whirlwind-in-hand,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
 BlackwingBotBrain.HoldCost.blackwing.plague-synchro,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.recursion-for-vayu,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
-BlackwingBotBrain.HoldCost.blackwing.shura-takes-vayu,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.sirocco-boost,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.sirocco-boost-into-honest,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 BlackwingBotBrain.HoldCost.blackwing.sirocco-boost-pointless,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
@@ -96,7 +99,7 @@ BlackwingBotBrain.Rule.blackwing.hybrid-setup-first,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
 BlackwingBotBrain.Rule.blackwing.icarus-end-phase,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.icarus-free-tribute,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.icarus-push,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
-BlackwingBotBrain.Rule.blackwing.icarus-set-needs-wing,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+BlackwingBotBrain.Rule.blackwing.icarus-one-set,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.icarus-waits-for-their-turn,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.kalut-boost,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.kalut-stays-in-hand,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
@@ -108,7 +111,6 @@ BlackwingBotBrain.Rule.blackwing.no-pointless-summon,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.no-summon-with-whirlwind-in-hand,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.plague-synchro,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.recursion-for-vayu,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
-BlackwingBotBrain.Rule.blackwing.shura-takes-vayu,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.sirocco-boost,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.sirocco-boost-into-honest,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 BlackwingBotBrain.Rule.blackwing.sirocco-boost-pointless,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
@@ -250,6 +252,7 @@ BoardEvaluator.BoardEvaluation.ExtraDeckAttackerChance,0.3,0.3,0.3,0.3,0.3,0.3,0
 BoardEvaluator.BoardEvaluation.ExtraThreatPerExplosiveness,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5
 BoardEvaluator.BoardEvaluation.FaceUpSpellBase,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3
 BoardEvaluator.BoardEvaluation.FieldEffectWeight,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25
+BoardEvaluator.BoardEvaluation.BattleRecruitmentFieldBonus,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5
 BoardEvaluator.BoardEvaluation.GenericAttackerAtk.000,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400,1400
 BoardEvaluator.BoardEvaluation.GenericAttackerAtk.001,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600,1600
 BoardEvaluator.BoardEvaluation.GenericAttackerAtk.002,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800,1800
@@ -853,6 +856,7 @@ EffectEvaluator.CardEvaluation.BanishRecursionBonus,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
 EffectEvaluator.CardEvaluation.BlockedBattleTriggerFactor,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5
 EffectEvaluator.CardEvaluation.Effect.banishes,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5
 EffectEvaluator.CardEvaluation.Effect.bounces,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+EffectEvaluator.CardEvaluation.BattleRecruitmentBonus,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
 EffectEvaluator.CardEvaluation.Effect.card.68366996,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
 EffectEvaluator.CardEvaluation.Effect.card.82199284,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
 EffectEvaluator.CardEvaluation.Effect.destroys,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
@@ -882,6 +886,8 @@ EffectEvaluator.CardEvaluation.RepeatableSummonBonus,1.5,1.5,1.5,1.5,1.5,1.5,1.5
 EffectEvaluator.CardEvaluation.ReviveTargetShare,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5
 EffectEvaluator.CardEvaluation.SelfSummonValue,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25
 EffectEvaluator.CardEvaluation.TunerValue,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5
+GladiatorBeastsBotBrain.HoldCost.glads.develop-with-skill-successor,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3
+GladiatorBeastsBotBrain.Rule.glads.develop-with-skill-successor,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
 GladiatorBeastsBotBrain.Strategy.FlipThreatChance,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25,0.25
 GladiatorBeastsBotBrain.Strategy.GladBodyBase,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6,0.6
 GladiatorBeastsBotBrain.Strategy.GladBodyPerThousand,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8,0.8

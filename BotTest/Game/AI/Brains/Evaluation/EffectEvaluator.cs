@@ -75,7 +75,6 @@ namespace BotTest.Game.AI.Brains
         private static readonly Dictionary<int, (Tuned<double> Bonus, string Why)> KnownCardAdjustments = new()
         {
             [MistValleyFalcon] = (V("card.82199284", 4), "Mist Valley Falcon: its 'return a card to attack' recycles their own cards' effects, a strong positive"),
-            [FlamvellFiredog] = (V("card.23297235", 5), "Flamvell Firedog: recruits a FIRE monster after destroying a monster by battle, enabling a Main Phase 2 Synchro"),
             [GeminiSoldier] = (V("card.68366996", 5), "Gemini Soldier: survives a battle once per turn and summons a monster from the deck: an incredibly powerful effect on a 500 body")
         };
 
@@ -112,6 +111,21 @@ namespace BotTest.Game.AI.Brains
         private static readonly Regex OwnEffectThisTurnCondition = R(@"if the previous effect was applied this turn|tributed by (its own|this card's) effect");
         // A Special Summon of some other card ("Special Summon 1 ...", "Special Summon that monster"), not just this card / "it".
         private static readonly Regex SummonsAnother = R(@"special summon (?!this card\b|it\b)");
+
+        // The monster wins the battle and brings out a second monster. Keep the summon in the
+        // same sentence as its trigger so unrelated summon effects do not qualify.
+        private static readonly Regex BattleRecruitment = R(
+            @"(?:\bthis card destroys? [^.:;]*\bmonsters? by battle\b|\bmonsters? (?:is|are) destroyed by battle (?:with|by) this card\b)" +
+            @"[^.]*?\bspecial summon\s+(?!this card\b)");
+
+        [Tunable("Additional effect points for Special Summoning another monster after destroying a monster by battle.")]
+        public static readonly Tuned<double> BattleRecruitmentBonus = new(5);
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> BattleRecruiters = new();
+
+        internal static bool IsBattleRecruiter(int code) => code > 0 && Search.SearchHost.Available &&
+            BattleRecruiters.GetOrAdd(code, id => Search.SearchHost.Cards.Get(id) is { } card &&
+                (card.Type & (int)CardType.Monster) != 0 && BattleRecruitment.IsMatch(card.Text ?? ""));
         // A union monster's equip / unequip sentence.
         private static readonly Regex UnionUnequip = R(@"unequip this card");
 
@@ -156,6 +170,17 @@ namespace BotTest.Game.AI.Brains
         private static Regex SentenceWith(Regex rule) => Sentences.GetOrAdd(rule, r => R($@"[^.]*(?:{r})[^.]*"));
         // Triggers only when the opponent destroys it (floaters like Giant Rat): the opponent can usually just not.
         private static readonly Regex OnDestroyedTrigger = R(@"(destroyed|sent (from the field )?to the (graveyard|gy))");
+        private static readonly Regex BattleLossPayoff = R(
+            @"^\s*flip:|\b(?:if|when)\s+this card (?:is|was) (?:destroyed\b|sent (?:from the field )?to the (?:graveyard|gy)\b)");
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> BattleLossPayoffs = new();
+
+        internal static bool HasBattleLossPayoff(int code) => code > 0 && Search.SearchHost.Available &&
+            BattleLossPayoffs.GetOrAdd(code, id =>
+            {
+                var card = Search.SearchHost.Cards.Get(id) ?? Search.SearchHost.Cards.Get(Search.SearchHost.CanonicalId(id));
+                return card is { Text: { } text } && BattleLossPayoff.IsMatch(text);
+            });
+
         // Triggers when it deals battle damage / attacks directly (e.g. X-Saber Airbellum's discard).
         private static readonly Regex OnBattleDamageTrigger = R(@"inflicts? (battle )?damage|direct attack");
 
@@ -416,6 +441,13 @@ namespace BotTest.Game.AI.Brains
                     reasons.Add($"x{AllRemovalFactor} (all of them)");
                 }
                 score += value;
+            }
+
+            if (!pressureOnly && !inGrave && (card.Type & (int)CardType.Monster) != 0 && BattleRecruitment.IsMatch(text))
+            {
+                double bonus = BattleRecruitmentBonus;
+                score += bonus;
+                reasons.Add($"+{bonus:0.##} (recruits after destroying a monster by battle)");
             }
 
             // From the graveyard, two things no rule above covers: getting this card back to the hand (Indomitable

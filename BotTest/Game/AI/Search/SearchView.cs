@@ -126,6 +126,7 @@ namespace BotTest.Game.AI.Search
         public bool LylaEffectUsed { get; set; }
 
         /// <summary>Cards drawn from our deck into the hand when a line starts (a projected next turn whose draw we don't know).</summary>
+        public bool ColdWaveActive { get; set; }
         public int DrawsAtStart { get; set; }
 
         /// <summary>What our real turn has done so far, for the line penalties (see TurnRecord).</summary>
@@ -210,7 +211,7 @@ namespace BotTest.Game.AI.Search
                 StrategicState = StrategicState,
                 ThreatHistory = ThreatHistory.Copy(),
                 OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
-                DrawsAtStart = DrawsAtStart, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
+                ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
                 LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected,
             };
             v.EnemyKnownExtra.AddRange(EnemyKnownExtra);
@@ -282,6 +283,7 @@ namespace BotTest.Game.AI.Search
             v.NormalSummonUsed = v.EnemyNormalSummonUsed = v.BattlePhaseDone = v.InBattlePhase = v.FirstTurnOfDuel = false;
             v.Record = TurnRecord.Empty;
             v.RealTurn = RealTurn + 1;
+            v.ColdWaveActive = false;
             v.OnlyAttackerZone = -1;
             v.ReturnBorrowed();
             v.DrawsAtStart = v.OwnDeck.Count > 0 ? 1 : 0;
@@ -304,6 +306,7 @@ namespace BotTest.Game.AI.Search
             v.NormalSummonUsed = v.EnemyNormalSummonUsed = v.BattlePhaseDone = v.InBattlePhase = v.FirstTurnOfDuel = false;
             v.Record = TurnRecord.Empty;
             v.RealTurn = RealTurn + 1;
+            v.ColdWaveActive = false;
             v.OnlyAttackerZone = -1;
             v.ReturnBorrowed();
             return v;
@@ -361,6 +364,7 @@ namespace BotTest.Game.AI.Search
             position.LifePoints[1] = LifePoints[1];
             position.NormalSummonUsed = NormalSummonUsed;
             position.BattlePhaseDone = BattlePhaseDone;
+            position.ColdWaveActive = ColdWaveActive;
             position.ForcedDraws.AddRange(ForcedDraws);
             position.RandomPicks.AddRange(RandomPicks);
             position.SkipTurns = SkipTurns;

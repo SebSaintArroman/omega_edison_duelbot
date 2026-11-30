@@ -45,10 +45,7 @@ namespace BotTest.Game.AI.Search
     /// won or lost outright, LP and board value (card units) on each side, and the cost paid for going against the
     /// brain's rules.
     /// </summary>
-    /// <param name="Parts">The score breakdown, averaged over the lines (card units, against the decision's
-    /// position). BoardEvaluator.LethalPart is the average lethal exposure, a chance.</param>
-    internal sealed record RootDetail(int Lines, double WinRate, double LossRate, double OurLp, double TheirLp, double OurBoard, double TheirBoard, double Penalty,
-        IReadOnlyDictionary<string, double>? Parts = null)
+    internal sealed record RootDetail(int Lines, double WinRate, double LossRate, double OurLp, double TheirLp, double OurBoard, double TheirBoard, double Penalty)
     {
         public string Describe() =>
             $"won {WinRate:P0}, lost {LossRate:P0} of {Lines} lines; at the end LP {OurLp:0} vs {TheirLp:0}, board {OurBoard:0.0} vs {TheirBoard:0.0} card units" +
@@ -62,6 +59,9 @@ namespace BotTest.Game.AI.Search
     /// <param name="TheirTurn">The step comes after our turn ended (on their turn).</param>
     /// <param name="Rollout">Past the tree's end: the brain's own play in the line that made the last tree step (no score of its own).</param>
     internal sealed record LineStepStat(string Label, bool Ours, bool TheirTurn, int Visits, double Value, double StdErr, bool Rollout = false);
+
+    internal sealed record ScoredContinuation(double Value, double StdErr, int ScoredLines, double LossRate,
+        IReadOnlyDictionary<string, double> Parts, List<LineStepStat> Steps, string? Divergence, bool SharedPosition);
 
     internal sealed record SearchOutcome(List<RootStat> Root, int Iterations, int Failures, TimeSpan Elapsed, string? FirstFailure,
         /// <summary>The best line's next own pick after the root choice (e.g. the attack target), or null.</summary>
@@ -93,9 +93,8 @@ namespace BotTest.Game.AI.Search
         IReadOnlyDictionary<string, RootDetail>? Details = null,
         /// <summary>Pairs of root moves whose best lines reach the same position within our turn (transpositions: another order of the same play).</summary>
         IReadOnlyList<(string A, string B)>? Transposed = null,
-        /// <summary>Per root choice (all of them): its best line through the tree, every step with its score and
-        /// uncertainty (the log's breakdown).</summary>
-        IReadOnlyDictionary<string, List<LineStepStat>>? ScoredLines = null)
+        /// <summary>Per root choice: the branch used for its score, then other statistically close continuations.</summary>
+        IReadOnlyDictionary<string, List<ScoredContinuation>>? Continuations = null)
     {
         public TimeSpan ReportElapsed { get; init; }
 
@@ -184,6 +183,28 @@ namespace BotTest.Game.AI.Search
 
         public int Visits;
         public double Total;
+        internal int ScoredLines, LostLines;
+        internal Dictionary<string, double>? ScoreParts;
+        internal bool SharedPosition;
+
+        // A leaf usually has a single sample. Share the completed rollout's immutable parts until a second
+        // sample arrives, then accumulate in a dictionary owned by this node.
+        internal void AddScoreParts(Dictionary<string, double>? parts, int scored, int lost)
+        {
+            LostLines += lost;
+            if (parts == null || scored == 0)
+                return;
+            if (ScoredLines == 0)
+                ScoreParts = scored == 1 ? parts : new(parts);
+            else
+            {
+                if (ScoredLines == 1)
+                    ScoreParts = new(ScoreParts!);
+                foreach (var (name, value) in parts)
+                    ScoreParts![name] = ScoreParts.GetValueOrDefault(name) + value;
+            }
+            ScoredLines += scored;
+        }
         /// <summary>Times this node was a legal answer when its parent was visited (ISMCTS availability).</summary>
         public int Available;
         /// <summary>The kind of decision this node's children answer.</summary>
@@ -213,9 +234,6 @@ namespace BotTest.Game.AI.Search
         public MctsNode? Origin;
         /// <summary>Its parent's visits when it was created: Available over the parent's visits since then is how often its answer was on offer.</summary>
         public int ParentVisitsAtCreation;
-        /// <summary>Our moves after this node to the end of our turn, as the first line that created it played them
-        /// outside the tree (the rollout): the log's best line goes on with them where the tree ends.</summary>
-        public List<string>? RolloutTail;
         public double Mean => Visits == 0 ? 0 : Total / Visits;
 
         /// <summary> Forgets the line counts and scores of this node and everything below it, keeping the moves,
@@ -237,6 +255,7 @@ namespace BotTest.Game.AI.Search
                 {
                     (node.Visits, node.Total, node.SumSq, node.Available, node.ParentVisitsAtCreation) = (0, 0, 0, 0, 0);
                     (node.CachedScore, node.ScoreCachedAt) = (0, -1);
+                    (node.ScoredLines, node.LostLines, node.ScoreParts, node.SharedPosition) = (0, 0, null, false);
                     foreach (var child in node.Children.Values)
                         stack.Push(child);
                 }
@@ -257,7 +276,7 @@ namespace BotTest.Game.AI.Search
         /// theirs and where nothing is explored enough, the plain average. The plain average punished every move
         /// with choices after it.
         /// </summary>
-        public double LineValue(int minVisits) => LineValue(minVisits, new Dictionary<MctsNode, double>(ReferenceEqualityComparer.Instance));
+        public double LineValue(int minVisits) => LineValue(minVisits, new(), null);
 
         /// <summary>
         /// While none of our follow-up choices here has its LineValueVisits yet (so the score is still the plain average over all of them,
@@ -278,55 +297,45 @@ namespace BotTest.Game.AI.Search
         // Memoised: transpositions make the tree a graph (two orders of the same play share a subtree), so an
         // unmemoised walk revisits shared subtrees once per path, which blew up on a board with four set cards. A
         // node met again while its own value is being worked out answers its mean.
-        private double LineValue(int minVisits, Dictionary<MctsNode, double> memo)
+        internal List<KeyValuePair<string, MctsNode>> ScoringChildren(int minVisits)
+        {
+            lock (Lock)
+            {
+                if (ChildPlayer != 0)
+                    return new();
+                var available = Children.Where(kv =>
+                    kv.Value.Available >= Mcts.LineValueAvailableShare * Math.Max(1, Visits - kv.Value.ParentVisitsAtCreation)).ToList();
+                var explored = available.Where(kv => kv.Value.Visits >= minVisits).ToList();
+                return explored.Count > 0 ? explored : available.Where(kv => kv.Value.Visits >= Mcts.UnexploredMinVisits).ToList();
+            }
+        }
+
+        internal double LineValue(int minVisits, Dictionary<MctsNode, double> memo, Dictionary<MctsNode, KeyValuePair<string, MctsNode>>? source)
         {
             if (memo.TryGetValue(this, out double known))
                 return known;
-            memo[this] = Mean;
-            List<MctsNode> explored;
-            lock (Lock)
+            double best = memo[this] = Mean;
+            var tried = ScoringChildren(minVisits);
+            bool explored = tried.Any(kv => kv.Value.Visits >= minVisits);
+            KeyValuePair<string, MctsNode>? choice = null;
+            foreach (var child in tried)
             {
-                if (ChildPlayer != 0 || Children.Count == 0)
-                    return Mean;
-                // Only answers on offer nearly every time a line got here (LineValueAvailableShare): one that
-                // exists only after a lucky draw (Jar of Greed drawing Future Fusion) isn't ours to choose, and
-                // taking the best of those read every draw as the best one.
-                explored = Children.Values.Where(c => c.Visits >= minVisits &&
-                    c.Available >= Mcts.LineValueAvailableShare * Math.Max(1, Visits - c.ParentVisitsAtCreation)).ToList();
+                double value = child.Value.LineValue(minVisits, memo, source) - Mcts.UnexploredErrors * child.Value.StdErr;
+                if (!explored && !(value >= 0 && value <= 1))
+                    continue;
+                if (value > best)
+                    choice = child;
+                best = Math.Max(best, value);
             }
-            if (explored.Count == 0)
-            {
-                // None has its lines yet: the plain average would count every stupid branch our side of the lines
-                // tried deep down. Read it through the best follow-up with a few lines instead, one standard error
-                // down for its luck, never below the average.
-                List<MctsNode> tried;
-                lock (Lock)
-                    tried = Children.Values.Where(c => c.Visits >= Mcts.UnexploredMinVisits &&
-                        c.Available >= Mcts.LineValueAvailableShare * Math.Max(1, Visits - c.ParentVisitsAtCreation)).ToList();
-                double floor = Mean;
-                foreach (var child in tried)
-                {
-                    double v = child.LineValue(minVisits, memo) - Mcts.UnexploredErrors * child.StdErr;
-                    if (v >= 0 && v <= 1 && v > floor)
-                        floor = v;
-                }
-                memo[this] = floor;
-                return floor;
-            }
-            // Each follow-up one standard error down for its luck before taking the best, as with the unexplored
-            // ones above, never below the average: the best of many thin follow-ups is mostly the luckiest one.
-            double best = double.NegativeInfinity;
-            foreach (var child in explored)
-                best = Math.Max(best, child.LineValue(minVisits, memo) - Mcts.UnexploredErrors * child.StdErr);
-            best = Math.Max(best, Mean);
-            // Scores are 0-1: anything else is a damaged node (counted for the bench), not a line worth playing.
             if (best < 0 || best > 1 || double.IsNaN(best))
             {
                 Interlocked.Increment(ref Mcts.DamagedNodes);
                 best = Mean;
+                choice = null;
             }
-            memo[this] = best;
-            return best;
+            if (choice is { } selected && source != null)
+                source[this] = selected;
+            return memo[this] = best;
         }
     }
 
@@ -951,20 +960,12 @@ namespace BotTest.Game.AI.Search
                 {
                     var d = kv.Value;
                     double n = d.Lines;
-                    // Averaged over the lines that didn't lose (PartLines keeps their count).
-                    var parts = _parts.TryGetValue(kv.Key, out var sums) && sums.TryGetValue(PartLines, out var scored) && scored > 0
-                        ? sums.ToDictionary(p => p.Key, p => p.Key == PartLines ? p.Value : p.Value / scored) : null;
-                    return new RootDetail(d.Lines, d.Wins / n, d.Losses / n, d.OurLp / n, d.TheirLp / n, d.OurBoard / n, d.TheirBoard / n, d.Penalty / n, parts);
+                    return new RootDetail(d.Lines, d.Wins / n, d.Losses / n, d.OurLp / n, d.TheirLp / n, d.OurBoard / n, d.TheirBoard / n, d.Penalty / n);
                 });
         }
 
         // Per root key, this search's line totals (see RootDetail).
         private readonly Dictionary<string, (int Lines, int Wins, int Losses, double OurLp, double TheirLp, double OurBoard, double TheirBoard, double Penalty)> _details = new();
-        // Per root key, the score breakdown's parts summed over its lines that didn't lose (under _details' lock).
-        private readonly Dictionary<string, Dictionary<string, double>> _parts = new();
-        /// <summary>The breakdown's count of lines behind its parts (not a part).</summary>
-        internal const string PartLines = "~lines";
-
         private sealed record LineStart(SideSummary Ours, SideSummary Theirs, CardPiles OurPiles, CardPiles TheirPiles,
             BoardEvaluator.AdvantageCounts Advantage, int OpponentNormalDraws, bool Pressuring,
             IReadOnlyDictionary<string, double> Parts, double Center);
@@ -1083,7 +1084,7 @@ namespace BotTest.Game.AI.Search
             return new SearchOutcome(stats, iterations, failures, elapsed, firstFailure, followUp, _mismatch, Plans(stats), _traces.ToList(),
                 rootVisits, _maxDepth, BestLine(), rootHolds, _start.PriorKey,
                 stats.Take(5).ToDictionary(s => s.Key, s => BestLine(s.Key)), followUps, Details(), Transposed(stats),
-                stats.ToDictionary(s => s.Key, s => ScoredLine(s.Key)))
+                stats.ToDictionary(s => s.Key, s => ScoredContinuations(s, rootNodes[s.Key])))
             {
                 RootArrivals = rootArrivals,
                 RootMissing = rootMissing,
@@ -1143,76 +1144,74 @@ namespace BotTest.Game.AI.Search
             }
         }
 
-        /// <summary>
-        /// A root move's best line through the tree with each step's score (for the log's breakdown): our answers by the best score,
-        /// theirs by the most lines (as StepAt), on past the end of our turn into theirs while the tree has explored answers. Passes are
-        /// walked past, not shown.
-        /// </summary>
-        private List<LineStepStat> ScoredLine(string firstKey)
+        private List<ScoredContinuation> ScoredContinuations(RootStat move, MctsNode root)
         {
-            // To the end of our turn: every tree step with lines behind it (the settled pick where one has
-            // MinPlanVisits, else the most-visited answer), then, where the tree ends, the brain's own play to the
-            // turn's end in the line that made the last tree step (its RolloutTail).
-            var steps = new List<LineStepStat>();
-            var seen = new HashSet<MctsNode>(ReferenceEqualityComparer.Instance);
-            var node = _start;
-            bool turnOver = false;
-            for (int guard = 0; guard < 80; guard++)
+            var values = new Dictionary<MctsNode, double>();
+            var sources = new Dictionary<MctsNode, KeyValuePair<string, MctsNode>>();
+            double Value(MctsNode node) => node.LineValue(LineValueVisits, values, sources);
+            Value(root);
+            var branches = new List<(MctsNode Parent, KeyValuePair<string, MctsNode> Child, double Value, string Label)>();
+
+            ScoredContinuation Build(double score, MctsNode? split = null, KeyValuePair<string, MctsNode> alternative = default, string? divergence = null)
             {
-                KeyValuePair<string, MctsNode> next;
-                string label;
-                int player;
+                var steps = new List<LineStepStat> { new($"[{State}] {move.Label}", true, false, root.Visits, score, root.StdErr) };
+                var visited = new HashSet<MctsNode> { root };
+                var node = root;
+                double upstreamDiscount = 0;
+                while (true)
+                {
+                    var choice = node == split ? alternative : sources.GetValueOrDefault(node);
+                    if (split == null)
+                    {
+                        foreach (var child in node.ScoringChildren(LineValueVisits))
+                        {
+                            if (child.Key == choice.Key || !IsMove(child.Key))
+                                continue;
+                            double candidate = Value(child.Value) - UnexploredErrors * child.Value.StdErr - upstreamDiscount;
+                            if (candidate >= 0 && candidate <= 1)
+                                branches.Add((node, child, candidate, node.LabelOf(child.Key, child.Value)));
+                        }
+                    }
+                    if (choice.Value == null || !visited.Add(choice.Value))
+                        break;
+                    double discount = UnexploredErrors * choice.Value.StdErr;
+                    double nextValue = Value(choice.Value) - discount;
+                    upstreamDiscount += discount;
+                    if (IsMove(choice.Key))
+                        steps.Add(new($"[{State}] {node.LabelOf(choice.Key, choice.Value)}", true, false,
+                            choice.Value.Visits, nextValue, choice.Value.StdErr));
+                    node = choice.Value;
+                }
                 lock (node.Lock)
                 {
-                    if (node.Children.Count == 0)
-                        break;
-                    if (guard == 0)
+                    var parts = node.ScoreParts?.ToDictionary(part => part.Key, part => part.Value / node.ScoredLines) ?? new();
+                    if (node.ScoredLines + node.LostLines > 0)
                     {
-                        if (!node.Children.TryGetValue(firstKey, out var first))
-                            break;
-                        next = new KeyValuePair<string, MctsNode>(firstKey, first);
+                        // The search averages its bounded scores, then converts the mean back to card units.
+                        // The gameplay rows average raw evaluator parts of surviving rollouts.
+                        double sampledScore = BoardEvaluator.CardUnits(node.Mean);
+                        double rawParts = parts.Where(p => !p.Key.Contains(BoardEvaluator.SubPart) &&
+                            p.Key != BoardEvaluator.LethalPart).Sum(p => p.Value);
+                        if (Math.Abs(sampledScore - rawParts) >= 0.005)
+                            parts["Rollout averaging and terminal outcomes"] = sampledScore - rawParts;
+                        if (upstreamDiscount > 0)
+                            parts["Search confidence adjustment"] = BoardEvaluator.CardUnits(score) - sampledScore;
                     }
-                    else if (StepAt(node, ours: node.ChildPlayer == 0) is { } step)
-                        next = step;
-                    else if (node.Children.Where(kv => IsMove(kv.Key) && kv.Value.Visits > 0)
-                                 .OrderByDescending(kv => kv.Value.Visits).ThenByDescending(kv => kv.Value.Mean).FirstOrDefault() is { Value: not null } thin)
-                        next = thin;
-                    else
-                        break;
-                    player = node.ChildPlayer;
-                    label = node.LabelOf(next.Key, next.Value);
-                }
-                var child = next.Value;
-                if (!seen.Add(child))
-                    break;
-                if (next.Key != "pass")
-                {
-                    int visits;
-                    double err;
-                    lock (child.Lock)
-                    {
-                        visits = child.Visits;
-                        err = child.StdErr;
-                    }
-                    steps.Add(new LineStepStat(player == 0 ? $"[{State}] {label}" : label,
-                        player == 0, false, visits, child.LineValue(LineValueVisits), err));
-                }
-                node = child;
-                if (player == 0 && next.Key == "end")
-                {
-                    turnOver = true;
-                    break;
+                    return new(score, node.StdErr, node.ScoredLines, (double)node.LostLines / Math.Max(1, node.ScoredLines + node.LostLines),
+                        parts, steps, divergence, node.SharedPosition);
                 }
             }
-            if (!turnOver && node != _start)
+
+            var primary = Build(move.Mean);
+            var result = new List<ScoredContinuation> { primary };
+            foreach (var branch in branches.OrderByDescending(b => b.Value))
             {
-                List<string>? rest;
-                lock (node.Lock)
-                    rest = node.RolloutTail?.ToList();
-                foreach (var label in rest ?? new List<string>())
-                    steps.Add(new LineStepStat($"[{State}] {label}", true, false, 0, double.NaN, double.NaN, Rollout: true));
+                var alternative = Build(branch.Value, branch.Parent, branch.Child, branch.Label);
+                double uncertainty = 1.96 * Math.Sqrt(primary.StdErr * primary.StdErr + alternative.StdErr * alternative.StdErr);
+                if (primary.Value - alternative.Value <= uncertainty)
+                    result.Add(alternative);
             }
-            return steps;
+            return result;
         }
 
         private void AttachBrain(SearchBrain? brain, DuelHost host)
@@ -1232,6 +1231,11 @@ namespace BotTest.Game.AI.Search
         {
             long start = Stopwatch.GetTimestamp();
             var position = _view.Determinize(rng);
+            // The pre-action anchor can already carry the live normal-summon marker.
+            if (Replay?.Ours.FirstOrDefault() is { State: BotState.SelectIdleCmd, Key: var firstMove } &&
+                (firstMove.StartsWith($"{(int)MainAction.Summon}:", StringComparison.Ordinal) ||
+                 firstMove.StartsWith($"{(int)MainAction.SetMonster}:", StringComparison.Ordinal)))
+                position.NormalSummonUsed = false;
             SearchTimings.Add(ref SearchTimings.Cards, position.Cards.Count);
             long dealt = Stopwatch.GetTimestamp();
             var lua = position.ToLua(_view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags,
@@ -1302,9 +1306,6 @@ namespace BotTest.Game.AI.Search
                 namedPenalty += cost;
                 lineParts[name] = (lineParts.TryGetValue(name, out var had) ? had : 0) - cost;
             }
-            // The node this line created (the tree's new leaf) and our moves after it to the end of our turn (its RolloutTail).
-            MctsNode? tailNode = null;
-            List<string>? tail = null;
             int lastTurn = 0, depth = 0;
             string? lastKey = null; // the answer that led into the current node (for transpositions)
             bool attacked = false;
@@ -1357,11 +1358,6 @@ namespace BotTest.Game.AI.Search
                     OptionsFor(p, host.TurnPlayer == 0, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone()) is { Count: > 0 } traceOptions &&
                     MatchOption(traceOptions, packet, p.State) is { MandatoryReason: { } reason } required)
                     trace.Add($"  mandatory action: {required.Label} ({reason})");
-                // Outside the tree, our moves to the end of our turn: the new leaf's rollout tail (for the log's line).
-                if (tail != null && !inTree && rootReached && p.Player == 0 && host.Turn == SearchTurn && tail.Count < 60 &&
-                    (knownOptions ?? OptionsFor(p, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone())) is { Count: > 0 } offered &&
-                    MatchOption(offered, packet, p.State) is { Key: not "pass" } taken)
-                    tail.Add(taken.Label);
                 if (rootReached && p.Player == 0 && host.Turn == SearchTurn)
                 {
                     if (p.Data is IdleCmdData && !host.SearchNormalSummonOrSetUsed &&
@@ -1413,6 +1409,7 @@ namespace BotTest.Game.AI.Search
             int OurCards() => host.Summary(0).HandCodes.Count(code => code != SearchView.InertCard) +
                 host.CountIn(0, SearchPosition.LocMZone) + host.CountIn(0, SearchPosition.LocSZone);
             int ourCardsAtRoot = -1; // a won line's cards spent
+            bool? openingSetAvailable = null;
             var main2Codes = new List<int>(_view.Main2Summoned); // our Main Phase 2 summons (the real turn's, then the line's)
             IReadOnlyCollection<int> activatedInTurn = Array.Empty<int>(); // as our turn ended: the cards we activated in it
             bool lylaEffectUsed = false; // as our turn ended: Lyla's Main Phase destroy used in it (the line's, or the real turn's before a direct rebuild)
@@ -1500,6 +1497,22 @@ namespace BotTest.Game.AI.Search
                         lastTracedStrategicState = strategicState;
                     }
                     progress.Record(host.Turn, host.Phase, prompt, prompts);
+                    if (_view.FirstTurnOfDuel && host.Turn == SearchTurn && host.TurnPlayer == 0 &&
+                        prompt.Player == 0 && prompt.Data is IdleCmdData opening && !host.SearchNormalSummonOrSetUsed)
+                    {
+                        var candidates = (opening.MonsterSetableCards ?? Array.Empty<DynamicCard>())
+                            .Where(card => card.ActionIndex is { Length: > (int)MainAction.SetMonster } &&
+                                !CardRuleRegistry.NeverSets(card) && _evaluator.BenefitsFromBeingSet(card.ID) &&
+                                (MayChoose?.Invoke(card.ID, MainAction.SetMonster) ?? true)).ToList();
+                        openingSetAvailable = false;
+                        if (candidates.Count > 0)
+                        {
+                            var rules = MoveRules.ForMain(prompt, opening, true, host, setWindowChosen, allowSetsBeforePlays: true);
+                            var blocked = brain?.BlockedIdleMoves(prompt, opening);
+                            openingSetAvailable = candidates.Any(card => rules.Allowed(card.ID, MainAction.SetMonster) &&
+                                blocked?.Contains((MainAction.SetMonster, card.ActionIndex[(int)MainAction.SetMonster])) != true);
+                        }
+                    }
                     // Chance (a coin, a die, a random selection) during our turn, while the line is still in the tree: what came
                     // up couldn't be known, so the decision after it is re-planned (marked on the node it happened under).
                     if (host.RandomEvents != randomSeen)
@@ -1559,6 +1572,8 @@ namespace BotTest.Game.AI.Search
                             Answer(host, prompt, replayed!);
                             continue;
                         }
+                        if (prompt.Data is BattleCmdData recordedBattle)
+                            prompt.Data = RecordedBattleOptions(recordedBattle);
                         rootReached = true;
                         if (prompt.Data is SelectChainData attackChain && host.Attacking && !host.InDamageStep &&
                             FromTurnStart is { } replayAtAttack && replayAtAttack.Checkpoints[^1].View.AttackInProgress != null)
@@ -1618,6 +1633,11 @@ namespace BotTest.Game.AI.Search
                                     var step = replay.Ours[replayNext];
                                     if (SameKind(prompt.State, step.State) && ReplayKeys.Packet(prompt.Data, step) is { } replayed)
                                     {
+                                        // This anchor is rebuilt with Omega's live zones. Replay the attack it
+                                        // executed, even if the recorded packet named another attacker.
+                                        if (prompt.Data is BattleCmdData battle && step.Key.StartsWith("attack:", StringComparison.Ordinal) &&
+                                            SearchActions.FirstAttacker(battle) is { ID: > 0 } attacker)
+                                            replayed = SearchActions.Packet((int)BattleAction.Attack, attacker.ActionIndex![(int)BattleAction.Attack]);
                                         replayNext++;
                                         Answer(host, prompt, replayed);
                                         continue;
@@ -1649,6 +1669,8 @@ namespace BotTest.Game.AI.Search
                                         continue;
                                     }
                                     Undo();
+                                    if (trace != null && CollectReplayMisses && MissTraces.Count < 2)
+                                        MissTraces.Add(string.Join(Environment.NewLine, trace));
                                     return ReplayMiss($"reached {prompt.State} [{DecisionKey.Of(prompt.State, host.Summary(0), host.Summary(1), ReplayOptionKeys(prompt, host, rng))}], " +
                                                       $"not the window [{replay.TargetKey}]");
                                 }
@@ -1691,6 +1713,29 @@ namespace BotTest.Game.AI.Search
                         Answer(host, prompt, targeted);
                         continue;
                     }
+                    // A reveal can leave its target or cost out of the older record.
+                    // The recorded destination identifies a revival or a discard when one card fits.
+                    if (!rootReached && Replay is { } pickReplay && prompt.Player == 1 &&
+                        prompt.Data is SelectCardData { Minimum: 1, Maximum: 1, SelectableCards: { Length: > 0 } pickedCards })
+                    {
+                        var enemy = host.Summary(1);
+                        bool revive = pickedCards.All(card => card.CurrentCoordinates is { Controller: 0, Location: (byte)CardLocation.Grave });
+                        bool discard = pickedCards.All(card => card.CurrentCoordinates is { Controller: 0, Location: (byte)CardLocation.Hand });
+                        if (revive || discard)
+                        {
+                            var expected = revive ? DecisionKey.EnemyFaceUpCodes(pickReplay.TargetKey) : DecisionKey.EnemyGraveCodes(pickReplay.TargetKey);
+                            var alreadyThere = revive ? enemy.Monsters.Where(c => c.FaceUp).Select(c => c.Code) : enemy.GraveCodes;
+                            var present = alreadyThere.Select(DecisionKey.Canon).ToList();
+                            var missing = expected.Where(code => !present.Remove(code)).ToHashSet();
+                            var targets = pickedCards.Select((card, index) => (Code: DecisionKey.Canon(card.ID), Index: index))
+                                .Where(card => missing.Contains(card.Code)).ToList();
+                            if (targets.Count > 0 && targets.All(card => card.Code == targets[0].Code))
+                            {
+                                Answer(host, prompt, new[] { (byte)1, (byte)targets[0].Index });
+                                continue;
+                            }
+                        }
+                    }
                     // ...and their other picks among our cards take what really left (a discard from our hand, a card of ours removed).
                     if (!rootReached && Replay is { } outcomeReplay && prompt.Player == 1 && ReplayKeys.TheirPickFromOutcome(prompt.Data, outcomeReplay) is { } outcomePick)
                     {
@@ -1702,9 +1747,14 @@ namespace BotTest.Game.AI.Search
                     {
                         byte[]? revealed = null;
                         for (int r = 0; r < theirReplay.Theirs.Count && revealed == null; r++)
-                            if ((revealsUsed & (1L << r)) == 0 && theirReplay.Theirs[r].AfterOurAnswers <= replayNext &&
+                            if ((revealsUsed & (1L << r)) == 0 &&
+                                theirReplay.Theirs[r].AfterOurAnswers is var after &&
+                                (after <= replayNext || after <= theirReplay.Ours.Count &&
+                                 theirReplay.Ours.Skip(replayNext).Take(after - replayNext).All(step => step is { State: BotState.SelectChain, Key: "pass" })) &&
                                 ReplayKeys.Reveal(theirChain, theirReplay.Theirs[r]) is { } play)
                             {
+                                // Some optional priority passes have no equivalent window before the engine's activation.
+                                replayNext = Math.Max(replayNext, after);
                                 revealsUsed |= 1L << r;
                                 revealed = play;
                                 pendingTargets = r;
@@ -1766,7 +1816,7 @@ namespace BotTest.Game.AI.Search
                         (options.Count > 1 || ours && (prompt.Data is IdleCmdData ||
                          prompt.Data is SelectChainData && (node == _start || FromTurnStart != null) ||
                          // A yes/no a rule answers (one answer in the lines) is still the root when it's the live decision: its lines count.
-                         node == _start && YesNoLegalKeys(prompt) != null)))
+                         node == _start && (prompt.Data is BattleCmdData || YesNoLegalKeys(prompt) != null))))
                     {
                         // One kind of prompt per node: a line meeting another kind of prompt (or the other
                         // player's) at a node that already has answers goes on in a sub-node for that kind ("@"
@@ -1827,6 +1877,9 @@ namespace BotTest.Game.AI.Search
                                             same.Visits += node.Visits;
                                             same.Total += node.Total;
                                             same.SumSq += node.SumSq;
+                                            same.AddScoreParts(node.ScoreParts, node.ScoredLines, node.LostLines);
+                                            same.SharedPosition = true;
+                                            (node.ScoredLines, node.LostLines, node.ScoreParts) = (0, 0, null);
                                             // Moved, not copied: a node with more than one parent (merged into
                                             // before) was merged again from the next parent, and its lines counted
                                             // twice each time.
@@ -1879,7 +1932,7 @@ namespace BotTest.Game.AI.Search
                             if (prior != null && spellSets.Count > 0 && prior.StartsWith(SearchActions.SetSpellPrefix, StringComparison.Ordinal))
                                 prior = SearchActions.SetWindowKey; // the brain's set: its way into the set window
                             // ...and the moves it held back here: the brain's rules as penalties on the lines that break them.
-                            var holds = brain.HoldsFor(options.Select(o => o.Key));
+                            var holds = brain.HoldsFor(options.Concat(treeOptions).Select(o => o.Key).Distinct());
                             Interlocked.Add(ref HoldsMatched, holds.Count);
                             lock (node.Lock)
                                 if (!node.PriorAsked)
@@ -1959,9 +2012,6 @@ namespace BotTest.Game.AI.Search
                             node = planChild;
                             inTree = !isNew && !planNew;
                             NoteOurMainMove(prompt, firstSet.Packet, options);
-                            var newLeaf = isNew ? child : planNew ? planChild : null;
-                            if (newLeaf != null && rootReached && host.Turn == SearchTurn && newLeaf.RolloutTail == null)
-                                (tailNode, tail) = (newLeaf, new List<string>());
                             Answer(host, prompt, firstSet.Packet);
                             continue;
                         }
@@ -1996,9 +2046,6 @@ namespace BotTest.Game.AI.Search
                         node = child;
                         inTree = !isNew;
                         NoteOurMainMove(prompt, selectedOption.Packet, options);
-                        // A new leaf in our turn: record our moves after it (the rollout) until our turn ends.
-                        if (isNew && rootReached && host.Turn == SearchTurn && child.RolloutTail == null)
-                            (tailNode, tail) = (child, new List<string>());
                         Answer(host, prompt, selectedOption.Packet);
                         continue;
                     }
@@ -2089,6 +2136,12 @@ namespace BotTest.Game.AI.Search
             if (!rootReached)
             {
                 Undo();
+                if (Replay != null || FromTurnStart != null)
+                {
+                    if (trace != null && CollectReplayMisses && MissTraces.Count < 2)
+                        MissTraces.Add(string.Join(Environment.NewLine, trace));
+                    return ReplayMiss(host.Result?.Error is { } ? $"duel stopped before our decision ({host.Result.Reason})" : "our decision never came up");
+                }
                 return host.Result?.Error is { } ? $"position: duel stopped before our decision ({host.Result.Reason})" : "position: our decision never came up";
             }
             if (host.Result?.Error is { } err)
@@ -2205,21 +2258,6 @@ namespace BotTest.Game.AI.Search
                     Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "By card" + BoardEvaluator.SubPart +
                         "Normal draws excluded" + BoardEvaluator.SubPart + OmegaBotWrapper.Logging.CardNames.GetWithId(normalDraws[i]),
                         _evaluator.HandCardValue(normalDraws[i], 1) * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Hand count", ourHand * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Hand value adjustment", ourHandAdjustment * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Non-token monsters", BoardEvaluator.MonsterCardValue * ourMonstersDelta * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "spells/traps on the field", ourSpellsDelta * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Set trap value adjustment", ourSetTrapAdjustment * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Live Vayu pairs", gravePairs * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Graveyard value", ourGrave * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Pressuring: monsters in hand", pressuringHand * weight);
-                Add(BoardEvaluator.OurAdvantageDelta + BoardEvaluator.SubPart + "Pressuring: graveyard reserves", pressuringGrave * weight);
-                Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "Hand count excluding normal draws", theirHand * weight);
-                Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "Hand value adjustment", theirHandAdjustment * weight);
-                Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "Non-token monsters", BoardEvaluator.MonsterCardValue * theirMonstersDelta * weight);
-                Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "spells/traps on the field", theirSpellsDelta * weight);
-                Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "Destroyed traps", theirSetTrapAdjustment * weight);
-                Add(BoardEvaluator.TheirAdvantageDelta + BoardEvaluator.SubPart + "Graveyard value", theirGrave * weight);
                 if (host.Result?.Winner != 1)
                 {
                     RecordCardChanges(parts, BoardEvaluator.OurBoardDelta, BoardEvaluator.OurAdvantageDelta, start.Ours, endOurs, start.OurPiles, ReadCardPiles(host, 0));
@@ -2233,10 +2271,20 @@ namespace BotTest.Game.AI.Search
                 Add("Sitting duck (attackable monsters)", -sittingDuck * risk);
                 Add("Cards drawn", drawBonus);
             }
+            // A direct rebuild made after the Normal Summon may lack its earlier prompt. A useful monster
+            // still in hand is the remaining evidence that the opening set was available.
+            bool applyMain2BodyDiscount = !_view.FirstTurnOfDuel || (openingSetAvailable ??
+                _view.OwnHand.Any(id => _evaluator.BenefitsFromBeingSet(id) && SearchHost.Cards.Get(id) is { Level: <= 4 } &&
+                    !CardRuleRegistry.NeverSets(id) && !CardRuleRegistry.HasUnconditionalTag(id, TagRules.Tag.DoNotSet) &&
+                    (MayChoose?.Invoke(id, MainAction.SetMonster) ?? true)));
+            if (trace != null && _view.FirstTurnOfDuel)
+                trace.Add($"  (opening monster set available: {(applyMain2BodyDiscount ? "yes" : "no")}; " +
+                    $"Main Phase 2 summon discount {(applyMain2BodyDiscount ? "applied normally" : "waived")})");
             double value = _evaluator.Evaluate(host, penalty - advantage + exposure * _evaluator.RiskDiscount - drawBonus, turnEnd,
                 winRisk: Math.Max(0, exposure), cardsSpent: ourCardsAtRoot >= 0 ? Math.Max(0, ourCardsAtRoot - OurCards()) : 0, length: prompts,
                 center: start.Center, noClock: main2Codes, activatedThisTurn: activatedInTurn,
-                parts: parts, centerParts: start.Parts);
+                parts: parts, centerParts: start.Parts, applyMain2BodyDiscount: applyMain2BodyDiscount);
+            bool lostRollout = host.Result is { Winner: 1 };
             if (rootKey != null)
             {
                 double ourBoard = _evaluator.BoardScore(endOurs, 0, endTheirs);
@@ -2248,20 +2296,8 @@ namespace BotTest.Game.AI.Search
                     _details[rootKey] = (d.Lines + 1, d.Wins + (winner == 0 ? 1 : 0), d.Losses + (winner == 1 ? 1 : 0),
                         d.OurLp + Math.Max(0, host.LifePoints(0)), d.TheirLp + Math.Max(0, host.LifePoints(1)), d.OurBoard + ourBoard, d.TheirBoard + theirBoard,
                         d.Penalty + penalty);
-                    // A lost line scores 0 outright, not by parts: its share shows as the loss rate.
-                    if (parts != null && winner != 1)
-                    {
-                        if (!_parts.TryGetValue(rootKey, out var sums))
-                            _parts[rootKey] = sums = new Dictionary<string, double>();
-                        sums[PartLines] = (sums.TryGetValue(PartLines, out var lines) ? lines : 0) + 1;
-                        foreach (var (name, v) in parts)
-                            sums[name] = (sums.TryGetValue(name, out var had) ? had : 0) + v;
-                    }
                 }
             }
-            if (tailNode != null && tail != null)
-                lock (tailNode.Lock)
-                    tailNode.RolloutTail ??= tail;
             if (trace != null && rootKey == _settings.TraceRoot && _traces.Count < _settings.TraceLines)
                 _traces.Enqueue(string.Join("\n", trace) + $"\n  => position score {BoardEvaluator.Cu(value)} card units" + (penalty > 0 ? $" (suggestions cost {penalty:0.0})" : ""));
             SearchTimings.Add(ref SearchTimings.Evaluate, Stopwatch.GetTimestamp() - scoring);
@@ -2276,6 +2312,7 @@ namespace BotTest.Game.AI.Search
                 {
                     step.Node.Total += value - step.VirtualLoss; // its visit was counted on the way down
                     step.Node.SumSq += value * value;
+                    step.Node.AddScoreParts(lostRollout ? null : parts, lostRollout || parts == null ? 0 : 1, lostRollout ? 1 : 0);
                 }
             if (depth > _maxDepth)
                 _maxDepth = depth;
@@ -2619,8 +2656,22 @@ namespace BotTest.Game.AI.Search
                 // Main phase and battle: every legal move, as the live root key lists them (the rule gate keys them
                 // so), not the lines' rule-filtered ones.
                 : prompt.Data is IdleCmdData idle ? SearchActions.IdleOptionKeys(idle)
-                : prompt.Data is BattleCmdData battle ? SearchActions.Battle(battle).Select(c => c.Key)
+                : prompt.Data is BattleCmdData battle ? SearchActions.Battle(RecordedBattleOptions(battle)).Select(c => c.Key)
+                : prompt.Data is SelectPositionData position ? (position.Positions ?? Array.Empty<byte>()).Select(value => $"pos:{value}")
                 : YesNoLegalKeys(prompt) ?? RawPickKeys(prompt) ?? OptionsFor(prompt, true, rng, host)?.Select(option => option.Key) ?? Enumerable.Empty<string>();
+
+        private BattleCmdData RecordedBattleOptions(BattleCmdData battle)
+        {
+            if (FromTurnStart?.Checkpoints.LastOrDefault() is not { State: BotState.SelectBattleCmd } checkpoint)
+                return battle;
+            var field = checkpoint.View.OwnMonsters;
+            battle.AttackableCards = (battle.AttackableCards ?? Array.Empty<DynamicCard>()).Where(card =>
+            {
+                var copies = field.Where(monster => SearchHost.Is(monster.Code, card.ID)).ToList();
+                return copies.Count == 0 || !copies.All(monster => monster.Attacked);
+            }).ToArray();
+            return battle;
+        }
 
         /// <summary> A card pick's every legal answer, as the live root key lists them
         /// (DeckBotBrain.TurnStartPickAsync), not the lines' rule-filtered ones.
@@ -3086,7 +3137,9 @@ namespace BotTest.Game.AI.Search
                             chain.Forced ? "the game requires a chain response" : null));
                     }
                     list = list.GroupBy(o => o.Key).Select(g => g.First()).ToList();
-                    return MoveRules.ChainOptions(prompt, chain, list, host, ourTurn).Select(ToOption).ToList();
+                    // A chain can belong to the bot while the opponent is the turn player.
+                    bool ownTurn = host == null ? ourTurn : host.TurnPlayer == 0;
+                    return MoveRules.ChainOptions(prompt, chain, list, host, ownTurn).Select(ToOption).ToList();
                 }
                 // "Attack directly?": Omega always attacks directly (and the simulator answers yes whatever is sent): one answer.
                 case SelectYesNoData { Description: 31 }:
@@ -3099,15 +3152,15 @@ namespace BotTest.Game.AI.Search
                     return new List<Option> { new("yes", "yes", new byte[] { 1 }), new("no", "no", new byte[] { 0 }) };
                 // A monster's position (plan step 5): a decision of the tree like any other. (Zones aren't: Omega places main monster zones
                 // itself whatever the bot answers, and spell/trap zones change nothing.)
-                case SelectPositionData position when (position.Positions?.Length ?? 0) > 1:
+                case SelectPositionData { Positions: { Length: > 1 } positions } position:
                     if (prompt.Player == 0 &&
-                        (CardRuleRegistry.RequiredBoardSummonPosition(position.CardID, position.Positions, host.LifePoints(0),
+                        ((host == null ? null : CardRuleRegistry.RequiredBoardSummonPosition(position.CardID, positions, host.LifePoints(0),
                             host.Summary(1).Monsters.Where(monster => monster.FaceUp && (host.TurnPlayer == 0 || monster.AttackPosition))
-                                .Select(monster => monster.Attack).DefaultIfEmpty(0).Max()) ??
-                         CardRuleRegistry.RequiredSummonPosition(position.CardID, position.Positions)) is CardPosition required)
+                                .Select(monster => monster.Attack).DefaultIfEmpty(0).Max())) ??
+                         CardRuleRegistry.RequiredSummonPosition(position.CardID, positions)) is CardPosition required)
                         return new List<Option> { new($"pos:{(byte)required}", required == CardPosition.FaceUpAttack
                             ? "attack position" : "defence position", new[] { (byte)required }, "summon position rule") };
-                    return position.Positions!.Select(p => new Option($"pos:{p}", (CardPosition)p switch
+                    return positions.Select(p => new Option($"pos:{p}", (CardPosition)p switch
                     {
                         CardPosition.FaceUpAttack => "attack position", CardPosition.FaceUpDefence => "defence position",
                         CardPosition.FaceDownDefence => "set (face-down defence)", _ => "face-down attack position",
@@ -3131,8 +3184,28 @@ namespace BotTest.Game.AI.Search
     /// </summary>
     internal static class DecisionKey
     {
-        private static int Canon(int code) => SearchHost.CanonicalId(code) is > 0 and var official ? official : code;
+        internal static int Canon(int code) => SearchHost.CanonicalId(code) is > 0 and var official ? official : code;
         private static string Ids(IEnumerable<int> ids) => string.Join(",", ids.Select(Canon).OrderBy(x => x));
+
+        internal static IEnumerable<int> EnemyFaceUpCodes(string key)
+        {
+            int start = key.IndexOf('#') + 1;
+            int end = key.IndexOf('+', start);
+            if (start == 0 || end < start)
+                yield break;
+            foreach (string monster in key[start..end].Split(','))
+                if (monster.IndexOf(':') is > 0 and var colon && int.TryParse(monster.AsSpan(0, colon), out int code))
+                    yield return code;
+        }
+
+        internal static IEnumerable<int> EnemyGraveCodes(string key)
+        {
+            if (key.Split('#') is not [_, var enemy, _] || enemy.Split('|') is not [_, _, var grave])
+                yield break;
+            foreach (string id in grave.Split(','))
+                if (int.TryParse(id, out int code))
+                    yield return code;
+        }
 
         private static string Make(BotState state, int[] lp, IEnumerable<int> hand, IEnumerable<string> monsters, IEnumerable<string> spells,
             IEnumerable<int> grave, IEnumerable<string> theirMonsters, int theirSetMonsters, IEnumerable<int> theirSpells, int theirSetSpells,

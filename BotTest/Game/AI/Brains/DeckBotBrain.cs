@@ -189,7 +189,8 @@ namespace BotTest.Game.AI.Brains
             // board alone: assessed again only when the line's board has changed (SearchBoardVersion).
             if (IsSearchTwin && (SearchBoardVersion == 0 || SearchBoardVersion != _assessedAtBoardVersion))
             {
-                try { await AssessStrategicStateAsync(context.Bot); }
+                try { await AssessStrategicStateAsync(context.Bot,
+                    context.StateData is IdleCmdData idle && (idle.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(CardId.DimensionalPrison))); }
                 catch { _assessedStrategicState = TagRules.BotStrategicState.Base; }
                 _assessedAtBoardVersion = SearchBoardVersion;
             }

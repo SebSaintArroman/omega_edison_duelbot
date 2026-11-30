@@ -166,6 +166,7 @@ namespace BotTest.Game.AI.Search
         /// of a real turn (TurnReplay): 1 = their turn 2 is the rebuilt turn (with its draw), 2 = our turn 3 is (with its draw; turn 1
         /// never draws). 0 = the rebuilt turn is turn 1, ours, as for every search from our own main / battle decisions.
         /// </summary>
+        public bool ColdWaveActive { get; set; }
         public int SkipTurns { get; set; }
 
         /// <summary>Our monster zone whose monster alone may attack in the rebuilt turn (-1: none): Sirocco's restriction (SearchView.OnlyAttackerZone).</summary>
@@ -302,6 +303,11 @@ namespace BotTest.Game.AI.Search
                     lua.Append($"if {c} and c{GladiatorBeastDarius} and c{GladiatorBeastDarius}.regop then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_SINGLE+EFFECT_TYPE_CONTINUOUS) ")
                         .Append($"e:SetCode(EVENT_LEAVE_FIELD_P) e:SetOperation(c{GladiatorBeastDarius}.regop) e:SetReset(RESET_EVENT+RESETS_STANDARD) {c}:RegisterEffect(e) end\n");
             }
+            if (ColdWaveActive)
+                lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) ")
+                    .Append("e:SetTargetRange(1,1) e:SetCode(EFFECT_CANNOT_ACTIVATE) e:SetValue(function(e,re) return re:IsSpellTrapEffect() end) ")
+                    .Append($"e:SetReset(RESET_PHASE|PHASE_END,{SkipTurns + 1}) Duel.RegisterEffect(e,0) ")
+                    .Append("local s=e:Clone() s:SetCode(EFFECT_CANNOT_SSET) s:SetValue(aux.TRUE) Duel.RegisterEffect(s,0) end\n");
             // Sirocco the Dawn's restriction this turn: our other monsters, those summoned later too, can't attack (its own field effect, by the
             // target's field id, reset at the End Phase; the skipped turns' End Phases count).
             int onlyAttacker = OnlyAttackerZone < 0 ? -1 : Cards.FindIndex(x => x.Controller == 0 && x.Location == LocMZone && x.Sequence == OnlyAttackerZone);

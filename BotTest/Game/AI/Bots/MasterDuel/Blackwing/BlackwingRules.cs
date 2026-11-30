@@ -11,15 +11,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
     {
         // The Blackwing deck's own plays (the end of BlackwingBotBrain.cs).
         public const string AggroSummon = "blackwing.aggro-summon";
-        /// <summary>Shura's summon from the deck takes Vayu first: free, and it works from the graveyard.</summary>
-        public const string ShuraTakesVayu = "blackwing.shura-takes-vayu";
         /// <summary>Gale is mostly removal: no free-body summon when they have no face-up monster to shrink.</summary>
         public const string GaleIsRemoval = "blackwing.gale-is-removal";
         public const string BlackWhirlwind = "blackwing.black-whirlwind";
         /// <summary>Blizzard's revive on its Normal Summon: always (also when it shares a chain prompt with Black Whirlwind).</summary>
         public const string BlizzardRevive = "blackwing.blizzard-revive";
-        /// <summary>Icarus Attack is set only with a Winged Beast of ours on the field to tribute, one copy at a time.</summary>
-        public const string IcarusSetNeedsWing = "blackwing.icarus-set-needs-wing";
+        /// <summary>Set only one Icarus Attack at a time.</summary>
+        public const string IcarusOneSet = "blackwing.icarus-one-set";
         /// <summary>Hold Icarus Attack in our Main Phase 2. Search can pay the hold cost when firing it now is worthwhile.</summary>
         [HoldCost(HoldCosts.Strong)] // user, 2026-11-25: "make mp2 icarus a heavy hold"
         public const string IcarusWaitsForTheirTurn = "blackwing.icarus-waits-for-their-turn";
@@ -54,7 +52,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         public const string BodyNeedsPurpose = "blackwing.body-needs-purpose";
         /// <summary>With the Normal Summon still to come, a Blackwing is summoned before Sirocco's boost (it joins the total; after the boost it couldn't attack).</summary>
         public const string SummonBeforeSiroccoBoost = "blackwing.summon-before-sirocco-boost";
+        [HoldCost(HoldCosts.Strong)]
         public const string SaveBrainControlForSirocco = "blackwing.save-brain-control-for-sirocco";
+
+        [HoldCost(HoldCosts.Strong)]
+        public const string DevelopShuraBeforeSetting = "blackwing.develop-shura-before-setting";
 
         public const string SiroccoFree = "blackwing.sirocco-free";
         public const string ArmedWingSteppingStone = "blackwing.armed-wing-stepping-stone";

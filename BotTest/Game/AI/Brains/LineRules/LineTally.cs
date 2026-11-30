@@ -474,10 +474,28 @@ namespace BotTest.Game.AI.Brains
             if (!_noBattlePossible)
             {
                 var onField = ours.Monsters.Where(m => m.FaceUp).Select(m => Canonical(m.Code)).ToList();
+                // Developing a tag-out attacker with a set Skill Successor can make next turn's battle
+                // possible even if attacking this turn would have traded it away.
+                int protectedGladiator = 0;
+                if (ours.SpellCodes.Any(card => !card.FaceUp && Canonical(card.Code) == CardId.SkillSuccessor) &&
+                    !BoardEvaluator.TrapsNegatedIn(ours, theirs))
+                {
+                    int enemyAttack = theirs.Monsters.Where(m => m.FaceUp && m.AttackPosition)
+                        .Select(m => m.Attack).DefaultIfEmpty(0).Max();
+                    protectedGladiator = ours.Monsters.Where(m => m.FaceUp && m.AttackPosition &&
+                            m.Attack <= enemyAttack && enemyAttack < m.Attack + 400 && CardRules.IsGladiatorBeast(m.Code))
+                        .Select(m => Canonical(m.Code)).FirstOrDefault(_idleSummons.Contains);
+                }
                 int idle = 0;
                 foreach (int code in _idleSummons)
-                    if (onField.Remove(code))
+                {
+                    if (!onField.Remove(code))
+                        continue;
+                    if (code == protectedGladiator)
+                        protectedGladiator = 0;
+                    else
                         idle++;
+                }
                 if (idle > 0)
                 {
                     cost += Charge("Summoned monster left idle", LineRules.IdleSummonCost * idle);

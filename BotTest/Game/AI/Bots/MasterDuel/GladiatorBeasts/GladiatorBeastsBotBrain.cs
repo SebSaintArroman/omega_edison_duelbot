@@ -318,6 +318,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 context = context with { StateData = state };
             }
 
+            if (await TryRaigekiForBigPlayAsync(context, state) is IdleCmdResponse clearForPush)
+                return clearForPush;
+
             // Raigeki Break on a big threat first; attack boosts are for monsters that aren't worth it.
             if (await TryRaigekiThreatAsync(context, state, enemyMonsters) is IdleCmdResponse raigekiThreat)
                 return raigekiThreat;
@@ -383,6 +386,28 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             // Staples first (Heavy Storm / MST / Smashing Ground / Raigeki Break before we commit, Ryko, Lyla...).
             if (await TryStapleIdleAsync(context) is IdleCmdResponse staple)
                 return staple;
+
+            // A set Skill Successor can turn their attack into a safe tag-out next turn.
+            if (botMonsters.Count == 0 && enemyMonsters.Count == 1 &&
+                enemyMonsters[0] is var attacker && attacker.IsFaceup() && attacker.IsAttack() &&
+                !attacker.IsCode(CardId.Jinzo) && !enemySpells.Any(card => card.IsFaceup() && card.IsCode(CardId.RoyalDecree)) &&
+                (state.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(CardId.SkillSuccessor)))
+            {
+                var ownSpells = await CurrentField.GetCardsInSpellZone();
+                var rules = new CardRuleRegistry.Context(Array.Empty<int>(), hand.Select(card => card.ID).ToArray(),
+                    0, 0, 0, false, OwnSpellTrapIds: ownSpells.Select(card => card.ID).ToArray());
+                var protectedGladiator = (state.SummonableCards ?? Array.Empty<DynamicCard>())
+                    .Where(card => IsGlad(card) && card.Attack <= attacker.Attack && card.Attack + 400 > attacker.Attack)
+                    .OrderByDescending(card => card.Attack).ThenBy(card => SafeSummonPriority(card, hand)).FirstOrDefault();
+                if (protectedGladiator.ID > 0 && !CardRules.KeptForRaigeki(rules, CardId.SkillSuccessor) &&
+                    Rule(GladRules.DevelopWithSkillSuccessor))
+                {
+                    HoldPhaseMove(Search.SearchActions.SetWindowKey, GladRules.DevelopWithSkillSuccessor);
+                    HoldPhaseMove("end", GladRules.DevelopWithSkillSuccessor);
+                    Note(context, $"normal summon {CardNames.Get(protectedGladiator.ID)}: set Skill Successor afterwards to beat their {CardNames.Get(attacker.ID)} in battle");
+                    return protectedGladiator.NormalSummon();
+                }
+            }
 
             // The Normal Summon or Set (shared choice, Gladiator Beasts first: SafeSummonPriority).
             int turn = context.Header.CurrentTurn;
@@ -592,7 +617,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             int code = KeyCardId(key);
             var monster = theirs.Monsters.FirstOrDefault(m => m.Code == code || Search.SearchHost.CanonicalId(m.Code) == code);
             const int extraDeck = 0x40 | 0x2000 | 0x800000 | 0x4000000; // fusion, synchro, xyz, link
-            bool worthy = monster.Code != 0 && monster.FaceUp &&
+            // Set monsters can be the blocker this line is clearing for a push. The activation
+            // hold still applies when the brain found no push or face-up threat worth the discard.
+            if (monster.Code != 0 && !monster.FaceUp)
+                return cost;
+            bool worthy = monster.Code != 0 &&
                           (Math.Max(monster.Attack, monster.Defense) >= 1900 || monster.Level >= 5 || (monster.Type & extraDeck) != 0);
             return worthy ? cost : cost + SuggestionCost;
         }

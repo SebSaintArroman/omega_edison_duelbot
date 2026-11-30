@@ -103,7 +103,7 @@ namespace BotTest.Game.AI.Brains
                     bot.LogNote($"search: the brain's {mine.Label}: {Detail(mine)}; its line: {Line(mine)}");
                 }
             }
-            LogBreakdowns(bot, outcome, (overrides ? best : mine).Key, legal);
+            LogBreakdowns(bot, outcome, (overrides ? best : mine).Key, legal, brainKey);
             // kind|turn|phase|rules (comma-separated, the last usually decided)|brain label|brain mean|brain lines|
             // search label|search mean|search lines|total lines
             static string Clean(string s) => s.Replace('|', '/').Replace('\t', ' ');

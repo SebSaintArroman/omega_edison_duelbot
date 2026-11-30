@@ -364,6 +364,36 @@ function signed(value) {
 
 const SUB_PART = " :: ";
 
+function breakdownCardLabel(text) {
+  const id = text.match(/ \((\d{6,9})\)/);
+  return { name: id ? text.replace(id[0], "") : text, cardId: id?.[1] };
+}
+
+function breakdownContributionLabel(text, changes) {
+  const [first, name] = text.split(SUB_PART);
+  const zone = name === undefined ? "" : first;
+  const card = breakdownCardLabel(name ?? first);
+  if (zone === "Normal draws excluded")
+    return { ...card, name: `Excluded normal draw: ${card.name}` };
+  if (card.name === "Live Vayu pairs")
+    return card;
+
+  let count = 0;
+  for (const change of changes) {
+    const match = /^([^:]+): (Added|Removed) (.*)$/.exec(change.raw);
+    if (!match || (zone && match[1] !== zone)) continue;
+    const changed = breakdownCardLabel(match[3]);
+    if (card.cardId ? card.cardId !== changed.cardId
+      : card.name.toLowerCase() !== changed.name.split(" (")[0].toLowerCase()) continue;
+    count += match[2] === "Added" ? change.value : -change.value;
+  }
+  if (Math.abs(count) < 0.000001)
+    return { ...card, name: zone ? `Value changed for ${card.name} (${zone.toLowerCase()})` : `Value changed for ${card.name}` };
+  const verb = count < 0 ? "Removed" : "Added";
+  const location = zone ? ` ${count < 0 ? "from" : "to"} ${zone.toLowerCase()}` : "";
+  return { ...card, name: `${verb} ${card.name}${location}` };
+}
+
 function parseBreakdown(payload) {
   const fields = payload.split("|");
   if (fields.length < 6) {
@@ -377,16 +407,26 @@ function parseBreakdown(payload) {
   // "part :: category" names split a score into its rule contributions: sub-rows, not counted in the totals.
   const subRows = {};
   const cardChanges = {};
+  const byCard = "By card" + SUB_PART;
+  const advantageParts = ["CardAdvantageDelta (ours)", "CardAdvantageDelta (opponent)"];
+  const hasCardDetail = new Set(advantageParts.filter(parent =>
+    parts.some(part => part.name.startsWith(parent + SUB_PART + byCard))));
   for (const part of parts.filter((p) => p.name.includes(SUB_PART))) {
     const at = part.name.indexOf(SUB_PART);
     const parent = part.name.slice(0, at);
     const name = part.name.slice(at + SUB_PART.length);
     const cardPrefix = "Cards changed" + SUB_PART;
     if (name.startsWith(cardPrefix)) {
-      (cardChanges[parent] = cardChanges[parent] || []).push({ name: name.slice(cardPrefix.length), value: part.value });
-    } else {
+      const raw = name.slice(cardPrefix.length);
+      (cardChanges[parent] = cardChanges[parent] || []).push({ ...breakdownCardLabel(raw), raw, value: part.value });
+    } else if (!hasCardDetail.has(parent) || name.startsWith(byCard)) {
       (subRows[parent] = subRows[parent] || []).push({ name, value: part.value });
     }
+  }
+  for (const [parent, rows] of Object.entries(subRows)) {
+    subRows[parent] = rows.map(row => row.name.startsWith(byCard)
+      ? { ...row, ...breakdownContributionLabel(row.name.slice(byCard.length), cardChanges[parent] || []) }
+      : { ...row, ...breakdownCardLabel(row.name) });
   }
   const line = (fields[8] || "").split("^").filter(Boolean).map((step) => {
     const f = step.split("~");
@@ -398,7 +438,8 @@ function parseBreakdown(payload) {
   return {
     move: fields[0], score: num(fields[1]), lines: num(fields[2]), lossRate: num(fields[3]), lethal: num(fields[4]),
     parts: parts.filter((p) => !p.name.includes(SUB_PART)), subRows, cardChanges,
-    played: fields.length < 7 || fields[6] === "played", interval: num(fields[7]), line
+    played: fields.length < 7 || fields[6] === "played", interval: num(fields[7]), line,
+    divergence: fields[9] || "", basis: fields[10] || ""
   };
 }
 
@@ -418,8 +459,14 @@ function renderBreakdownCard(b) {
   renderWithCardCodes(name, b.move);
   title.append(name);
   card.append(title);
+  if (b.divergence)
+    card.append(element("div", "breakdown-meta", `Alternative continuation via ${b.divergence}`));
+  if (b.basis)
+    card.append(element("div", "breakdown-meta", b.basis === "shared"
+      ? "Scores use simulations from the final shown position, shared across move orders."
+      : "Scores use the simulations that reached the last shown step."));
   card.append(element("div", "breakdown-meta",
-    `score ${signed(b.score)} ±${b.interval.toFixed(2)} (95%) · ${b.lines} lines · card units vs. the position now`));
+    `score ${signed(b.score)} ±${b.interval.toFixed(2)} (95%) · contributions averaged over ${b.lines} scored lines · card units vs. the search baseline`));
 
   const positive = b.parts.filter((p) => p.value > 0).sort((x, y) => y.value - x.value);
   const negative = b.parts.filter((p) => p.value < 0).sort((x, y) => x.value - y.value);
@@ -474,7 +521,8 @@ function renderBreakdownCard(b) {
           const subTr = element("tr", "breakdown-sub");
           subTr.hidden = true;
           const subName = element("td", "breakdown-sub-name");
-          renderWithCardCodes(subName, sub.name);
+          if (sub.cardId) subName.append(createCardCodeElement(sub.cardId, sub.name));
+          else subName.textContent = sub.name;
           const subBarCell = element("td", "breakdown-bar-cell");
           const subBar = element("span", "breakdown-bar breakdown-sub-bar");
           subBar.dataset.tone = sub.value >= 0 ? "positive" : "negative";
@@ -497,7 +545,8 @@ function renderBreakdownCard(b) {
           const list = element("ul");
           for (const change of changes.sort((a, b) => a.name.localeCompare(b.name))) {
             const item = element("li");
-            renderWithCardCodes(item, change.name);
+            if (change.cardId) item.append(createCardCodeElement(change.cardId, change.name));
+            else item.textContent = change.name;
             item.append(document.createTextNode(change.value < 0.001 ? " (<0.001)" : ` (${Number(change.value.toFixed(3))})`));
             list.append(item);
           }
@@ -527,13 +576,13 @@ function renderBreakdownCard(b) {
   }
   if (b.lossRate > 0 || b.lethal > 0) {
     const bits = [];
-    if (b.lossRate > 0) bits.push(`${Math.round(b.lossRate * 100)}% of its lines lost outright (scored 0, not in the table)`);
+    if (b.lossRate > 0) bits.push(`${Math.round(b.lossRate * 100)}% of its lines lost outright (scored 0)`);
     if (b.lethal > 0) bits.push(`lethal risk from the board left: ${Math.round(b.lethal * 100)}% on average (scales a line's score down)`);
     card.append(element("div", "breakdown-foot", bits.join(" · ")));
   }
 
   if (b.line.length) {
-    card.append(element("div", "breakdown-section breakdown-line-head", "Best line"));
+    card.append(element("div", "breakdown-section breakdown-line-head", b.basis ? "Scored continuation" : "Best line (one continuation)"));
     // The scale covers the scored (tree) steps; rollout steps past the tree's end have no score.
     const scored = b.line.filter((s) => !s.rollout);
     const low = Math.min(0, ...scored.map((s) => s.score - s.interval));
@@ -627,6 +676,14 @@ function addBreakdown(payload) {
     currentEntry.dataset.quiet = "false";
   }
   if (b.played) {
+    if (box.playedBreakdown) {
+      const comparisons = box.querySelector(".breakdown-right");
+      comparisons.querySelector("select").replaceChildren();
+      comparisons.querySelector(".breakdown-slot").replaceChildren();
+      comparisons.hidden = true;
+      box.alternatives = [];
+    }
+    box.playedBreakdown = true;
     box.querySelector(".breakdown-left .breakdown-slot").replaceChildren(renderBreakdownCard(b));
     return true;
   }
@@ -634,7 +691,8 @@ function addBreakdown(payload) {
   const right = box.querySelector(".breakdown-right");
   const select = right.querySelector("select");
   box.alternatives.push(b);
-  const option = element("option", "", `${signed(b.score)}  ${b.move}`);
+  const followUp = b.divergence || (b.basis && b.line[1]?.label.replace(/^\[[^\]]+\]\s*/, ""));
+  const option = element("option", "", `${signed(b.score)}  ${b.move}${followUp ? ` → ${followUp}` : ""}`);
   option.value = String(box.alternatives.length - 1);
   select.append(option);
   if (box.alternatives.length === 1) {
@@ -815,10 +873,10 @@ function renderWithCardCodes(container, message) {
   }
 }
 
-function createCardCodeElement(code) {
+function createCardCodeElement(code, label = code) {
   const element = document.createElement("span");
   element.className = "log-code";
-  element.textContent = code;
+  element.textContent = label;
   element.addEventListener("mouseenter", (event) => showCardPreview(code, event));
   element.addEventListener("mousemove", positionCardPreview);
   element.addEventListener("mouseleave", hideCardPreview);
@@ -902,7 +960,7 @@ function renderComments(comments) {
     editor.setAttribute("aria-label", "Edit saved comment");
     editor.hidden = true;
     const actions = document.createElement("div");
-    actions.className = "comment-meta";
+    actions.className = "comment-meta comment-actions";
     const edit = document.createElement("button");
     const cancel = document.createElement("button");
     const remove = document.createElement("button");

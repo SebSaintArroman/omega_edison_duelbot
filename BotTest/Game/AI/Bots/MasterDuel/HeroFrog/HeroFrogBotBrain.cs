@@ -1215,6 +1215,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             var discard = hand.OrderBy(DiscardRank).First();
             if (DiscardRank(discard) > 3)
                 return null;
+            if (await TryRaigekiForBigPlayAsync(context, state) is IdleCmdResponse clearForPush)
+            {
+                _discardPick = discard.ID;
+                MarkActivated(context, CardId.RaigekiBreak);
+                return clearForPush;
+            }
             DynamicCard target = default;
             foreach (var card in enemyMonsters.Where(card => card.IsFaceup() && card.ID > 0).OrderByDescending(OpponentThreat))
                 if (await IsBigThreatAsync(card)) { target = card; break; }

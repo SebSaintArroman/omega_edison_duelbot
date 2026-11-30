@@ -19,8 +19,17 @@ namespace BotTest.Game.AI.Brains
         [Tunable("General effect-score correction for Archlord Kristya.")]
         private static readonly Tuned<double> KristyaBonus = new(5);
 
+        internal static bool ReactiveTrapMayActivate(int cardId, bool ourTurn, DuelPhase phase, bool doomed, bool opponentAttacking) =>
+            ourTurn || doomed || opponentAttacking ||
+            Search.SearchHost.Is(cardId, CallOfTheHaunted) && phase == DuelPhase.End;
+
         internal static readonly CardRuleRegistry.Rule[] Definitions =
         {
+            // Shura's summon from the deck always takes Vayu when offered.
+            new(new[] { BlackwingShuraTheBlueFlame }, TagRules.Tag.DoNotSet,
+                ForcedSearchPick: (_, offered) => offered.Any(id => Search.SearchHost.Is(id, BlackwingVayuTheEmblemOfHonor))
+                    ? BlackwingVayuTheEmblemOfHonor : null),
+
             // Ryko, Lightsworn Hunter
             new(new[] { CardId.RykoLightswornHunter, RykoLightswornHunterPreErrata }, TagRules.Tag.SetOnly),
 
@@ -68,7 +77,7 @@ namespace BotTest.Game.AI.Brains
 
             // Blackwing - Blizzard the Far North
             new(new[] { BlackwingBlizzardTheFarNorth }, TagRules.Tag.ActivateOnSummon | TagRules.Tag.DoNotSet),
-            new(new[] { BlackwingBoraTheSpear, BlackwingShuraTheBlueFlame }, TagRules.Tag.DoNotSet),
+            new(new[] { BlackwingBoraTheSpear }, TagRules.Tag.DoNotSet),
 
             // Lyla's optional effect is declined only in her summon window.
             new(new[] { CardId.LylaLightswornSorceress, CardId.LylaLightswornSorceressPreErrata }, TagRules.Tag.DeclineEffectOnSummon),
@@ -172,13 +181,20 @@ namespace BotTest.Game.AI.Brains
                     return disabled | (theirFreshSet && ourThreat ? TagRules.Tag.None : TagRules.Tag.ActivateAtFirstOpportunity);
                 }),
 
+            new(new[] { RaigekiBreak }, TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => ReactiveTrapMayActivate(RaigekiBreak, context.IsOurTurn, (DuelPhase)context.Phase,
+                    context.IsDoomed, context.OpponentIsAttacking) ? TagRules.Tag.DoNotActivate : TagRules.Tag.None),
+            new(new[] { CallOfTheHaunted }, TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => ReactiveTrapMayActivate(CallOfTheHaunted, context.IsOurTurn, (DuelPhase)context.Phase,
+                    context.IsDoomed, context.OpponentIsAttacking) ? TagRules.Tag.DoNotActivate : TagRules.Tag.None),
+
             // Return from the Different Dimension Never in Main Phase 2, a hard rule.
             new(new[] { ReturnFromTheDifferentDimension }, TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => context.Phase == (int)DuelPhase.Main2 ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
 
             new(new[] { BurialFromADifferentDimension }, TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => context.IsOurTurn &&
-                    context.OwnBanished?.Count(id => CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.GoodDiscard)) >= 2
+                TagsToDisableWhen: context => (context.IsOurTurn || context.IsDoomed) &&
+                    context.OwnBanished?.Count(id => CardRuleRegistry.HasUnconditionalTag(id, TagRules.Tag.GoodDiscard)) >= 2
                         ? TagRules.Tag.DoNotActivate : TagRules.Tag.None),
 
             new(new[] { IndomitableGladiatorBeast }, TagRules.Tag.GoodDiscard),

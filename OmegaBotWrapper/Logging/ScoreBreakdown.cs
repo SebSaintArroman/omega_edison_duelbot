@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace OmegaBotWrapper.Logging
 {
@@ -28,6 +29,8 @@ namespace OmegaBotWrapper.Logging
         public double LossRate { get; private init; }
         public double Lethal { get; private init; }
         public bool Played { get; private init; }
+        public string Divergence { get; private init; } = "";
+        public string Basis { get; private init; } = "";
         public List<(string Name, double Value)> Parts { get; } = new();
         public List<Step> Line { get; } = new();
 
@@ -37,9 +40,59 @@ namespace OmegaBotWrapper.Logging
         public double Net => TopLevel.Sum(p => p.Value);
 
         /// <summary>A part's sub-rows (its name before SubPart), largest first, by their own names.</summary>
-        public IEnumerable<(string Name, double Value)> SubRows(string part) =>
-            Parts.Where(p => p.Name.StartsWith(part + SubPart, StringComparison.Ordinal) && !p.Name.Contains(CardChanges))
-                .Select(p => (p.Name.Substring(part.Length + SubPart.Length), p.Value)).OrderByDescending(p => Math.Abs(p.Value));
+        public IEnumerable<(string Name, double Value)> SubRows(string part)
+        {
+            var rows = Parts.Where(p => p.Name.StartsWith(part + SubPart, StringComparison.Ordinal) && !p.Name.Contains(CardChanges))
+                .Select(p => (Name: p.Name.Substring(part.Length + SubPart.Length), p.Value));
+            const string byCard = "By card" + SubPart;
+            if (part is "CardAdvantageDelta (ours)" or "CardAdvantageDelta (opponent)" &&
+                rows.Any(row => row.Name.StartsWith(byCard, StringComparison.Ordinal)))
+                rows = rows.Where(row => row.Name.StartsWith(byCard, StringComparison.Ordinal));
+
+            return rows.Select(row => (Name: row.Name.StartsWith(byCard, StringComparison.Ordinal)
+                    ? DescribeContribution(part, row.Name.Substring(byCard.Length)) : WithoutCardId(row.Name), row.Value))
+                .OrderByDescending(row => Math.Abs(row.Value));
+        }
+
+        private static readonly Regex CardId = new(@" \((\d{6,9})\)", RegexOptions.Compiled);
+        private static readonly Regex CardChange = new(@"^([^:]+): (Added|Removed) (.*)$", RegexOptions.Compiled);
+
+        private static string WithoutCardId(string text) => CardId.Replace(text, "", 1);
+
+        private string DescribeContribution(string part, string label)
+        {
+            int separator = label.IndexOf(SubPart, StringComparison.Ordinal);
+            string zone = separator < 0 ? "" : label.Substring(0, separator);
+            string card = separator < 0 ? label : label.Substring(separator + SubPart.Length);
+            string name = WithoutCardId(card);
+            if (zone == "Normal draws excluded")
+                return $"Excluded normal draw: {name}";
+            if (name == "Live Vayu pairs")
+                return name;
+
+            string id = CardId.Match(card).Groups[1].Value;
+            string prefix = part + CardChanges;
+            double count = 0;
+            foreach (var (key, value) in Parts.Where(row => row.Name.StartsWith(prefix, StringComparison.Ordinal)))
+            {
+                var change = CardChange.Match(key.Substring(prefix.Length));
+                if (!change.Success || (zone.Length > 0 && change.Groups[1].Value != zone))
+                    continue;
+                string changed = change.Groups[3].Value;
+                bool sameCard = id.Length > 0
+                    ? CardId.Match(changed).Groups[1].Value == id
+                    : string.Equals(WithoutCardId(changed).Split(new[] { " (" }, StringSplitOptions.None)[0], name, StringComparison.OrdinalIgnoreCase);
+                if (sameCard)
+                    count += change.Groups[2].Value == "Added" ? value : -value;
+            }
+
+            string location = zone.ToLowerInvariant();
+            if (Math.Abs(count) < 0.000001)
+                return zone.Length == 0 ? $"Value changed for {name}" : $"Value changed for {name} ({location})";
+            return count < 0
+                ? "Removed " + name + (zone.Length == 0 ? "" : $" from {location}")
+                : "Added " + name + (zone.Length == 0 ? "" : $" to {location}");
+        }
 
         private static double Num(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
 
@@ -59,6 +112,8 @@ namespace OmegaBotWrapper.Logging
                 Lethal = Num(fields[4]),
                 Played = fields.Length < 7 || fields[6] == "played",
                 Interval = fields.Length > 7 ? Num(fields[7]) : 0,
+                Divergence = fields.Length > 9 ? fields[9] : "",
+                Basis = fields.Length > 10 ? fields[10] : "",
             };
             foreach (var row in fields[5].Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -79,17 +134,23 @@ namespace OmegaBotWrapper.Logging
         private static string Signed(double v) => v.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
         private static string Plain(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
 
+        private string MoveTitle => Divergence.Length == 0 ? Move : $"{Move}, continuation via {Divergence}";
+
         /// <summary>A one-line summary: the move, its score with its interval, the net of its parts, its line.</summary>
         public string ToShortText(string first) =>
-            $"{first}{(Played ? "played" : "alternative")}: {Move} (score {Signed(Score)} ±{Plain(Interval)}, net {Signed(Net)}, {Lines} line(s))" +
+            $"{first}{(Played ? "played" : "alternative")}: {MoveTitle} (score {Signed(Score)} ±{Plain(Interval)}, net {Signed(Net)}, {Lines} line(s))" +
             (Line.Count > 1 ? $"; line: {string.Join(" -> ", Line.Select(s => s.Label))}" : "") + Environment.NewLine;
 
         /// <summary>The breakdown as an aligned text table and its line: a heading line (after <paramref name="first"/>), then rows indented by <paramref name="indent"/>.</summary>
         public string ToText(string first, string indent)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"{first}score breakdown, {(Played ? "played" : "alternative")}: {Move} (score {Signed(Score)} ±{Plain(Interval)} at 95%; " +
+            sb.AppendLine($"{first}score breakdown, {(Played ? "played" : "alternative")}: {MoveTitle} (score {Signed(Score)} ±{Plain(Interval)} at 95%; " +
                           $"parts averaged over {Lines} line(s), card units against the tree's starting position)");
+            if (Basis.Length > 0)
+                sb.AppendLine(indent + (Basis == "shared"
+                    ? "Scores use simulations from the final shown position, shared across move orders."
+                    : "Scores use the simulations that reached the last shown step."));
             int width = Math.Max(36, TopLevel.Select(p => p.Name.Length).DefaultIfEmpty(0).Max()) + 2;
             void Section(string title, IEnumerable<(string Name, double Value)> rows)
             {
@@ -110,7 +171,7 @@ namespace OmegaBotWrapper.Logging
                     foreach (var (card, copies) in changes)
                     {
                         string count = copies < 0.001 ? "<0.001" : copies.ToString("0.###", CultureInfo.InvariantCulture);
-                        sb.AppendLine($"{indent}        - {card.Substring(cardPrefix.Length)} ({count})");
+                        sb.AppendLine($"{indent}        - {WithoutCardId(card.Substring(cardPrefix.Length))} ({count})");
                     }
                 }
             }
@@ -121,11 +182,12 @@ namespace OmegaBotWrapper.Logging
                 Section("No net contribution", neutral);
             sb.AppendLine($"{indent}{"Net contribution".PadRight(width + 2)}{Signed(Net),8}");
             if (LossRate > 0 || Lethal > 0)
-                sb.AppendLine($"{indent}(not in the table: {LossRate:P0} of its lines lost outright, scored 0" +
+                sb.AppendLine($"{indent}({LossRate:P0} of its lines lost outright, scored 0" +
                               (Lethal > 0 ? $"; lethal risk from the board left {Lethal:P0} on average, which scales a line's score down" : "") + ")");
             if (Line.Count > 0)
             {
-                sb.AppendLine($"{indent}Best line (score ±95% interval, lines behind each step):");
+                string title = Basis.Length == 0 ? "Best line" : "Scored continuation";
+                sb.AppendLine($"{indent}{title} (score ±95% interval and lines per step):");
                 int labelWidth = Math.Min(60, Line.Max(s => s.Label.Length)) + 2;
                 for (int i = 0; i < Line.Count; i++)
                 {

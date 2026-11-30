@@ -113,7 +113,60 @@ namespace BotTest.Game.AI.Brains
                 CommitToBigPlay(context.Header.CurrentTurn);
                 return response;
             }
+            return await TryRaigekiForBigPlayAsync(context, state);
+        }
+
+        /// <summary>Spend Raigeki Break before a major play when the target is in its way.</summary>
+        protected async Task<IdleCmdResponse?> TryRaigekiForBigPlayAsync(DecisionContext<IdleCmdData> context, IdleCmdData state)
+        {
+            if ((DuelPhase)context.Header.CurrentPhase != DuelPhase.Main1 ||
+                !TryGetActivable(state, RaigekiBreak, out var raigeki) ||
+                (await GetBotHandCardsAsync()).Count == 0 ||
+                await DestructionNegatedAsync(context, RaigekiBreak) != null)
+                return null;
+
+            var theirMonsters = await GetEnemyMonsterCardsAsync();
+            var setMonster = theirMonsters.FirstOrDefault(card => !card.IsFaceup());
+            var setBackrow = (await GetEnemySpellCardsAsync()).FirstOrDefault(card => !card.IsFaceup());
+            if (setMonster.CurrentCoordinates.Location == 0 && setBackrow.CurrentCoordinates.Location == 0)
+                return null;
+
+            string? push = await BigPlayPendingAsync(context with { StateData = state });
+            if (state.CanBattlePhase && context.Header.CurrentTurn > 1 && setMonster.CurrentCoordinates.Location != 0)
+            {
+                var attackers = (await GetBotMonsterCardsAsync())
+                    .Where(card => card.IsFaceup() && card.IsAttack() && !card.Attacked).Select(card => card.Attack).ToArray();
+                int life = await CurrentField.GetBotLifePoints(isOwnSide: false);
+                var defenders = BoardAssessment.Defenders(theirMonsters, OpponentMemory);
+                if (BoardAssessment.TurnsToWin(attackers, defenders, life, maxTurns: 1) != 1)
+                {
+                    foreach (var candidate in theirMonsters.Where(card => !card.IsFaceup()))
+                    {
+                        var remaining = BoardAssessment.Defenders(theirMonsters.Where(card => !SameZone(card, candidate)), OpponentMemory);
+                        if (BoardAssessment.TurnsToWin(attackers, remaining, life, maxTurns: 1) != 1)
+                            continue;
+                        PendingBigPlayCards.Clear();
+                        return Clear(candidate, "clearing their set monster opens a lethal attack");
+                    }
+                }
+            }
+
+            if (push == null)
+                return null;
+            if (setBackrow.CurrentCoordinates.Location != 0 && !TryGetActivable(state, MysticalSpaceTyphoon, out _))
+                return Clear(setBackrow, push);
+            if (state.CanBattlePhase && theirMonsters.Count == 1 && setMonster.CurrentCoordinates.Location != 0)
+                return Clear(setMonster, push);
             return null;
+
+            IdleCmdResponse Clear(DynamicCard target, string why)
+            {
+                PlanTarget(context.Header.CurrentTurn, target, theirs: true);
+                CommitToBigPlay(context.Header.CurrentTurn);
+                string kind = target.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone ? "set monster" : "set spell/trap";
+                StapleNote(context, $"Raigeki Break clears their {kind} for a big play: {why}");
+                return raigeki.MainActivateFromIndex();
+            }
         }
     }
 }

@@ -305,7 +305,7 @@ namespace BotTest.Game.AI.Search
             var checkpoints = dump.Checkpoints.Select(cp => new ReplayCheckpoint(cp.State, cp.Phase, cp.View.ToView(),
                 cp.AnswerKey == null ? null : new ReplayStep(cp.AnswerState ?? cp.State, cp.AnswerKey, cp.AnswerLabel ?? cp.AnswerKey) { Exact = cp.AnswerExact },
                 cp.ChainOptions, cp.ChainCard, cp.ChainTargets)).ToList();
-            var replay = TurnReplay.Prepare(dump.Start.ToView(), dump.Ours, dump.Turn, checkpoints);
+            var replay = TurnReplay.Prepare(dump.Start.ToView(), dump.Ours, dump.Turn, checkpoints, dump.Options);
             replay.Start.BlankNextDraw = dump.BlankNextDraw;
             return replay;
         }

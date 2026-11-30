@@ -17,6 +17,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         /// runs it over next turn) loses what the tag-out is worth (CSV M6).</summary>
         [HoldCost(HoldCosts.Light)]
         public const string TagOutUnusable = "glads.tag-out-unusable";
+        [HoldCost(HoldCosts.Strong)]
+        public const string DevelopWithSkillSuccessor = "glads.develop-with-skill-successor";
         public const string TagPick = "glads.tag-pick";
         public const string Gyzarus = "glads.gyzarus";
         public const string Heraklinos = "glads.heraklinos";
