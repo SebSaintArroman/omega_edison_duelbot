@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -20,37 +20,37 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Risk tolerance at the start of the duel. Tune from logs.</summary>
-        [Tunable("Risk tolerance at the start of the duel. Tune from logs.")]
+        [Tunable("Risk tolerance at the start of the duel. Tune from logs.", Group = TableGroups.StrategicState)]
         public double RiskBase { get; set; } = 0.3;
 
-        [Tunable("Risk tolerance added when their clock on us is 2 turns.")]
+        [Tunable("Risk tolerance added when their clock on us is 2 turns.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskTwoTurnClock = new(0.2);
-        [Tunable("Risk tolerance added as our life points fall: this much at 0 LP, scaled from 8000.")]
+        [Tunable("Risk tolerance added as our life points fall: this much at 0 LP, scaled from 8000.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskLowLpMax = new(0.5);
-        [Tunable("Behind on cards (count or value): the curve starts at this (x (growth^deficit - 1)).")]
+        [Tunable("Behind on cards (count or value): the curve starts at this (x (growth^deficit - 1)).", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskBehindStart = new(0.03);
-        [Tunable("Behind on cards: how fast the added risk tolerance grows per card behind (2 = doubles each card).")]
+        [Tunable("Behind on cards: how fast the added risk tolerance grows per card behind (2 = doubles each card).", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskBehindGrowth = new(2);
-        [Tunable("Behind on cards: the most it adds to risk tolerance.")]
+        [Tunable("Behind on cards: the most it adds to risk tolerance.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskBehindMax = new(0.6);
-        [Tunable("Risk tolerance taken off when we're 2+ cards ahead.")]
+        [Tunable("Risk tolerance taken off when we're 2+ cards ahead.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskAheadDrop = new(0.1);
-        [Tunable("A stall (no LP change): risk tolerance added per turn past RiskStallFreeTurns.")]
+        [Tunable("A stall (no LP change): risk tolerance added per turn past RiskStallFreeTurns.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskStallPerTurn = new(0.1);
-        [Tunable("A stall: turns without an LP change before it starts adding risk tolerance.")]
+        [Tunable("A stall: turns without an LP change before it starts adding risk tolerance.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<int> RiskStallFreeTurns = new(2);
-        [Tunable("A stall: the most it adds to risk tolerance.")]
+        [Tunable("A stall: the most it adds to risk tolerance.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskStallMax = new(0.5);
-        [Tunable("Deck race: below this many cards in our deck, risk tolerance starts rising.")]
+        [Tunable("Deck race: below this many cards in our deck, risk tolerance starts rising.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<int> RiskDeckRaceFrom = new(15);
-        [Tunable("Deck race: the most it adds (at an empty deck, when ours is the smaller deck).")]
+        [Tunable("Deck race: the most it adds (at an empty deck, when ours is the smaller deck).", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskDeckRaceMax = new(0.4);
-        [Tunable("Deck race: the share that applies when their deck is no bigger than ours.")]
+        [Tunable("Deck race: the share that applies when their deck is no bigger than ours.", Group = TableGroups.StrategicState)]
         public static readonly Tuned<double> RiskDeckRaceAheadShare = new(0.3);
         /// <summary>Risk tolerance added per turn after turn 2, up to RiskStageMax.</summary>
-        [Tunable("Risk tolerance added per turn after turn 2, up to RiskStageMax.")]
+        [Tunable("Risk tolerance added per turn after turn 2, up to RiskStageMax.", Group = TableGroups.StrategicState)]
         public double RiskPerTurn { get; set; } = 0.03;
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.StrategicState)]
         public double RiskStageMax { get; set; } = 0.3;
 
         private int _prepareCount;
@@ -384,17 +384,17 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Weight of the Ryko hold (medium: user, "don't obsess over this ryko rule"). Tune from logs.</summary>
-        [Tunable("Weight of the Ryko hold (medium: user, \"don't obsess over this ryko rule\"). Tune from logs.")]
+        [Tunable("Weight of the Ryko hold (medium: user, \"don't obsess over this ryko rule\"). Tune from logs.", Group = TableGroups.RuleParams)]
         public double RykoHoldWeight { get; set; } = 0.5;
 
         /// <summary>Mirror Force chance from which spare attackers go to defence before battle, at neutral risk tolerance. Tune from logs.</summary>
-        [Tunable("Mirror Force chance from which spare attackers go to defence before battle, at neutral risk tolerance. Tune from logs.")]
+        [Tunable("Mirror Force chance from which spare attackers go to defence before battle, at neutral risk tolerance. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double ShelterMirrorChance { get; set; } = 0.15;
 
         // ------------------------------------------------------------------ low life points
 
         /// <summary>A typical attacker their hand can bring next turn (a Level 4 beater). Tune from logs.</summary>
-        [Tunable("A typical attacker their hand can bring next turn (a Level 4 beater). Tune from logs.")]
+        [Tunable("A typical attacker their hand can bring next turn (a Level 4 beater). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public int TypicalHandAttacker { get; set; } = 1800;
 
         /// <summary>
@@ -419,7 +419,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Chance from which a monster their deck can bring next turn counts as "they'll have it" for the exposure check. Tune from logs.</summary>
-        [Tunable("Chance from which a monster their deck can bring next turn counts as \"they'll have it\" for the exposure check. Tune from logs.")]
+        [Tunable("Chance from which a monster their deck can bring next turn counts as \"they'll have it\" for the exposure check. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double LikelyAttackerChance { get; set; } = 0.4;
 
         /// <summary> Their strongest likely attacker next turn: the biggest of
@@ -500,7 +500,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>A Blackwing synchro Vayu brings back (Armor Master 2500, Armed Wing 2300, Silverwind 2800). Tune from logs.</summary>
-        [Tunable("A Blackwing synchro Vayu brings back (Armor Master 2500, Armed Wing 2300, Silverwind 2800). Tune from logs.")]
+        [Tunable("A Blackwing synchro Vayu brings back (Armor Master 2500, Armed Wing 2300, Silverwind 2800). Tune from logs.", Group = TableGroups.RuleParams)]
         public int VayuSynchroAttack { get; set; } = 2500;
 
         // ------------------------------------------------------------------ bleeding

@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -20,7 +20,7 @@ namespace BotTest.Game.AI.Brains
         /// How much of a card's chance remains once it stayed unused when the opponent would have used it (they might
         /// have held it on purpose, so not zero).
         /// </summary>
-        [Tunable("How much of a card's chance remains once it stayed unused when the opponent would have used it (they might have held it on purpose, so not zero).")]
+        [Tunable("How much of a card's chance remains once it stayed unused when the opponent would have used it (they might have held it on purpose, so not zero).", Group = TableGroups.OpponentModeling)]
         public double EvidenceResidual { get; set; } = 0.2;
 
         /// <summary>
@@ -28,7 +28,7 @@ namespace BotTest.Game.AI.Brains
         /// too. Cards they held then keep this share of their Heavy Storm chance per spell/trap of theirs on the field
         /// (0.4 for one, 0.16 for two, ~0.06 for three: the more they set, the more a Storm would cost them). Tune from logs.
         /// </summary>
-        [Tunable("Weaker evidence: the opponent put their own spells/traps on the field, which their Heavy Storm would destroy too. Cards they held then keep this share of their Heavy Storm chance per spell/trap of theirs on the field (0.4 for one, 0.16 for two, ~0.06 for three: the more they set, the more a Storm would cost them). Tune from logs.")]
+        [Tunable("Weaker evidence: the opponent put their own spells/traps on the field, which their Heavy Storm would destroy too. Cards they held then keep this share of their Heavy Storm chance per spell/trap of theirs on the field (0.4 for one, 0.16 for two, ~0.06 for three: the more they set, the more a Storm would cost them). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double OwnBackrowResidual { get; set; } = 0.4;
 
         private int _stormSoftClearedCards;
@@ -179,11 +179,11 @@ namespace BotTest.Game.AI.Brains
         private bool _theyCouldWaitAtTurnEnd;
 
         /// <summary>Share of Heavy Storm chance kept when they skip a Storm while under no pressure (weak evidence).</summary>
-        [Tunable("Share of Heavy Storm chance kept when they skip a Storm while under no pressure (weak evidence).")]
+        [Tunable("Share of Heavy Storm chance kept when they skip a Storm while under no pressure (weak evidence).", Group = TableGroups.OpponentModeling)]
         public double UnpressuredStormResidual { get; set; } = 0.7;
 
         /// <summary>How much more the urge to hold back sets grows when they can wait (see TheyCanWait).</summary>
-        [Tunable("How much more the urge to hold back sets grows when they can wait (see TheyCanWait).")]
+        [Tunable("How much more the urge to hold back sets grows when they can wait (see TheyCanWait).", Group = TableGroups.OpponentModeling)]
         public double UnpressuredExposureFactor { get; set; } = 2;
 
         /// <summary>

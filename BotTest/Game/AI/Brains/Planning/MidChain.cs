@@ -316,7 +316,8 @@ namespace BotTest.Game.AI.Brains
                 // The plan's node is thin (its best answer on fewer than MinPlayLines lines): the search carries on
                 // from that node (same tree, same information).
                 if (news.Count == 0 && planned is { } thin)
-                    context.Bot.LogNote($"search: chain window: nothing new revealed, but the plan's node is thin ({planStep?.Visits ?? 0} lines behind its best answer); searching on from it");
+                    context.Bot.LogNote($"search: chain window: nothing new revealed, but the plan's node is thin (its best answer has {planStep?.Visits ?? 0} lines, " +
+                                        $"under the {StartLines} needed to play it without searching); searching on from it");
                 else if (news.Count > 0)
                     context.Bot.LogNote($"search: MID-CHAIN replan (new since the last search: {string.Join("; ", news)}); replaying {_sinceAnchor.Count} answer(s) since the last searched decision: " +
                                         (_sinceAnchor.Count == 0 ? "(none)" : string.Join(" -> ", _sinceAnchor.Select(s => s.Label))));
@@ -538,12 +539,33 @@ namespace BotTest.Game.AI.Brains
                 var planNode = PlannedNode(state);
                 var planStep = planNode is { } plan ? PlanNodeStep(plan.Node, options) : null;
                 string? original = planStep?.Key;
-                // Every pick is searched, the plan's node continued: the plan's pick is only the fallback.
+                // Nothing new since the plan and its pick here is strong enough (MinPlayLines+ lines, as at a chain window):
+                // the plan's pick stands, no re-search (the plan answers it, PlanAnswer).
+                if (!news && planStep is { } sure && sure.Visits >= StartLines && planNode is { } kept)
+                {
+                    string pickLabel = picks.First(p => p.Key == sure.Key).Label;
+                    bot.LogNote($"search: pick: nothing new revealed and the plan's pick is strong enough ({pickLabel}, " +
+                                $"score {BoardEvaluator.CuPm(sure.Mean, sure.StdErr)} over {sure.Visits} lines, {StartLines} needed): playing the plan's pick, no re-search");
+                    // The plan it follows, from this pick on: the page shows it with an icon where the score breakdown would be.
+                    string? childKey;
+                    lock (kept.Node.Lock)
+                        childKey = kept.Node.Children.Keys.FirstOrDefault(k => NodeLoose(k) == NodeLoose(sure.Key));
+                    var line = childKey != null ? Mcts.LineFrom(kept.Node, childKey) : new List<PlanStep>();
+                    string Clean(string s) => s.Replace('|', '/').Replace('^', ' ');
+                    bot.LogNote(string.Join('|', "plan kept", Clean(pickLabel), BoardEvaluator.CuPm(sure.Mean, sure.StdErr),
+                        sure.Visits.ToString(), StartLines.ToString(), string.Join('^', line.Select(s => Clean(s.Label)))));
+                    return null;
+                }
+                // Otherwise the pick is searched, the plan's node continued: the plan's pick is only the fallback.
                 var view = await BuildSearchViewAsync(bot);
-                bot.LogNote((news ? "search: MID-CHAIN replan at a pick (something new since the plan, no chain window to re-plan in)"
-                                  : planNode != null ? $"search: pick: the plan's node is thin ({planStep?.Visits ?? 0} lines behind its best pick); searching on from it"
-                                  : "search: pick: the plan never reached this choice (PLAN GAP); planning it now") + $"; replaying {_sinceAnchor.Count} answer(s)" +
-                            (original != null ? $"; the original plan's pick: {picks.First(p => p.Key == original).Label}" : ""));
+                string planPick = planStep is { } ps
+                    ? $"{picks.First(p => p.Key == ps.Key).Label} (score {BoardEvaluator.CuPm(ps.Mean, ps.StdErr)} over {ps.Visits} lines)"
+                    : "";
+                bot.LogNote((news ? "search: PICK RE-SEARCH (mid-chain replan: something new since the plan, no chain window to re-plan in)"
+                                  : planNode != null ? $"search: PICK RE-SEARCH: the plan's node is thin (its best pick has {planStep?.Visits ?? 0} lines, " +
+                                                       $"under the {StartLines} needed to play it without searching); searching on from it"
+                                  : "search: PICK RE-SEARCH: the plan never reached this choice (PLAN GAP); planning it now") +
+                            $"; replaying {_sinceAnchor.Count} answer(s)" + (original != null ? $"; the plan's pick: {planPick}" : ""));
                 var outcome = await MidChainSearchAsync(bot, anchor, view, options, original ?? options[0], news ? null : planNode, ct, state);
                 _revealsSearched = _revealsSinceAnchor.Count;
                 _deckSearched = view.OwnDeck.Count;
@@ -582,9 +604,14 @@ namespace BotTest.Game.AI.Brains
                     return await TurnStartPickAsync(bot, state, data, ct);
                 }
                 var pick = picks.First(p => p.Key == chosen);
-                bot.LogNote($"search: {pick.Label} " + (best != null
-                    ? $"(score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines{(original != null && original != chosen ? ", over the original plan's pick" : "")})"
+                string planVerdict = original != null && outcome?.Stat(original) is { } plannedStat
+                    ? $"; the plan's {picks.First(p => p.Key == original).Label}: {BoardEvaluator.CuPm(plannedStat.Mean, plannedStat.StdErr)} over {plannedStat.Visits} lines"
+                    : "";
+                bot.LogNote($"search: pick re-search chose {pick.Label} " + (best != null
+                    ? $"(score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines{(original != null && original != chosen ? ", replacing the plan's pick" : ", the plan's pick")}{planVerdict}); score breakdown below"
                     : "(the original plan's pick: the search had no verdict)"));
+                if (outcome != null && best != null)
+                    LogBreakdowns(bot, outcome, chosen, options.ToHashSet(), original);
                 return pick.Indexes.Select(i => (byte)i).ToList();
             }
             catch (Exception ex)

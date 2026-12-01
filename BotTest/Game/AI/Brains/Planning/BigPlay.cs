@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -40,7 +40,7 @@ namespace BotTest.Game.AI.Brains
             (_committedBigPlayCards.Contains(cardId) || (materials ?? Enumerable.Empty<DynamicCard>()).Any(m => _committedBigPlayCards.Contains(m.ID)));
 
         /// <summary>A monster at least this big counts as a strong monster for "big play" purposes.</summary>
-        [Tunable("A monster at least this big counts as a strong monster for \"big play\" purposes.")]
+        [Tunable("A monster at least this big counts as a strong monster for \"big play\" purposes.", Group = TableGroups.CardEvaluation)]
         public int StrongMonsterAttack { get; set; } = 2000;
 
         /// <summary>

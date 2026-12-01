@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -14,7 +14,7 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Mirror Force chance from which DAD clears a set card before attacking, even at the cost of a graveyard piece.</summary>
-        [Tunable("Mirror Force chance from which DAD clears a set card before attacking, even at the cost of a graveyard piece.")]
+        [Tunable("Mirror Force chance from which DAD clears a set card before attacking, even at the cost of a graveyard piece.", Group = TableGroups.RuleParams)]
         public double DadClearBackrowMirrorChance { get; set; } = 0.1;
 
         /// <summary>Why destroying one of their monsters with Dark Armed Dragon makes our board lethal this turn, or null.</summary>

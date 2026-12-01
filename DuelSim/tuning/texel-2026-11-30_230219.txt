@@ -1,0 +1,38 @@
+Texel fit on C:\Users\Seb\Documents\GitHub\omega_edison_duelbot\DuelSim\dataset\positions.db
+576 positions from 18 duels (Vayu 154, MachinaControl 124, MachinaJinzo 118, GladiatorControl 114, HeroFrog 34, Blackwing 32)
+  skipped 146: cancelled or errored duels, or no result
+  skipped 332: played with a tuning file, or decks without a bot (--include-tuned keeps the tuning-file seats)
+
+Stage 1: the score's scale K (card units for a 73% win chance) with today's weights
+  fitted K = 5.93  (log-loss 0.6284);  the search's Scale = 3 (log-loss 0.6694);  coin flip 0.6931
+
+Stage 2: one multiplier per term at K = 5.93; held-out log-loss by duel (5 folds)
+  today's weights 0.6284
+  pull 0      0.6250  <- best
+  pull 0.0003 0.6551
+  pull 0.001  0.6643
+  pull 0.003  0.6587
+  pull 0.01   0.6475
+  pull 0.03   0.6384
+  pull 0.1    0.6324
+  pull 0.3    0.6299
+  !! only 18 duels: K is usable, but 13 multipliers need about 100+ duels; below that they chase noise
+  the fit beats today's weights on unseen duels by 0.0034
+
+Multipliers (1 = keep the term as it is; 95% range from 200 bootstraps over duels)
+  term                           mult       95% range  used in  tunables
+  Our board                     -2.09   -4.06 - -0.93      437  BoardScore terms (our side)  *
+  Their board                   -2.55   -5.53 - -1.12      436  BoardScore terms (their side)  *
+  Board dominance               30.69  -10.27 - 57.87      393  Dominance
+  Their threat to our board     -3.21   -4.92 - -2.24      557  Threat  *
+  Our clock on them              9.28    5.34 - 17.02      197  BoardAssessment.ClockValue  *
+  Their clock on us             36.84   24.90 - 67.01      414  TheirClockShare / ClockValue  *
+  Hand cards (count)             1.82    -3.60 - 7.26      455  PlusOneBonus
+  Hand card values              -3.80   -7.72 - -1.26      548  HandCardBase / HandAtkScale / hand values  *
+  Monsters (count)               1.31    -5.48 - 6.85      406  MonsterCardValue
+  Spells/traps (count)           1.29    -2.17 - 7.83      307  PlusOneBonus
+  Set trap values               14.66  -11.95 - 28.42      215  set trap values
+  Graveyard values               2.00    -2.76 - 5.31      503  GraveValue
+  Live Vayu pairs               -9.12   -29.00 - 2.28       27  grave pairs
+  * = the 95% range leaves out 1: the data says this term's weight is off. A proposal only: nothing is changed.
+done in 0.5 s

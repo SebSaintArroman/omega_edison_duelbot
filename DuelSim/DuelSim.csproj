@@ -31,7 +31,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="..\BotTest\scoring-table.csv" Link="scoring-table.csv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.2-beta1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.0" />
   </ItemGroup>

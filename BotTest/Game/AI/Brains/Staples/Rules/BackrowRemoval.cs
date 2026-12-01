@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -9,7 +9,7 @@ using static BotTest.Game.AI.CardId;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// Removing their backrow in the Main Phase: Heavy Storm, Lyla, MST for a big play. RULES deck.heavy-storm,
+    /// Removing their backrow in the Main Phase: Heavy Storm, Lyla, MST / Raigeki Break / Heavy Storm / Ryko (RykoForBigPlay.cs) for a big play. RULES deck.heavy-storm,
     /// deck.lyla-after-battle, deck.lyla-destroy, deck.mst-for-big-play.
     /// </summary>
     public abstract partial class DeckBotBrain
@@ -45,7 +45,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Chance to gamble Lyla's attack into their set card when we don't need it gone much. Tune from logs.</summary>
-        [Tunable("Chance to gamble Lyla's attack into their set card when we don't need it gone much. Tune from logs.")]
+        [Tunable("Chance to gamble Lyla's attack into their set card when we don't need it gone much. Tune from logs.", Group = TableGroups.RuleParams)]
         public double LylaGambleChance { get; set; } = 0.5;
 
         private (int Turn, string? Why) _lylaGamble = (-1, null);
@@ -90,10 +90,14 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         protected async Task<IdleCmdResponse?> TryBackrowRemovalAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, int theirSpells, int ourOtherSpells)
         {
-            if (TryGetActivable(state, HeavyStorm, out _) &&
-                await HeavyStormReasonAsync(context, theirSpells, ourOtherSpells) is string stormWhy &&
+            // Heavy Storm for card advantage first. Clearing the way for a big play goes by preference (user, 2026-11-30): MST,
+            // Raigeki Break, Heavy Storm, then a face-down Ryko.
+            string? stormWhy = TryGetActivable(state, HeavyStorm, out _) ? await HeavyStormReasonAsync(context, theirSpells, ourOtherSpells) : null;
+            bool stormForAdvantage = stormWhy?.StartsWith("card advantage") == true;
+            IdleCmdResponse response;
+            if (stormForAdvantage &&
                 await DestructionNegatedAsync(context, HeavyStorm) == null &&
-                TryActivateStaple(context, state, HeavyStorm, stormWhy, out var response, DeckRules.HeavyStorm))
+                TryActivateStaple(context, state, HeavyStorm, stormWhy!, out response, DeckRules.HeavyStorm))
                 return response;
             if (theirSpells > 0 && TryGetActivable(state, LylaLightswornSorceress, out var lyla) && await LylaAttacksFirstAsync(context, state, lyla) is string attackFirst &&
                 Rule(DeckRules.LylaAfterBattle))
@@ -113,7 +117,13 @@ namespace BotTest.Game.AI.Brains
                 CommitToBigPlay(context.Header.CurrentTurn);
                 return response;
             }
-            return await TryRaigekiForBigPlayAsync(context, state);
+            if (await TryRaigekiForBigPlayAsync(context, state) is IdleCmdResponse raigeki)
+                return raigeki;
+            if (stormWhy != null && !stormForAdvantage &&
+                await DestructionNegatedAsync(context, HeavyStorm) == null &&
+                TryActivateStaple(context, state, HeavyStorm, stormWhy, out response, DeckRules.HeavyStorm))
+                return response;
+            return await TryRykoForBigPlayAsync(context, state);
         }
 
         /// <summary>Spend Raigeki Break before a major play when the target is in its way.</summary>

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using BotTest.Game.AI.Brains;
 using OmegaBotWrapper.Enum;
 
@@ -131,6 +131,8 @@ namespace BotTest.Game.AI.Search
             public bool Borrowed { get; set; }
             public bool DestroyAtOwnersEnd { get; set; }
             public bool? Negated { get; set; }
+            public bool BanishOnLeave { get; set; }
+            public bool GladiatorSummoned { get; set; }
             public int PositionLockEnds { get; set; }
             public int UsedEffectMask { get; set; }
             public int FutureFusionCounter { get; set; } = -1;
@@ -146,6 +148,7 @@ namespace BotTest.Game.AI.Search
                 Battled = c.Battled, Attack = c.Attack, Defense = c.Defense, Borrowed = c.Borrowed, DestroyAtOwnersEnd = c.DestroyAtOwnersEnd,
                 PositionLockEnds = c.PositionLockEnds, UsedEffectMask = c.UsedEffectMask,
                 FutureFusionCounter = c.FutureFusionCounter, FutureFusionCode = c.FutureFusionCode, Negated = c.Negated,
+                BanishOnLeave = c.BanishOnLeave, GladiatorSummoned = c.GladiatorSummoned,
             };
 
             public ViewCard ToCard(bool legacyVayu = false) => new(Code, Sequence, Position, Owner, Attacked,
@@ -154,7 +157,8 @@ namespace BotTest.Game.AI.Search
                 Counters.Where(t => t.Length == 2).Select(t => (t[0], t[1])).ToList(),
                 Improper, ThisTurn, NoAttack, BaseAttack, BaseDefense, Battled, Attack, Defense, Borrowed, DestroyAtOwnersEnd,
                 PositionLockEnds, UsedEffectMask, FutureFusionCounter, FutureFusionCode,
-                Negated ?? (legacyVayu && Improper && (Code is CardId.BlackwingArmedWing or CardId.BlackwingArmorMaster or CardId.BlackwingSilverwindTheAscendant)));
+                Negated ?? (legacyVayu && Improper && (Code is CardId.BlackwingArmedWing or CardId.BlackwingArmorMaster or CardId.BlackwingSilverwindTheAscendant)),
+                BanishOnLeave, GladiatorSummoned);
         }
 
         internal sealed class ViewDto
@@ -190,6 +194,9 @@ namespace BotTest.Game.AI.Search
             public List<int> Main2Summoned { get; set; } = new();
             public List<int> ActivatedThisTurn { get; set; } = new();
             public bool LylaEffectUsed { get; set; }
+            public bool TheirWabokuThisTurn { get; set; }
+            public bool NoAttackAfterWaboku { get; set; }
+            public bool ColdWaveActive { get; set; }
             public int DrawsAtStart { get; set; }
             public List<int> KnownTop { get; set; } = new();
             public List<int> ForcedDraws { get; set; } = new();
@@ -221,11 +228,12 @@ namespace BotTest.Game.AI.Search
                 NormalSummonUsed = v.NormalSummonUsed, EnemyNormalSummonUsed = v.EnemyNormalSummonUsed, BattlePhaseDone = v.BattlePhaseDone, FirstTurnOfDuel = v.FirstTurnOfDuel, RealTurn = v.RealTurn,
                 StrategicState = v.StrategicState, OpponentSummonedAndAttackedWithThreatTurn = v.OpponentSummonedAndAttackedWithThreatTurn,
                 InBattlePhase = v.InBattlePhase, OnlyAttackerZone = v.OnlyAttackerZone, Main2Summoned = v.Main2Summoned.ToList(),
-                ActivatedThisTurn = v.ActivatedThisTurn.ToList(), LylaEffectUsed = v.LylaEffectUsed, DrawsAtStart = v.DrawsAtStart,
+                ActivatedThisTurn = v.ActivatedThisTurn.ToList(), LylaEffectUsed = v.LylaEffectUsed, ColdWaveActive = v.ColdWaveActive, DrawsAtStart = v.DrawsAtStart,
                 KnownTop = v.KnownTop.ToList(), ForcedDraws = v.ForcedDraws.ToList(), RandomPicks = v.RandomPicks.ToList(),
                 ArrivedThisTurn = new(v.ArrivedThisTurn), EnemyArrivedThisTurn = new(v.EnemyArrivedThisTurn),
                 SkipTurns = v.SkipTurns, BlankNextDraw = v.BlankNextDraw, EnemyKnownExtra = v.EnemyKnownExtra.ToList(), EnemyDeckTop = v.EnemyDeckTop.ToList(), EnemyDeckKnown = v.EnemyDeckKnown.ToList(), EnemyDeckRest = v.EnemyDeckRest.ToList(),
                 EnemyLikelySetDefense = v.EnemyLikelySetDefense, EnemyHonestSuspected = v.EnemyHonestSuspected,
+                TheirWabokuThisTurn = v.TheirWabokuThisTurn, NoAttackAfterWaboku = v.NoAttackAfterWaboku,
             };
 
             public SearchView ToView()
@@ -239,8 +247,9 @@ namespace BotTest.Game.AI.Search
                     BattlePhaseDone = BattlePhaseDone, FirstTurnOfDuel = FirstTurnOfDuel, RealTurn = RealTurn, InBattlePhase = InBattlePhase,
                     StrategicState = StrategicState, OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
                     DrawsAtStart = DrawsAtStart, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
-                    LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense,
+                    LylaEffectUsed = LylaEffectUsed, ColdWaveActive = ColdWaveActive, EnemyLikelySetDefense = EnemyLikelySetDefense,
                     EnemyHonestSuspected = EnemyHonestSuspected,
+                    TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
                 };
                 v.LifePoints[0] = LifePoints.ElementAtOrDefault(0);
                 v.LifePoints[1] = LifePoints.ElementAtOrDefault(1);

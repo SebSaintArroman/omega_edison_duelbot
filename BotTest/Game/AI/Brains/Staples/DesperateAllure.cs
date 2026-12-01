@@ -15,7 +15,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Allure of Darkness may be played as the last card in hand (clearing the hand to draw out of a bad spot), in this strategic
         /// state (StateTuning: Desperate only, built in).</summary>
-        [Tunable("Allure of Darkness may be played as the last card in hand, clearing the hand to draw out of a bad spot (the desperate Allure routine). Per strategic state: on only when Desperate.", StateDefaults = "Desperate=true")]
+        [Tunable("Allure of Darkness may be played as the last card in hand, clearing the hand to draw out of a bad spot (the desperate Allure routine). Per strategic state: on only when Desperate.", StateDefaults = "Desperate=true", Group = TableGroups.RuleParams)]
         internal static readonly Tuned<bool> AllureAsLastCard = new(false);
         private TagRules.BotStrategicState? _strategicStateOverride;
         private TagRules.BotStrategicState _assessedStrategicState;

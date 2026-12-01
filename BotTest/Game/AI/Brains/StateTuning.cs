@@ -4,8 +4,8 @@ namespace BotTest.Game.AI.Brains
 {
     /// <summary> Per-state parameters. Every tunable may have a value per strategic state, written in the tuning
     /// file as <c>Key@State = value</c> next to its base line (<c>Key = value</c>):
-    /// <c>Mcts.HeavyStormFear@Desperate = 0</c>, <c>DeckBotBrain.HoldCost.deck.x@Conservative = 2.25</c>,
-    /// <c>DeckBotBrain.Rule.deck.y@Desperate = 0</c>. A state without its own value falls back along its chain:
+    /// <c>Mcts.HeavyStormFear@Desperate = 0</c>, <c>DeckBotBrain.deck.x.BreakCost@Conservative = 2.25</c>,
+    /// <c>DeckBotBrain.deck.y.FireChance@Desperate = 0</c>. A state without its own value falls back along its chain:
     /// Desperate to Threatened (Desperate always acts Threatened), then the base. Which state applies:
     ///  - a brain's own numbers (its [Tunable] properties), rule probabilities and hold costs: that brain's strategic state (a search line's
     ///    brain: its state at that point of the line), switched at the start of every decision (DeckBotBrain.ApplyStateTuning);

@@ -19,34 +19,25 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The moves held back at the current decision (see Hold), for the search.</summary>
         internal IReadOnlyList<HeldMove> Holds => _holds.Moves;
 
-        /// <summary> What a search line pays for going against a hold of this rule. The brain's rules are strong
-        /// suggestions, not bans: a line that breaks one must gain more than this to win. Per rule: the tier
-        /// declared on its constant ([HoldCost(HoldCosts.Strong)]), else Standard (1.5), or a value tuning set on
-        /// this brain (Rules.SetCost).
+        /// <summary> What a search line pays for going against a hold of this rule: the rule's weight (its BreakCost or
+        /// FollowBonus row; the brain's rules are strong suggestions, not bans: a line that breaks one must gain more than
+        /// this to win), in our strategic state (StateTuning: a resource hold's own Conservative weight). 0 for a hard
+        /// rule (the search filters its moves).
         /// </summary>
-        protected virtual double HoldCost(string rule) =>
-            // Sets held for Main Phase 2 (spell/trap and monster) cost their own tier: the only charge for a Main
-            // Phase 1 set. In our strategic state (StateTuning: a resource hold's own Conservative cost).
-            Rules.Cost(rule, StrategicState);
+        protected double HoldCost(string rule) => Rules.Cost(rule, StrategicState);
 
-        // Rules whose summon holds the search now checks on the actual line (LineTally): a monster summoned that
-        // never attacks, uses an effect or leaves the field; Lyla's effect, a union equip, or a set in Main Phase 1
-        // before the Battle Phase; Miracle Fusion with no Battle Phase after it. Their holds cost nothing in the
-        // search, so nothing is charged twice; the brain's own play still follows them.
-        private static readonly HashSet<string> CheckedOnTheLine = new()
-        {
-            DeckRules.LylaAfterBattle, Bots.MasterDuel.Machina.MachinaRules.UnionEquipAfterBattle,
-            Bots.MasterDuel.HeroFrog.HeroFrogRules.FusionWaitsForBattle, Bots.MasterDuel.Blackwing.BlackwingRules.BodyNeedsPurpose,
-        };
-        // Rules that hold both summons and sets back: only their summons are checked on the line.
+        // Lyla after battle, union equips after battle, Miracle Fusion waiting for battle and Blackwing's body-needs-purpose are
+        // checked on the actual line instead (LineTally: LineRules.LylaBeforeBattleCost, EquipBeforeBattleCost,
+        // FusionWithoutBattleCost, IdleSummonCost): their weights are 0 in the table, so nothing is charged twice.
+        // Rules that hold both summons and sets back: only their summons are checked on the line (IdleSummonCost), so a
+        // held summon counts 0 and a held set counts the rule's weight.
         private static readonly HashSet<string> SummonsCheckedOnTheLine = new()
         {
             DeckRules.NoBlockers, Bots.MasterDuel.Blackwing.BlackwingRules.NoPointlessSummon,
         };
 
         private double HoldCost(string rule, MainAction? action) =>
-            CheckedOnTheLine.Contains(rule) || action is MainAction.Summon or MainAction.SpSummon && SummonsCheckedOnTheLine.Contains(rule)
-                ? 0 : HoldCost(rule);
+            action is MainAction.Summon or MainAction.SpSummon && SummonsCheckedOnTheLine.Contains(rule) ? 0 : HoldCost(rule);
 
         /// <summary>
         /// Records that the brain considered this move and held it back by this rule. Called where a rule rejects a move, so
@@ -96,7 +87,7 @@ namespace BotTest.Game.AI.Brains
         private double? _rollChance;
 
         /// <summary>Minimum estimated chance for the brain to hold a move.</summary>
-        [Tunable("A former dice roll: the brain holds the move itself when the chance is at least this (the search pays the cost in proportion either way).")]
+        [Tunable("A former dice roll: the brain holds the move itself when the chance is at least this (the search pays the cost in proportion either way).", Group = TableGroups.Search)]
         public static readonly Tuned<double> HoldChanceForBrain = new(0.5);
 
         /// <summary>A hold on answers whose key starts with this prefix ("chain:" for a chain window's answers).</summary>

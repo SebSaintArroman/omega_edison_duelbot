@@ -112,7 +112,7 @@ public static class BrainParams
             double old = current[name];
             bool isInt = types.TryGetValue(name, out var t) && t == typeof(int);
             double value;
-            if (name.Contains(".Rule.", StringComparison.Ordinal))
+            if (BotTest.Game.AI.Brains.RuleKeys.IsSwitch(name)) // <Brain>.<rule>.FireChance / .HardRule / .BrainPick
                 value = old >= 0.5 ? 0 : 1;
             else if (IsRule(name))
                 // Rule probabilities move additively: e.g. 1 -> 0.85, or a switched-off candidate 0 -> 0.15.

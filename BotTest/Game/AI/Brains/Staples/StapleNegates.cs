@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -87,15 +87,15 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Push chance multiplier with Solemn Judgment set. Tune from logs.</summary>
-        [Tunable("Push chance multiplier with Solemn Judgment set. Tune from logs.")]
+        [Tunable("Push chance multiplier with Solemn Judgment set. Tune from logs.", Group = TableGroups.RuleParams)]
         public double SolemnPushBoost { get; set; } = 2;
 
         /// <summary>Below this many LP, paying half for Solemn Judgment is too risky to count on it. Tune from logs.</summary>
-        [Tunable("Below this many LP, paying half for Solemn Judgment is too risky to count on it. Tune from logs.")]
+        [Tunable("Below this many LP, paying half for Solemn Judgment is too risky to count on it. Tune from logs.", Group = TableGroups.RuleParams)]
         public int SolemnMinLifePoints { get; set; } = 2000;
 
         /// <summary>ATK from which a summoned big threat is "major" enough for Solemn Judgment. Tune from logs.</summary>
-        [Tunable("ATK from which a summoned big threat is \"major\" enough for Solemn Judgment. Tune from logs.")]
+        [Tunable("ATK from which a summoned big threat is \"major\" enough for Solemn Judgment. Tune from logs.", Group = TableGroups.RuleParams)]
         public int SolemnMajorThreatAtk { get; set; } = 2800;
 
         protected static bool IsExtraDeckMonster(DynamicCard card) =>
@@ -354,7 +354,7 @@ namespace BotTest.Game.AI.Brains
         private readonly Random _solemnRandom = new();
 
         /// <summary>ATK from which our own monster is worth saving with Compulsory Evacuation Device. Tune from logs.</summary>
-        [Tunable("ATK from which our own monster is worth saving with Compulsory Evacuation Device. Tune from logs.")]
+        [Tunable("ATK from which our own monster is worth saving with Compulsory Evacuation Device. Tune from logs.", Group = TableGroups.RuleParams)]
         public int CompulsorySaveMinAtk { get; set; } = 2000;
 
         /// <summary>The attacker is an Extra Deck monster or a token: bouncing it removes it for good.</summary>

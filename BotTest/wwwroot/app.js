@@ -22,6 +22,9 @@ const commentList = document.getElementById("commentList");
 const commentCount = document.getElementById("commentCount");
 const cardPreview = document.getElementById("cardPreview");
 const cardPreviewImage = document.getElementById("cardPreviewImage");
+const decisionPanel = document.getElementById("decisionPanel");
+const decisionPanelSummary = document.getElementById("decisionPanelSummary");
+const decisionPanelBody = document.getElementById("decisionPanelBody");
 
 const RANDOM_DECK_ID = "random";
 const MAX_TERMINAL_LINES = 4000;
@@ -173,6 +176,8 @@ const DETAIL_LINE = /^\s+detail ([a-z ]+): (.*)$/;
 // A move's score breakdown, one line per move on offer (the played one first): "breakdown: move|score|lines|loss|lethal|parts|role|
 // interval|line" (see addBreakdown).
 const BREAKDOWN_LINE = /^\s+breakdown: (.*)$/;
+// A pick that kept the plan without a new search: "plankept: pick|score|lines|needed|step^step" (see addPlanKept).
+const PLAN_KEPT_LINE = /^\s+plankept: (.*)$/;
 const CHATTER_LINE = /^(OnSelectCard|Selecting defender|No specific defender|No advantageous attack|\[Random deck\]|\[Bot \d+\] \[(?!DuelLog)|\[DECK BOT BRAIN\]|OnBattleCmd|OnIdleCmd|Direct Attack with Card ID|Attack with Card ID|No attackable cards)/;
 // ASP.NET's own startup lines ("info: Microsoft.Hosting.Lifetime[14]", "Now listening on ...").
 const HOSTING_LINE = /^\s*(warn|info|dbug|fail|crit|trce): Microsoft\.|^\s*(Now listening on|Application started|Hosting environment|Content root path|The ASP\.NET Core developer certificate)/;
@@ -183,6 +188,7 @@ const PHASE_NAMES = {
 
 let currentEntry = null;
 let currentTurn = null;
+let selectedEntry = null; // the decision shown in the box under the terminal
 let skippingZone = false; // inside a skipped zone-choice entry (its indented lines are skipped too)
 
 function actionTone(verb) {
@@ -214,32 +220,29 @@ function buildDecision(match) {
   if (verbMatch) {
     verb.textContent = verbMatch[1].toLowerCase();
     verb.dataset.tone = actionTone(verbMatch[1]);
-    renderWithCardCodes(what, verbMatch[2]);
+    renderWithCardCodes(what, verbMatch[2].replace(/^[:,]\s*/, ""));
   } else {
     verb.hidden = true;
     renderWithCardCodes(what, action);
   }
-  // One summary line per action; click it for the reasons and details (time, cards, options, notes).
-  const caret = document.createElement("span");
-  caret.className = "entry-caret";
-  caret.setAttribute("aria-hidden", "true");
-  head.append(caret, stamp, phaseChip, verb, what);
+  // One summary line per action; click it to show its reasons and details (time, cards, options, notes) in the box under the
+  // terminal (user, 2026-11-30), the line itself highlighted. Another click (or a click on the box's header) hides it again.
+  head.append(stamp, phaseChip, verb, what);
   head.tabIndex = 0;
   head.setAttribute("role", "button");
-  head.setAttribute("aria-expanded", "false");
-  const toggle = () => {
-    const open = entry.dataset.open !== "true";
-    entry.dataset.open = open ? "true" : "false";
-    head.setAttribute("aria-expanded", open ? "true" : "false");
-  };
-  head.addEventListener("click", toggle);
+  head.setAttribute("aria-pressed", "false");
+  head.addEventListener("click", () => selectEntry(entry));
   head.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      toggle();
+      selectEntry(entry);
     }
   });
-  entry.append(head);
+  // Its reasons, breakdowns and details: kept here (hidden) and moved into the box while selected; later lines still land in it.
+  const body = document.createElement("div");
+  body.className = "entry-body";
+  entry.body = body;
+  entry.append(head, body);
   if (verbMatch && actionTone(verbMatch[1]) === "quiet") {
     entry.dataset.quiet = "true";
   }
@@ -248,6 +251,40 @@ function buildDecision(match) {
     entry.dataset.pass = "true";
   }
   return { entry, turn: Number(turn) };
+}
+
+// Show this decision in the box under the terminal (or hide it, when it's the one shown).
+function selectEntry(entry) {
+  const previous = selectedEntry;
+  if (previous) {
+    previous.dataset.selected = "false";
+    previous.querySelector(".entry-head").setAttribute("aria-pressed", "false");
+    previous.append(previous.body);
+  }
+  selectedEntry = previous === entry ? null : entry;
+  if (!selectedEntry) {
+    decisionPanel.hidden = true;
+    decisionPanelSummary.replaceChildren();
+    return;
+  }
+  entry.dataset.selected = "true";
+  entry.querySelector(".entry-head").setAttribute("aria-pressed", "true");
+  refreshSelectedSummary();
+  decisionPanelBody.replaceChildren(entry.body);
+  decisionPanel.hidden = false;
+  decisionPanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+// The box's copy of the selected decision's summary line (refreshed when its strategic state tag or flag arrives).
+function refreshSelectedSummary() {
+  if (!selectedEntry) return;
+  const copy = selectedEntry.querySelector(".entry-head").cloneNode(true);
+  copy.className = "entry-head decision-panel-head";
+  copy.removeAttribute("tabindex");
+  copy.removeAttribute("role");
+  copy.removeAttribute("aria-pressed");
+  decisionPanelSummary.replaceChildren(copy);
+  decisionPanelSummary.dataset.flag = selectedEntry.dataset.flag || "";
 }
 
 function addReason(source, text, validator) {
@@ -269,14 +306,15 @@ function addReason(source, text, validator) {
       icon.textContent = state[1];
       icon.title = `Strategic state: ${text}`;
       icon.setAttribute("aria-label", icon.title);
+      if (currentEntry === selectedEntry) refreshSelectedSummary();
       return icon;
     }
   }
-  let list = currentEntry.querySelector(".entry-reasons");
+  let list = currentEntry.body.querySelector(":scope > .entry-reasons");
   if (!list) {
     list = document.createElement("ul");
     list.className = "entry-reasons";
-    currentEntry.append(list);
+    currentEntry.body.append(list);
     currentEntry.dataset.quiet = "false";
   }
   const item = document.createElement("li");
@@ -319,6 +357,7 @@ function addReason(source, text, validator) {
       body.append(table);
     }
     item.append(tag, body);
+    if (currentEntry === selectedEntry) refreshSelectedSummary();
     // The search's notes go in their own fold, closed by default. An override or an unplanned chain still flags the summary line.
     if (source === "mcts" || source === "search") {
       searchNotes(list).append(item);
@@ -455,8 +494,7 @@ function renderBreakdownCard(b) {
   card.dataset.role = b.played ? "played" : "alternative";
   const title = element("div", "breakdown-title");
   title.append(element("span", "breakdown-role", b.played ? "Played" : "Alternative"));
-  const name = element("span", "breakdown-move");
-  renderWithCardCodes(name, b.move);
+  const name = element("span", "breakdown-move", b.move);
   title.append(name);
   card.append(title);
   if (b.divergence)
@@ -498,8 +536,7 @@ function renderBreakdownCard(b) {
     }
     for (const part of list) {
       const tr = element("tr");
-      const rule = element("td");
-      renderWithCardCodes(rule, part.name);
+      const rule = element("td", "", part.name);
       const barCell = element("td", "breakdown-bar-cell");
       const bar = element("span", "breakdown-bar");
       bar.dataset.tone = tone;
@@ -513,16 +550,14 @@ function renderBreakdownCard(b) {
       // a click on the part opens them. Each shows the rule's contribution relative to the decision position.
       const subs = (b.subRows[part.name] || []).filter((s) => Math.abs(s.value) >= 0.005)
         .sort((x, y) => Math.abs(y.value) - Math.abs(x.value));
-      const changes = b.cardChanges[part.name] || [];
-      if (subs.length || changes.length) {
+      if (subs.length) {
         tr.classList.add("breakdown-has-subs");
+        tr.dataset.open = "true";
         rule.prepend(element("span", "breakdown-sub-caret", "›"));
         const subRows = subs.map((sub) => {
           const subTr = element("tr", "breakdown-sub");
-          subTr.hidden = true;
           const subName = element("td", "breakdown-sub-name");
-          if (sub.cardId) subName.append(createCardCodeElement(sub.cardId, sub.name));
-          else subName.textContent = sub.name;
+          subName.textContent = sub.name;
           const subBarCell = element("td", "breakdown-bar-cell");
           const subBar = element("span", "breakdown-bar breakdown-sub-bar");
           subBar.dataset.tone = sub.value >= 0 ? "positive" : "negative";
@@ -534,28 +569,6 @@ function renderBreakdownCard(b) {
           table.append(subTr);
           return subTr;
         });
-        if (changes.length) {
-          const changesRow = element("tr", "breakdown-sub");
-          changesRow.hidden = true;
-          const cell = element("td", "breakdown-sub-name");
-          cell.colSpan = 3;
-          const details = element("details");
-          details.append(element("summary", "", "Cards changed"));
-          details.append(element("div", "", "Average copies per scored line"));
-          const list = element("ul");
-          for (const change of changes.sort((a, b) => a.name.localeCompare(b.name))) {
-            const item = element("li");
-            if (change.cardId) item.append(createCardCodeElement(change.cardId, change.name));
-            else item.textContent = change.name;
-            item.append(document.createTextNode(change.value < 0.001 ? " (<0.001)" : ` (${Number(change.value.toFixed(3))})`));
-            list.append(item);
-          }
-          details.append(list);
-          cell.append(details);
-          changesRow.append(cell);
-          table.append(changesRow);
-          subRows.push(changesRow);
-        }
         tr.addEventListener("click", () => {
           const open = tr.dataset.open !== "true";
           tr.dataset.open = String(open);
@@ -607,7 +620,7 @@ function renderBreakdownCard(b) {
       tr.dataset.side = step.ours ? "us" : "them";
       const label = element("td", "breakdown-step");
       label.append(element("span", "breakdown-who", step.ours ? "us" : "them"));
-      renderWithCardCodes(label, ` ${step.label}`);
+      label.append(` ${step.label}`);
       if (step.rollout) {
         // Past the search tree: the brain's own play in the line that made the last tree step, unscored.
         tr.dataset.rollout = "true";
@@ -645,7 +658,7 @@ function addBreakdown(payload) {
   if (!b) {
     return false;
   }
-  let box = currentEntry.querySelector(":scope > .entry-breakdown");
+  let box = currentEntry.body.querySelector(":scope > .entry-breakdown");
   if (!box) {
     box = element("section", "entry-breakdown");
     const left = element("div", "breakdown-column breakdown-left");
@@ -672,7 +685,7 @@ function addBreakdown(payload) {
       if (chosen) slot.replaceChildren(renderBreakdownCard(chosen));
     });
     // Under the reasons, above the details.
-    currentEntry.insertBefore(box, currentEntry.querySelector(":scope > .entry-more"));
+    currentEntry.body.insertBefore(box, currentEntry.body.querySelector(":scope > .entry-more"));
     currentEntry.dataset.quiet = "false";
   }
   if (b.played) {
@@ -703,6 +716,42 @@ function addBreakdown(payload) {
   return true;
 }
 
+// A pick that kept the plan without a new search ("plankept: pick|score|lines|needed|step^step"): no score breakdown, so a card
+// with an icon stands where the table would be, with the plan's line it follows from this pick on.
+function addPlanKept(payload) {
+  if (!currentEntry) {
+    return false;
+  }
+  const [pick, score, lines, needed, steps] = payload.split("|");
+  if (!pick) {
+    return false;
+  }
+  const box = element("section", "entry-breakdown entry-plan-kept");
+  const card = element("div", "breakdown-card plan-kept-card");
+  const title = element("div", "breakdown-title");
+  const icon = element("span", "plan-kept-icon", "✓");
+  icon.setAttribute("aria-hidden", "true");
+  title.append(icon, element("span", "breakdown-role", "Plan kept"), element("span", "breakdown-move", pick));
+  card.append(title);
+  card.append(element("div", "breakdown-meta",
+    `No new search, so no score breakdown: the plan's pick had ${lines} lines (${needed} needed) and nothing new was revealed. Score ${score}.`));
+  const line = (steps || "").split("^").filter(Boolean);
+  if (line.length > 0) {
+    card.append(element("div", "breakdown-section breakdown-line-head", "The plan it follows"));
+    const list = element("ol", "plan-kept-line");
+    line.forEach((step) => {
+      const item = element("li");
+      renderWithCardCodes(item, step);
+      list.append(item);
+    });
+    card.append(list);
+  }
+  box.append(card);
+  currentEntry.body.insertBefore(box, currentEntry.body.querySelector(":scope > .entry-more"));
+  currentEntry.dataset.quiet = "false";
+  return true;
+}
+
 // A "detail <label>: <value>" line of the current decision: into its expandable detail block.
 function addDetail(label, text) {
   if (!currentEntry) {
@@ -711,11 +760,11 @@ function addDetail(label, text) {
   // Hand and field first (above the reasons); the rest (decision time, piles, options) after them.
   const cardsLine = /^(our|their) (hand|field)$/.test(label);
   const blockClass = cardsLine ? "entry-detail entry-cards" : "entry-detail entry-more";
-  let block = currentEntry.querySelector(cardsLine ? ".entry-cards" : ".entry-more");
+  let block = currentEntry.body.querySelector(cardsLine ? ":scope > .entry-cards" : ":scope > .entry-more");
   if (!block) {
     block = document.createElement("dl");
     block.className = blockClass;
-    currentEntry.append(block);
+    currentEntry.body.append(block);
   }
   const term = document.createElement("dt");
   term.textContent = label;
@@ -781,7 +830,7 @@ function appendTerminalLines(lines) {
       const note = document.createElement("div");
       note.className = "entry-offer";
       renderWithCardCodes(note, `Monsters on offer: ${offer[1]}`);
-      currentEntry.append(note);
+      currentEntry.body.append(note);
       continue;
     }
     const detail = text.match(DETAIL_LINE);
@@ -790,6 +839,10 @@ function appendTerminalLines(lines) {
     }
     const breakdown = text.match(BREAKDOWN_LINE);
     if (breakdown && addBreakdown(breakdown[1])) {
+      continue;
+    }
+    const planKept = text.match(PLAN_KEPT_LINE);
+    if (planKept && addPlanKept(planKept[1])) {
       continue;
     }
     const reason = text.match(REASON_LINE);
@@ -818,6 +871,7 @@ function appendTerminalLines(lines) {
 }
 
 function resetTerminal() {
+  if (selectedEntry) selectEntry(selectedEntry);
   terminal.innerHTML = "";
   terminalLast = 0;
   currentEntry = null;
@@ -1095,8 +1149,19 @@ chatterToggle.addEventListener("change", () => {
   terminal.dataset.chatter = String(chatterToggle.checked);
   storageSet("aiRoom.showChatter", chatterToggle.checked ? "1" : "0");
 });
+// The box's header (the selected decision's summary line): click it to close the box.
+decisionPanelSummary.addEventListener("click", () => {
+  if (selectedEntry) selectEntry(selectedEntry);
+});
+decisionPanelSummary.addEventListener("keydown", (event) => {
+  if ((event.key === "Enter" || event.key === " ") && selectedEntry) {
+    event.preventDefault();
+    selectEntry(selectedEntry);
+  }
+});
 thinkingToggle.addEventListener("change", () => {
   terminal.dataset.thinking = String(thinkingToggle.checked);
+  decisionPanel.dataset.thinking = String(thinkingToggle.checked);
   storageSet("aiRoom.showThinking", thinkingToggle.checked ? "1" : "0");
 });
 jumpButton.addEventListener("click", () => {
@@ -1125,6 +1190,7 @@ async function boot() {
   terminal.dataset.chatter = String(chatterToggle.checked);
   thinkingToggle.checked = storageGet("aiRoom.showThinking") === "1";
   terminal.dataset.thinking = String(thinkingToggle.checked);
+  decisionPanel.dataset.thinking = String(thinkingToggle.checked);
   await loadOptions();
   await refreshState();
   await refreshTerminal().catch(() => {});

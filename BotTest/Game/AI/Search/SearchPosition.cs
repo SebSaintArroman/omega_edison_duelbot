@@ -45,6 +45,10 @@ namespace BotTest.Game.AI.Search
         public bool DestroyAtOwnersEnd;
         /// <summary>Its effects negated while face-up (ViewCard.Negated: Vayu's synchro).</summary>
         public bool Negated;
+        /// <summary>Banished when it leaves the field (ViewCard.BanishOnLeave: Plaguespreader Zombie's own revive).</summary>
+        public bool BanishOnLeave;
+        /// <summary>Special Summoned by a Gladiator Beast effect (ViewCard.GladiatorSummoned): the summon type its own effects check.</summary>
+        public bool GladiatorSummoned;
         /// <summary>End Phases (counting this turn's) until its battle position may change again (0: free): Lyla's lock (ViewCard.PositionLockEnds).</summary>
         public int PositionLockEndPhases;
         /// <summary>Ours: the effects (bit = description index, id*16+index) already used this turn (ViewCard.UsedEffectMask): their count limits start spent.</summary>
@@ -140,8 +144,10 @@ namespace BotTest.Game.AI.Search
             "if not _st_draw then _st_draw=Duel.Draw Duel.Draw=function(p,n,r) " +
             "if p==0 and _st_draws and #_st_draws>0 and Duel.GetTurnCount()==_st_turn then " +
             "local keep={} for _,id in ipairs(_st_draws) do if Duel.IsExistingMatchingCard(Card.IsCode,0,LOCATION_DECK,0,1,nil,id) then table.insert(keep,id) end end _st_draws=keep " +
-            "local k=math.min(n,#_st_draws) for i=k,1,-1 do local tc=Duel.GetMatchingGroup(Card.IsCode,0,LOCATION_DECK,0,nil,_st_draws[i]):GetFirst() " +
-            "if tc then Duel.MoveSequence(tc,0) end end for i=1,k do table.remove(_st_draws,1) end end " +
+            // Two copies of one card drawn together (Pot of Greed drawing 2 Bottomless): each draw takes a copy not yet moved on top.
+            "local k=math.min(n,#_st_draws) local moved=Group.CreateGroup() for i=k,1,-1 do " +
+            "local tc=Duel.GetMatchingGroup(function(c) return c:IsCode(_st_draws[i]) and not moved:IsContains(c) end,0,LOCATION_DECK,0,nil):GetFirst() " +
+            "if tc then Duel.MoveSequence(tc,0) moved:AddCard(tc) end end for i=1,k do table.remove(_st_draws,1) end end " +
             "if _st_hide_new and p==0 and Duel.IsPlayerCanDraw(p,n) then _st_blank_top(p,n) end " +
             "return _st_draw(p,n,r) end end\n" +
             // GetBattledGroupCount: our monsters that attacked this turn battled (_st_battled).
@@ -295,6 +301,15 @@ namespace BotTest.Game.AI.Search
                 // Vayu's synchro keeps its effects negated in the rebuild.
                 if (Cards[i].Negated && Cards[i].Location == LocMZone)
                     lua.Append($"if {c} then {c}:NegateEffects({c}) end\n");
+                // A Gladiator Beast a Gladiator Beast effect summoned: that summon type (aux.gbspcon: SUMMON_TYPE_SPECIAL+100..149; a tag-out
+                // summons with 106), which its tag-out / Secutor's two / Laquari's ATK need. A rebuilt card has none.
+                if (Cards[i].GladiatorSummoned && Cards[i].Location == LocMZone)
+                    lua.Append($"if {c} then Debug.PreSummon({c},SUMMON_TYPE_SPECIAL+106,LOCATION_DECK) end\n");
+                // A Plaguespreader its own effect revived is banished when it leaves the field (its revive's redirect, lost in a rebuild).
+                if (Cards[i].BanishOnLeave && Cards[i].Location == LocMZone)
+                    lua.Append($"if {c} then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_SINGLE) e:SetCode(EFFECT_LEAVE_FIELD_REDIRECT) ")
+                        .Append($"e:SetProperty(EFFECT_FLAG_CANNOT_DISABLE+EFFECT_FLAG_CLIENT_HINT) e:SetReset(RESET_EVENT|RESETS_REDIRECT) ")
+                        .Append($"e:SetValue(LOCATION_REMOVED) {c}:RegisterEffect(e) end\n");
                 if (Cards[i].DestroyAtOwnersEnd && Cards[i].Location == LocMZone)
                     lua.Append($"if {c} then local e=Effect.CreateEffect({c}) e:SetType(EFFECT_TYPE_FIELD+EFFECT_TYPE_CONTINUOUS) e:SetRange(LOCATION_MZONE) ")
                         .Append($"e:SetCode(EVENT_PHASE+PHASE_END) e:SetCountLimit(1) e:SetCondition(function(e) return Duel.IsTurnPlayer(e:GetHandler():GetControler()) end) ")

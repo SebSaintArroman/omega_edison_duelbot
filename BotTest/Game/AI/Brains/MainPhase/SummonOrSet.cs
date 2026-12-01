@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -21,12 +21,12 @@ namespace BotTest.Game.AI.Brains
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>From this many LP of ours, Solemn Judgment is set after our other traps (early game). Tune from logs.</summary>
-        [Tunable("From this many LP of ours, Solemn Judgment is set after our other traps (early game). Tune from logs.")]
+        [Tunable("From this many LP of ours, Solemn Judgment is set after our other traps (early game). Tune from logs.", Group = TableGroups.RuleParams)]
         public int SolemnEarlyGameLifePoints { get; set; } = 6000;
 
         /// <summary>What an unused Normal Summon is worth (card units): a monster in hand worth less than this gets set rather than
         /// waste it. Tune from logs.</summary>
-        [Tunable("What an unused Normal Summon is worth (card units): a monster in hand worth less than this gets set rather than waste it. Tune from logs.")]
+        [Tunable("What an unused Normal Summon is worth (card units): a monster in hand worth less than this gets set rather than waste it. Tune from logs.", Group = TableGroups.CardEvaluation)]
         public double UnusedNormalSummonValue { get; set; } = 1.0;
 
         // ------------------------------------------------------------------ deck hooks for the summon / set choice
@@ -40,7 +40,7 @@ namespace BotTest.Game.AI.Brains
         private static readonly int[] DefaultValueSets = { RykoLightswornHunter };
 
         /// <summary>A value-set monster below this ATK is never the "safe" face-up Normal Summon: it's set instead.</summary>
-        [Tunable("A value-set monster below this ATK is never the \"safe\" face-up Normal Summon: it's set instead.")]
+        [Tunable("A value-set monster below this ATK is never the \"safe\" face-up Normal Summon: it's set instead.", Group = TableGroups.RuleParams)]
         public int ValueSetSummonAttack { get; set; } = 1500;
 
         /// <summary>
@@ -84,14 +84,14 @@ namespace BotTest.Game.AI.Brains
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>Their lethal chance next turn from which a last-resort blocker is set.</summary>
-        [Tunable("Their lethal chance next turn from which a last-resort blocker is set (round-robin 5; user: \"50% sounds a little high\", to tune).")]
+        [Tunable("Their lethal chance next turn from which a last-resort blocker is set (round-robin 5; user: \"50% sounds a little high\", to tune).", Group = TableGroups.RuleParams)]
         public double LastResortLethalChance { get; set; } = 0.5;
         /// <summary>How much a last-resort blocker must cut their lethal chance to be set.</summary>
-        [Tunable("How much a last-resort blocker must cut their lethal chance to be set.")]
+        [Tunable("How much a last-resort blocker must cut their lethal chance to be set.", Group = TableGroups.RuleParams)]
         public double LastResortBlockerDrop { get; set; } = 0.25;
 
         /// <summary>Typical extra damage one card in the opponent's hand can add next turn. Tune from the logged rolls.</summary>
-        [Tunable("Typical extra damage one card in the opponent's hand can add next turn. Tune from the logged rolls.")]
+        [Tunable("Typical extra damage one card in the opponent's hand can add next turn. Tune from the logged rolls.", Group = TableGroups.RuleParams)]
         public int HandDamagePerCard { get; set; } = 1000;
 
         /// <summary>What one summon-or-set decision sees: the prompt, both boards, and the monsters we could summon / set.</summary>
@@ -382,7 +382,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Below this the bot plays defensively; above it, life points matter little and board development comes first.</summary>
-        [Tunable("Below this the bot plays defensively; above it, life points matter little and board development comes first.")]
+        [Tunable("Below this the bot plays defensively; above it, life points matter little and board development comes first.", Group = TableGroups.RuleParams)]
         protected static readonly Tuned<int> DangerLifePoints = new(1500);
 
         /// <summary>The deck's own Normal Summons, between the staple ones and the safe-summon fallback. Default: none.</summary>

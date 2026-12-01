@@ -53,7 +53,7 @@ internal static class ScoringTable
         if (path == null && Tuning.FilePath != null)
             return new Dictionary<string, TuningProfile>(StringComparer.OrdinalIgnoreCase);
         if (path == null)
-            throw new FileNotFoundException($"Could not locate {FileName} beside the executable or in the BotTest project.");
+            throw new FileNotFoundException($"Could not locate BotTest/{FileName}: the bot must run from a build inside the repo.");
 
         return Read(path);
     }
@@ -119,7 +119,7 @@ internal static class ScoringTable
             return File.Exists(adjacent) ? adjacent : null;
         }
 
-        // Prefer the source table for a repo build so editing it takes effect on restart.
+        // The one table: BotTest/scoring-table.csv in the repo the exe was built in (builds and publishes never copy it).
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
         {
             string project = File.Exists(Path.Combine(directory.FullName, "BotTest.csproj"))
@@ -128,8 +128,7 @@ internal static class ScoringTable
             if (File.Exists(Path.Combine(project, "BotTest.csproj")) && File.Exists(source))
                 return source;
         }
-        string published = Path.Combine(AppContext.BaseDirectory, FileName);
-        return File.Exists(published) ? published : null;
+        return null;
     }
 
     internal static DeckScope Use(string deck)
@@ -146,8 +145,9 @@ internal static class ScoringTable
 
     internal static void Write(TextWriter writer, IReadOnlyDictionary<string, Dictionary<string, double>> snapshots)
     {
+        // Sorted as the table shows them, so a group's rows (and a rule's FireChance/weight rows) sit together.
         var keys = snapshots.Values.SelectMany(values => values.Keys).Where(key => !key.Contains('@'))
-            .Distinct(StringComparer.Ordinal).OrderBy(key => key, StringComparer.Ordinal);
+            .Distinct(StringComparer.Ordinal).OrderBy(TableKey, StringComparer.Ordinal);
         writer.Write("Key");
         foreach (string deck in snapshots.Keys)
             foreach (var state in States)
@@ -172,9 +172,7 @@ internal static class ScoringTable
 
     private static string TableKey(string key)
     {
-        if (key.Contains(".HoldCost.", StringComparison.Ordinal))
-            return key;
-        if (key.Contains(".Rule.", StringComparison.Ordinal))
+        if (RuleKeys.Find(key) != null)
             return key;
 
         int dot = key.IndexOf('.');
@@ -183,6 +181,8 @@ internal static class ScoringTable
 
     private static string TuningKey(string key)
     {
+        if (RuleKeys.Find(key) != null)
+            return key;
         int dot = key.IndexOf('.');
         if (dot < 0)
             return key;
@@ -206,7 +206,9 @@ internal static class ScoringTable
             "StandingState" or "TagRules" => "StrategicState",
             _ when owner.EndsWith("BotBrain", StringComparison.Ordinal) &&
                 name is "NormalSummonPlayCost" or "RecursionPlayCost" => "PlayCost",
-            _ when owner.EndsWith("BotBrain", StringComparison.Ordinal) => "Strategy",
+            // A deck brain's number: the group it declares (TableGroups: what it feeds).
+            _ when owner.EndsWith("BotBrain", StringComparison.Ordinal) => TableGroups.Of(name)
+                ?? throw new InvalidDataException($"{owner}.{name} needs a group: [Tunable(..., Group = TableGroups.X)]."),
             _ => "Parameter"
         };
 }

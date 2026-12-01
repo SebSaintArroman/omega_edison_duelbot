@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Omega Bot AI Room</title>
-  <link rel="stylesheet" href="/styles.css?v=14">
+  <link rel="stylesheet" href="/styles.css?v=16">
 </head>
 <body>
   <div class="scene scene-left"></div>
@@ -93,6 +93,12 @@
             <button id="jumpButton" class="jump-latest" type="button" hidden>New output ↓</button>
           </div>
         </div>
+
+        <!-- The decision clicked in the terminal: its reasons, score breakdowns and details (user, 2026-11-30). -->
+        <section id="decisionPanel" class="decision-panel" aria-label="Selected decision" hidden>
+          <div id="decisionPanelSummary" class="decision-panel-summary" role="button" tabindex="0" title="Click to close"></div>
+          <div id="decisionPanelBody" class="decision-panel-body"></div>
+        </section>
       </article>
     </section>
   </main>
@@ -103,6 +109,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=13" defer></script>
+  <script src="/app.js?v=15" defer></script>
 </body>
 </html>

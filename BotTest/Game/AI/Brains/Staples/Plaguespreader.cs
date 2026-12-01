@@ -169,7 +169,9 @@ namespace BotTest.Game.AI.Brains
         protected async Task<IdleCmdResponse?> TryFieldTunerSynchroAsync(DecisionContext<IdleCmdData> context, IdleCmdData state,
             List<DynamicCard> enemyMonsters, List<DynamicCard> botMonsters, string rule)
         {
-            var tuners = botMonsters.Where(card => card.IsFaceup() && card.HasType(CardType.Tuner) && !card.HasType(CardType.Synchro) && card.Level > 0).ToList();
+            // (Vayu can't be Synchro Material unless its effects are negated: Shura's summon from the deck.)
+            var tuners = botMonsters.Where(card => card.IsFaceup() && card.HasType(CardType.Tuner) && !card.HasType(CardType.Synchro) && card.Level > 0 &&
+                                                   (!card.IsCode(BlackwingVayuTheEmblemOfHonor) || IsEffectNegated(card))).ToList();
             var others = botMonsters.Where(card => card.IsFaceup() && !card.HasType(CardType.Tuner) && card.Level > 0 && !card.HasType(CardType.Xyz)).ToList();
             if (tuners.Count == 0 || others.Count == 0 || (state.SpecialSummonableCards?.Length ?? 0) == 0)
                 return null;
@@ -178,6 +180,11 @@ namespace BotTest.Game.AI.Brains
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
             int hand = (await GetBotHandCardsAsync()).Count;
             (DynamicCard Tuner, DynamicCard Material, SynchroOption Synchro, string? Answer)? best = null;
+            // What each candidate material is worth (ATK and effects): the same synchro comes from the worse pair.
+            var worth = new Dictionary<int, int>();
+            foreach (var card in tuners.Concat(others))
+                worth[card.CurrentCoordinates.Sequence] = await OwnMonsterWorthAsync(card);
+            int Worth(DynamicCard card) => worth.GetValueOrDefault(card.CurrentCoordinates.Sequence);
             foreach (var tuner in tuners)
                 foreach (var material in others)
                 {
@@ -194,7 +201,11 @@ namespace BotTest.Game.AI.Brains
                         continue;
                     bool better = best == null || answer?.StartsWith("lethal") == true && best.Value.Answer?.StartsWith("lethal") != true ||
                                   (answer != null) && best.Value.Answer == null ||
-                                  (answer != null) == (best.Value.Answer != null) && s.Attack > best.Value.Synchro.Attack;
+                                  (answer != null) == (best.Value.Answer != null) && s.Attack > best.Value.Synchro.Attack ||
+                                  // The same synchro from a cheaper pair: give up the worse monsters, by ATK and effects (Vayu + Bora,
+                                  // not Vayu + Shura).
+                                  (answer != null) == (best.Value.Answer != null) && s.Id == best.Value.Synchro.Id &&
+                                  Worth(tuner) + Worth(material) < Worth(best.Value.Tuner) + Worth(best.Value.Material);
                     if (better)
                         best = (tuner, material, s, answer);
                 }

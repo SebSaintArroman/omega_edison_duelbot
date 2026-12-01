@@ -3,6 +3,42 @@ using System.Reflection;
 
 namespace BotTest.Game.AI.Brains
 {
+    /// <summary>The scoring table's groups for the deck brains' numbers (TunableAttribute.Group): what each number feeds.</summary>
+    public static class TableGroups
+    {
+        /// <summary>What a card, a pick or a position is worth (rough card points, tribute and discard rankings).</summary>
+        public const string CardEvaluation = "CardEvaluation";
+        /// <summary>Reads of their side: chances of their set cards and hand, their likely attackers and threats.</summary>
+        public const string OpponentModeling = "OpponentModeling";
+        /// <summary>Risk tolerance and push-or-save: how the standing scales the bot's gambles and pressure.</summary>
+        public const string StrategicState = "StrategicState";
+        /// <summary>How the search thinks (timings, exploration, the brain's hold chance).</summary>
+        public const string Search = "Search";
+        /// <summary>Costs the search charges a whole line for its shape (not one rule's hold).</summary>
+        public const string LineScoring = "LineScoring";
+        /// <summary>A rule's own numbers: its thresholds, chances, costs and bonuses for comparing its options.</summary>
+        public const string RuleParams = "RuleParams";
+
+        // Number name -> group, from every [Tunable(Group = ...)] in the assembly.
+        private static readonly Lazy<Dictionary<string, string>> ByName = new(() =>
+        {
+            var groups = new Dictionary<string, string>(StringComparer.Ordinal);
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (var type in typeof(TableGroups).Assembly.GetTypes())
+                foreach (var member in type.GetMembers(flags))
+                    if (member.GetCustomAttribute<TunableAttribute>()?.Group is { } group)
+                    {
+                        if (groups.TryGetValue(member.Name, out var other) && other != group)
+                            throw new InvalidOperationException($"Tunable {member.Name} is declared in two groups ({other}, {group}).");
+                        groups[member.Name] = group;
+                    }
+            return groups;
+        });
+
+        /// <summary>The group a number declares, or null.</summary>
+        public static string? Of(string name) => ByName.Value.GetValueOrDefault(name);
+    }
+
     /// <summary>
     /// Marks a number the user can tweak in the tuning file (bot-tuning.txt): a weight, a bonus, a penalty, a threshold. Static fields
     /// are set once at startup; instance properties of a brain are set when the brain is built (Tuning.ApplyTo).
@@ -16,6 +52,10 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The file section it's listed under, instead of its class: "Search" for how the bot thinks (line
         /// counts, timings, tree limits), as opposed to rules of play.</summary>
         public string? Section { get; init; }
+
+        /// <summary>A brain number's group in the scoring table (TableGroups), what the number feeds: the key reads
+        /// <c>&lt;Brain&gt;.&lt;Group&gt;.&lt;Name&gt;</c>. Required on every deck brain's number (ScoringTable refuses one without).</summary>
+        public string? Group { get; init; }
 
         /// <summary>The lowest value self-play tuning may try (NaN: derived from the value, see Tuning.Range).</summary>
         public double Min { get; init; } = double.NaN;
@@ -46,7 +86,7 @@ namespace BotTest.Game.AI.Brains
 
     /// <summary>What a tunable is, for self-play tuning: a static number (one per process, each DuelSim side may override it through a
     /// TuningProfile), a brain's own (per brain), or a rule's hold cost (per brain).</summary>
-    public enum TunableKind { Static, Brain, HoldCost }
+    public enum TunableKind { Static, Brain, RuleWeight }
 
     /// <summary>One tunable number as self-play tuning sees it: its tuning-file key, its value now, and the range and step to try.</summary>
     public sealed record TuningEntry(string Key, TunableKind Kind, string Type, double Value, double Min, double Max, double Step, string Description);
@@ -131,15 +171,15 @@ namespace BotTest.Game.AI.Brains
 
         private static readonly List<string> Pending = new();
 
-        /// <summary>A named entry that isn't a field (a rule's hold cost): the file's text for it, else <paramref name="fallback"/>,
+        /// <summary>A named entry that isn't a field (a rule's weight or switch): the file's text for it, else <paramref name="fallback"/>,
         /// listed in the file at the next Flush when it's missing.</summary>
         public static string Entry(string key, string fallback, string description)
         {
             EnsureLoaded();
             lock (Gate)
             {
-                if (key.Contains(".HoldCost.") && HoldCosts.Resolve((_values ?? _loading!).TryGetValue(key, out string? held) ? held : fallback) is double cost)
-                    Record(key, TunableKind.HoldCost, typeof(double), cost, description, null);
+                if (RuleKeys.IsWeight(key) && HoldCosts.Resolve((_values ?? _loading!).TryGetValue(key, out string? held) ? held : fallback) is double cost)
+                    Record(key, TunableKind.RuleWeight, typeof(double), cost, description, null);
                 if ((_values ?? _loading!).TryGetValue(key, out string? text))
                     return text;
                 if (Listed.Add(key))
@@ -255,29 +295,25 @@ namespace BotTest.Game.AI.Brains
                         }
                     }
                 }
-                // This side's rule hold costs (keys <Brain>.HoldCost.<rule>, for this brain or the shared DeckBotBrain).
+                // This side's rule weights and switches (keys <Brain>.<rule>.BreakCost / .FollowBonus / .FireChance / .HardRule / .BrainPick,
+                // for this brain or the shared DeckBotBrain).
                 if (table != null && instance is DeckBotBrain tableBrain)
                     tableBrain.Rules.UseTable(table.RuleValues);
                 else if (TuningProfile.Current is { } side && instance is DeckBotBrain brain)
                     foreach (var (key, number) in side.Values)
                     {
-                        // <Brain>.HoldCost.<rule>[@State] and <Brain>.Rule.<rule>[@State] (the rule's probability).
-                        int at = key.IndexOf(".HoldCost.", StringComparison.Ordinal), length = ".HoldCost.".Length;
-                        bool probability = at <= 0 && (at = key.IndexOf(".Rule.", StringComparison.Ordinal)) > 0;
-                        if (probability)
-                            length = ".Rule.".Length;
-                        if (at <= 0)
+                        // <Brain>.<rule>.<weight>[@State], or <Brain>.<rule>.<switch>[@State] (the rule's probability or on/off).
+                        if (RuleKeys.Find(key) is not { } found)
                             continue;
-                        string owner = key[..at];
                         bool ours = false;
                         for (var type = own; type != null && type != typeof(object) && !ours; type = type.BaseType)
-                            ours = type.Name == owner;
+                            ours = type.Name == found.Brain;
                         if (!ours)
                             continue;
-                        if (probability)
-                            brain.Rules.Set(key[(at + length)..], number);
+                        if (RuleKeys.Switches.Contains(found.Kind))
+                            brain.Rules.Set(found.Rule, number);
                         else
-                            brain.Rules.SetCost(key[(at + length)..], number);
+                            brain.Rules.SetCost(found.Rule, number);
                     }
                 TuningFile.Append(FilePath, missing);
             }
@@ -315,7 +351,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Every tunable seen so far: all static ones once loaded, a brain's once that brain was tuned (DuelSim tuning tunes them all),
-        /// the hold costs once a rule's cost was read.</summary>
+        /// the rule weights once a rule's weight was read.</summary>
         public static IReadOnlyList<TuningEntry> Entries()
         {
             EnsureLoaded();
@@ -325,8 +361,8 @@ namespace BotTest.Game.AI.Brains
 
         public static bool IsKnownKey(string key)
         {
-            // A rule's probability (<Brain>.Rule.<rule>): every rule has one, listed or not.
-            if (key.Contains(".Rule.", StringComparison.Ordinal))
+            // A rule's switch (<Brain>.<rule>.FireChance / .HardRule / .BrainPick): every rule has one, listed or not.
+            if (RuleKeys.IsSwitch(key))
                 return true;
             lock (Gate)
                 return EntriesByKey.ContainsKey(key);

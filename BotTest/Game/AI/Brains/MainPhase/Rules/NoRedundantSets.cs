@@ -38,7 +38,7 @@ namespace BotTest.Game.AI.Brains
         /// Most exposed (not storm-proof) set cards we keep at once. Above this, one Heavy Storm is a disaster. Can be
         /// exceeded only when the opponent can no longer have Heavy Storm, or the card would be discarded at the End Phase.
         /// </summary>
-        [Tunable("Most exposed (not storm-proof) set cards we keep at once. Above this, one Heavy Storm is a disaster. Can be exceeded only when the opponent can no longer have Heavy Storm, or the card would be discarded at the End Phase.")]
+        [Tunable("Most exposed (not storm-proof) set cards we keep at once. Above this, one Heavy Storm is a disaster. Can be exceeded only when the opponent can no longer have Heavy Storm, or the card would be discarded at the End Phase.", Group = TableGroups.RuleParams)]
         public int MaxExposedSets { get; set; } = 2;
 
         /// <summary>Which issue a trap answers. Two set traps for the same issue only give a Heavy Storm more to take.</summary>

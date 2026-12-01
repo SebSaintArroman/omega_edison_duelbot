@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -14,7 +14,7 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Chance per card in the opponent's hand that it is Heavy Storm (one copy per deck). Tune from logs.</summary>
-        [Tunable("Chance per card in the opponent's hand that it is Heavy Storm (one copy per deck). Tune from logs.")]
+        [Tunable("Chance per card in the opponent's hand that it is Heavy Storm (one copy per deck). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double HeavyStormChancePerCard { get; set; } = 0.025;
 
         private bool _knownHeavyStormInOpponentHand;

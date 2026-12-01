@@ -158,8 +158,9 @@ namespace OmegaBotWrapper.Logging
                     return $"SELECT {Pick(d.SelectableCards, r)}";
                 case (SortCardData d, IEnumerable<byte> r):
                     return $"ORDER {Pick(d.SelectableCards, r)}";
-                case (SelectEffectYnData, bool r):
-                    return r ? "YES (use effect)" : "NO (don't use effect)";
+                case (SelectEffectYnData d, bool r):
+                    // Named (user, 2026-11-30: "say the name of the card you're using the effect of").
+                    return r ? $"YES: use the effect of {CardAt(d.EffectCard)}" : $"NO: don't use the effect of {CardAt(d.EffectCard)}";
                 case (SelectYesNoData, bool r):
                     return r ? "YES" : "NO";
                 case (SelectOptionData d, int r):

@@ -27,19 +27,22 @@ namespace BotTest.Game.AI.Brains
             if (path == null || !File.Exists(path))
                 return;
             // Every file's lines, regrouped: each section into its own file (a deck's into bot-tuning-<deck>.txt), the Search section
-            // last in the shared file. (Lines under old keys, "HoldCost.<rule>" or a number since moved to a section, were carried
-            // over and are dropped.)
+            // last in the shared file. (Lines under old keys, "HoldCost.<rule>", "<Brain>.HoldCost.<rule>", "<Brain>.Rule.<rule>" and
+            // "<Brain>.<Kind>.<rule>" (renamed <Brain>.<rule>.<Kind>, 2026-12-01) or a number since moved to a section, are dropped.)
+            static string KeyOf(string line) => line[..line.IndexOf('=')].Trim();
+            static bool OldRuleKey(string key) => key.StartsWith("HoldCost.") ||
+                System.Text.RegularExpressions.Regex.IsMatch(key, @"^\w+\.(HoldCost|Rule|FireChance|HardRule|BreakCost|FollowBonus)\.");
             var files = AllFiles(path).ToList();
             var entries = files.SelectMany(ReadShared)
-                .Where(l => !l.TrimStart().StartsWith('#') && l.Contains('=') && !l.TrimStart().StartsWith("HoldCost.") &&
+                .Where(l => !l.TrimStart().StartsWith('#') && l.Contains('=') && !OldRuleKey(KeyOf(l)) &&
                             !l.TrimStart().StartsWith("HoldCosts.")) // the tier settings, gone since every rule has its own number
-                .Select(l => l.Trim()).Where(l => !legacy.Contains(l[..l.IndexOf('=')].Trim()))
-                .GroupBy(l => l[..l.IndexOf('=')].Trim()).Select(g => g.Last())
-                // A rule's cost as a tier word (older files) becomes that tier's number: every rule has its own score now.
-                .Select(l => l.Contains(".HoldCost.") ? System.Text.RegularExpressions.Regex.Replace(l, @"=\s*(Light|Standard|Strong|Critical)\b",
+                .Select(l => l.Trim()).Where(l => !legacy.Contains(KeyOf(l)))
+                .GroupBy(KeyOf).Select(g => g.Last())
+                // A rule's weight as a tier word (older files) becomes that tier's number: every rule has its own score now.
+                .Select(l => RuleKeys.IsWeight(KeyOf(l)) ? System.Text.RegularExpressions.Regex.Replace(l, @"=\s*(Light|Standard|Strong|Critical)\b",
                     m => "= " + HoldCosts.Number(HoldCosts.Resolve(m.Groups[1].Value)!.Value)) : l)
                 .ToList();
-            static bool IsRule(string line) => line.Contains(".HoldCost.");
+            static bool IsRule(string line) => RuleKeys.Find(KeyOf(line)) != null;
             var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in entries.GroupBy(l => PathFor(path, l[..l.IndexOf('.')].Trim())))
             {
@@ -62,9 +65,12 @@ namespace BotTest.Game.AI.Brains
               "# Edit a value and restart the bot (or a DuelSim run). Card units: 1 = about one card's worth.\n" +
               "# This file: rules of play every deck shares (DeckBotBrain), the search's scoring, and how the search thinks (Search, at the end).\n" +
               "# Each deck's own numbers and rules are in bot-tuning-<deck>.txt next to this file.\n" +
-              "# <Brain>.HoldCost.<rule>: what a search line pays for breaking that rule (card units; each rule its own number).\n" +
+              "# <Brain>.<rule>.FireChance: the chance a rule fires (1 always, 0 off). <Brain>.<rule>.HardRule: a hard rule's switch (1 on, 0 off).\n" +
+              "# <Brain>.<rule>.BrainPick: the chance a rule that only picks the brain's own move fires (the search charges nothing for ignoring it).\n" +
+              "# <Brain>.<rule>.BreakCost: what a search line pays for making a move the rule forbids. <Brain>.<rule>.FollowBonus: what a\n" +
+              "# line pays for not making the move the rule wants (a bonus for following it). Card units; 0 = the rule counts nothing.\n" +
               "# A line deleted here comes back with its built-in value the next time the bot starts.\n"
-            : "# One deck's own tuning: its numbers and its rules' hold costs (card units; each rule its own number).\n" +
+            : "# One deck's own tuning: its numbers and its rules' chances and weights (card units; each rule its own number).\n" +
               "# The shared numbers are in bot-tuning.txt. Edit a value and restart the bot (or a DuelSim run).\n";
 
         // The deck brains (DeckBotBrain's subclasses): each one's section goes to its own file,

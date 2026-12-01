@@ -51,7 +51,7 @@ namespace BotTest.Game.AI.Brains
         /// 1 - (1 - storm chance)^(weight * k^2). With a 12% Heavy Storm chance and weight 2: the 2nd set ~23%, the 3rd
         /// ~64%, the 4th ~90%. Nobody should set four into a possible Heavy Storm. Tune from logs.
         /// </summary>
-        [Tunable("How fast the urge to hold grows with what we already have exposed: the k-th extra set is held with chance 1 - (1 - storm chance)^(weight * k^2). With a 12% Heavy Storm chance and weight 2: the 2nd set ~23%, the 3rd ~64%, the 4th ~90%. Nobody should set four into a possible Heavy Storm. Tune from logs.")]
+        [Tunable("How fast the urge to hold grows with what we already have exposed: the k-th extra set is held with chance 1 - (1 - storm chance)^(weight * k^2). With a 12% Heavy Storm chance and weight 2: the 2nd set ~23%, the 3rd ~64%, the 4th ~90%. Nobody should set four into a possible Heavy Storm. Tune from logs.", Group = TableGroups.RuleParams)]
         public double StormExposureWeight { get; set; } = 2;
 
         /// <summary>

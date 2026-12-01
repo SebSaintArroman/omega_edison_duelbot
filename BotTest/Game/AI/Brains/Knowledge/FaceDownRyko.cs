@@ -51,7 +51,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Least Ryko chance for a face-down while the deck read is unclear (top type under KnownTypeChance). Tune from logs.</summary>
-        [Tunable("Least Ryko chance for a face-down while the deck read is unclear (top type under KnownTypeChance). Tune from logs.")]
+        [Tunable("Least Ryko chance for a face-down while the deck read is unclear (top type under KnownTypeChance). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double UnknownDeckRykoChance { get; set; } = 0.30;
 
         /// <summary>Whether to play around a Ryko in this face-down monster (its chance is at least RykoPlayAroundChance).</summary>
@@ -60,7 +60,7 @@ namespace BotTest.Game.AI.Brains
         protected bool LikelyRyko(DynamicCard faceDown) => FaceDownRykoChance(faceDown) >= RykoPlayAroundChance * (RykoRiskOffset + RiskNow);
 
         /// <summary>Ryko chance from which a face-down monster is played around as a Ryko. Tune from logs.</summary>
-        [Tunable("Ryko chance from which a face-down monster is played around as a Ryko. Tune from logs.")]
+        [Tunable("Ryko chance from which a face-down monster is played around as a Ryko. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double RykoPlayAroundChance { get; set; } = 0.2;
     }
 }

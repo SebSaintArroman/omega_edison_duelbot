@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.States;
@@ -23,9 +23,6 @@ namespace OmegaBotWrapper.Logging
         /// Turn off if decisions feel slow.
         /// </summary>
         public static bool CaptureCardDetails { get; set; } = true;
-
-        /// <summary>Include the full raw state data sent by the server in the .jsonl log.</summary>
-        public static bool IncludeRawState { get; set; } = true;
 
         /// <summary>Minimum time between end-of-duel checks while the bot is idle.</summary>
         public static TimeSpan IdleCheckInterval { get; set; } = TimeSpan.FromSeconds(2);
@@ -88,6 +85,9 @@ namespace OmegaBotWrapper.Logging
         /// (notes such as "vayu: ..." or "deck brain: ..."). Hosts print it to the terminal.
         /// </summary>
         public static event Action<string>? DecisionNarrated;
+
+        /// <summary>The search's note when a pick keeps the plan without a new search: "plan kept|pick|score|lines|needed|step^step".</summary>
+        public const string PlanKeptPrefix = "plan kept|";
 
         // Brain reasoning notes (as opposed to scoring dumps and generic console chatter).
         // Brain notes are written as "<lower-case source>: <reason>" ("vayu: ...", "deck brain: ...").
@@ -227,34 +227,22 @@ namespace OmegaBotWrapper.Logging
                         string head = $"  . [{Stamp(i < noteTimes.Count ? noteTimes[i] : now)}] ";
                         sb.Append(breakdowns++ < 2 ? breakdown.ToText(head, "      ") : breakdown.ToShortText(head));
                     }
+                    else if (notes[i].StartsWith(PlanKeptPrefix, StringComparison.Ordinal))
+                    {
+                        // "plan kept|pick|score|lines|needed|step^step": the plan's line it follows, readable.
+                        var kept = notes[i].Substring(PlanKeptPrefix.Length).Split('|');
+                        if (kept.Length >= 5)
+                            sb.AppendLine($"  . [{Stamp(i < noteTimes.Count ? noteTimes[i] : now)}] plan kept (no score breakdown: no new search): {kept[0]}; " +
+                                          $"the plan it follows: {(kept[4].Length > 0 ? string.Join(" -> ", kept[4].Split('^')) : "(no line)")}");
+                    }
                     else if (!notes[i].StartsWith("brain score", StringComparison.Ordinal) && !notes[i].StartsWith("rule-event|", StringComparison.Ordinal))
                         sb.AppendLine($"  . [{Stamp(i < noteTimes.Count ? noteTimes[i] : now)}] {notes[i]}");
                 sb.AppendLine($"  => [{Stamp(now)}] {chosen}");
                 if (sent != null)
                     sb.AppendLine($"  !! [{Stamp(now)}] validator changed the response, actually sent: {sent}");
 
-                // Machine-readable log
-                var record = new Dictionary<string, object?>
-                {
-                    ["type"] = "decision",
-                    ["n"] = _decisionCount,
-                    ["time"] = DateTimeOffset.Now,
-                    ["turn"] = header.CurrentTurn,
-                    ["phase"] = phase,
-                    ["turnPlayer"] = header.CurrentPlayer,
-                    ["lastChainPlayer"] = header.LastChainPlayer,
-                    ["lastSummonPlayer"] = header.LastSummonPlayer,
-                    ["state"] = state.ToString(),
-                    ["options"] = options,
-                    ["chosen"] = chosen,
-                    ["sent"] = sent,
-                    ["notes"] = notes,
-                    ["changes"] = changes,
-                    ["board"] = board,
-                    ["response"] = ForJson(response),
-                    ["sentResponse"] = sent != null ? ForJson(sentResponse) : null,
-                    ["stateData"] = DuelLogOptions.IncludeRawState ? stateData : null
-                };
+                // Machine-readable log: compact, for Claude's duel reviews (the .log is the human copy).
+                var record = CompactDecision(header, phase, state, options, chosen, sent, drew, notes, changes, board);
 
                 Write(sb.ToString(), record);
 
@@ -322,6 +310,9 @@ namespace OmegaBotWrapper.Logging
                     foreach (var note in notes)
                         if (note.StartsWith(ScoreBreakdown.Prefix, StringComparison.Ordinal))
                             narration.Append($"{Environment.NewLine}    breakdown: {note.Substring(ScoreBreakdown.Prefix.Length)}");
+                        // A pick that kept the plan without a new search: the page shows a "plan kept" card with the plan's line instead.
+                        else if (note.StartsWith(PlanKeptPrefix, StringComparison.Ordinal))
+                            narration.Append($"{Environment.NewLine}    plankept: {note.Substring(PlanKeptPrefix.Length)}");
                     // (Not every note: the deck brain's and the search's bookkeeping stays in the.log file)
                     DecisionNarrated?.Invoke(narration.ToString());
                 }
@@ -407,14 +398,12 @@ namespace OmegaBotWrapper.Logging
 
                 var record = new Dictionary<string, object?>
                 {
-                    ["type"] = "duel_end",
-                    ["time"] = DateTimeOffset.Now,
-                    ["result"] = finalResult,
-                    ["reason"] = reason,
-                    ["decisions"] = _decisionCount,
-                    ["lastTurn"] = _lastTurn,
-                    ["botLp"] = _lastKnown?.Bot.LifePoints,
-                    ["oppLp"] = _lastKnown?.Opponent.LifePoints
+                    ["t"] = "E",
+                    ["res"] = finalResult,
+                    ["why"] = reason,
+                    ["dn"] = _decisionCount,
+                    ["tn"] = _lastTurn,
+                    ["lp"] = _lastKnown == null ? null : new[] { _lastKnown.Bot.LifePoints, _lastKnown.Opponent.LifePoints }
                 };
 
                 WriteUnlocked(sb.ToString(), record);
@@ -464,12 +453,14 @@ namespace OmegaBotWrapper.Logging
                 string stamp = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
                 _currentBasePath = Path.Combine(DuelLogOptions.Directory, $"{stamp}_{deck}");
                 _text = new StreamWriter(_currentBasePath + ".log", append: true, Encoding.UTF8) { AutoFlush = true };
-                _json = new StreamWriter(_currentBasePath + ".jsonl", append: true, Encoding.UTF8) { AutoFlush = true };
+                _json = new StreamWriter(_currentBasePath + ".jsonl", append: true, new UTF8Encoding(false)) { AutoFlush = true };
 
                 _decisionCount = 0;
                 _lastTurn = -1;
                 _duelEnded = false;
                 _previous = null;
+                _lastCompactBoard = null;
+                _lastStrategicState = null;
                 _drawTrackedTurn = -1;
                 _handBeforeDraw = null;
                 _lastKnown = null;
@@ -484,10 +475,10 @@ namespace OmegaBotWrapper.Logging
 
                 WriteUnlocked(headerText, new Dictionary<string, object?>
                 {
-                    ["type"] = "duel_start",
-                    ["time"] = DateTimeOffset.Now,
+                    ["t"] = "S",
                     ["deck"] = _bot.DeckName,
-                    ["botId"] = _bot.BotID
+                    ["bot"] = _bot.BotID,
+                    ["key"] = CompactLegend
                 });
                 // (No "Logging duel to..." line: "Duel log saved" names the file at the end)
             }
@@ -499,10 +490,133 @@ namespace OmegaBotWrapper.Logging
                 WriteUnlocked(text, record);
         }
 
-        private void WriteUnlocked(string text, object record)
+        private void WriteUnlocked(string text, object? record)
         {
             _text?.Write(text.EndsWith('\n') ? text : text + Environment.NewLine);
-            _json?.WriteLine(JsonConvert.SerializeObject(record, JsonSettings));
+            if (record != null)
+                _json?.WriteLine(JsonConvert.SerializeObject(record, JsonSettings));
+        }
+
+        // ---------------------------------------------------------------- compact .jsonl
+
+        /// <summary>The key, written once in each .jsonl's start line so a reader needs no other docs.</summary>
+        private const string CompactLegend =
+            "t:S start/D decision/E end. D: n=#decision in .log, tn=turn, ph=phase, tp=turn player (0=bot), st=prompt, " +
+            "o=options (raw), c=chosen, x=validator sent instead, dr=drew, ch=changes since last decision, " +
+            "b=[bot,opp] board, only when changed: 'LP|hand(count): cards|M: monsters|S: spell/traps|GY: ..|B: banished|D deck X extra' " +
+            "(field card: zone:name ATK/DEF a=atk d=def set neg atkd=attacked), " +
+            "sb=search moves [move,score,lines,lossRate,lethal,parts,line], played first; parts top-level only (cu), " +
+            "line 'step score' with op=their step, r=rollout; only played and runner-up carry the line. " +
+            "nt=other notes (strategic state only when it changes; timing/brain score dropped; rule-event|rule|..). E: res, why, dn=decisions, tn, lp=[bot,opp].";
+
+        private string? _lastCompactBoard;
+        private string? _lastStrategicState;
+
+        private static readonly string[] DroppedNotePrefixes =
+            { "brain score", "search-timing|", "scoring: " };
+
+        private Dictionary<string, object?>? CompactDecision(BotStateHeader header, string phase, BotState state, string options,
+            string chosen, string? sent, string? drew, List<string> notes, List<string> changes, BoardSnapshot? board)
+        {
+            var breakdowns = new List<ScoreBreakdown>();
+            var other = new List<string>();
+            foreach (var note in notes)
+            {
+                if (ScoreBreakdown.Parse(note) is { } b)
+                    breakdowns.Add(b);
+                else if (DroppedNotePrefixes.Any(p => note.StartsWith(p, StringComparison.Ordinal)))
+                    continue;
+                else if (note.StartsWith("strategic state: ", StringComparison.Ordinal))
+                {
+                    // Only when the state itself changes ("strategic state: Base at SelectIdleCmd (...)").
+                    string name = note.Substring(17).Split(' ')[0];
+                    if (name != _lastStrategicState)
+                    {
+                        _lastStrategicState = name;
+                        other.Add(note.Substring(17));
+                    }
+                }
+                else
+                    other.Add(note);
+            }
+
+            string? boardText = board == null ? null : CompactSide(board.Bot, true) + "\n" + CompactSide(board.Opponent, false);
+            bool boardChanged = boardText != null && boardText != _lastCompactBoard;
+            if (boardChanged)
+                _lastCompactBoard = boardText;
+
+            // A zone pick with nothing to say: Omega places cards itself.
+            if (state == BotState.SelectPlace && other.Count == 0 && breakdowns.Count == 0 && changes.Count == 0 && sent == null)
+                return null;
+
+            var r = new Dictionary<string, object?>
+            {
+                ["t"] = "D",
+                ["n"] = _decisionCount,
+                ["tn"] = header.CurrentTurn,
+                ["ph"] = phase,
+                ["tp"] = header.CurrentPlayer,
+                ["st"] = state.ToString().StartsWith("Select") ? state.ToString().Substring(6) : state.ToString(),
+                ["o"] = options,
+                ["c"] = chosen,
+                ["x"] = sent,
+                ["dr"] = drew,
+                ["ch"] = changes.Count > 0 ? changes : null,
+                ["b"] = boardChanged ? boardText!.Split('\n') : null,
+            };
+            if (breakdowns.Count > 0)
+            {
+                var ordered = breakdowns.OrderByDescending(b => b.Played).ToList();
+                r["sb"] = ordered.Select(b => CompactBreakdown(b, line: b == ordered[0] || b == ordered.ElementAtOrDefault(1))).ToList();
+            }
+            if (other.Count > 0)
+                r["nt"] = other;
+            return r;
+        }
+
+        private static string N(double v) => Math.Round(v, 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        private static object[] CompactBreakdown(ScoreBreakdown b, bool line)
+        {
+            var parts = b.Parts.Where(p => !p.Name.Contains(ScoreBreakdown.SubPart) && Math.Abs(p.Value) >= 0.005)
+                .OrderByDescending(p => Math.Abs(p.Value))
+                .Select(p => $"{p.Name}={N(p.Value)}");
+            var row = new List<object> { b.Move, N(b.Score), b.Lines, N(b.LossRate), N(b.Lethal), string.Join(";", parts) };
+            if (line)
+                row.Add(string.Join(" > ", b.Line.Select(s => $"{(s.Ours ? "" : "op ")}{s.Label} {N(s.Score)}{(s.Rollout ? " r" : "")}")));
+            return row.ToArray();
+        }
+
+        private static string CompactSide(SideSnapshot s, bool isBot)
+        {
+            string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(CardNames.Get));
+            string Card(CardSnapshot c)
+            {
+                if (c.Id <= 0)
+                    return $"{c.Zone}:?";
+                var parts = new List<string> { $"{c.Zone}:{c.Name}" };
+                if (c.FaceUp && c.Attack.HasValue)
+                    parts.Add($"{c.Attack}/{c.Defense}");
+                if (!c.FaceUp)
+                    parts.Add("set");
+                else if (c.Position.Contains("ATK"))
+                    parts.Add("a");
+                else if (c.Position.Contains("DEF"))
+                    parts.Add("d");
+                if (c.Disabled) parts.Add("neg");
+                if (c.Attacked) parts.Add("atkd");
+                if (c.Materials > 0) parts.Add($"{c.Materials}mat");
+                return string.Join(" ", parts);
+            }
+            var sb = new StringBuilder();
+            sb.Append(s.LifePoints).Append("|H").Append(s.HandCount);
+            if (s.Hand.Count > 0) sb.Append(": ").Append(Names(s.Hand));
+            if (s.Monsters.Count > 0) sb.Append("|M: ").Append(string.Join(", ", s.Monsters.Select(Card)));
+            if (s.SpellTraps.Count > 0) sb.Append("|S: ").Append(string.Join(", ", s.SpellTraps.Select(Card)));
+            if (s.Grave.Count > 0) sb.Append("|GY: ").Append(Names(s.Grave));
+            if (s.Banished.Count > 0) sb.Append("|B: ").Append(Names(s.Banished));
+            sb.Append("|D").Append(s.DeckCount).Append(" X").Append(s.ExtraCount);
+            return sb.ToString();
         }
 
         private void CloseFiles()
@@ -559,10 +673,6 @@ namespace OmegaBotWrapper.Logging
             static IEnumerable<DynamicCard> Concat(params DynamicCard[]?[] arrays) =>
                 arrays.Where(a => a != null).SelectMany(a => a!);
         }
-
-        // Byte lists would otherwise serialize as base64; log selection indexes as plain numbers.
-        private static object? ForJson(object? response) =>
-            response is IEnumerable<byte> bytes ? bytes.Select(b => (int)b).ToArray() : response;
 
         private static bool ResponsesEqual(object? a, object? b)
         {

@@ -19,7 +19,7 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        [Tunable("The rule gate's check at every prompt (ms): one short run of the search from the turn's start to the real prompt, to read which answers the rules allow there.")]
+        [Tunable("The rule gate's check at every prompt (ms): one short run of the search from the turn's start to the real prompt, to read which answers the rules allow there.", Group = TableGroups.Search)]
         public int RuleGateCheckMs { get; set; } = 1000;
 
         /// <summary>Gate checks made, and answers it replaced (for the bench and the log).</summary>

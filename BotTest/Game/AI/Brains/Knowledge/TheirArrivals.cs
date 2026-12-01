@@ -69,6 +69,7 @@ namespace BotTest.Game.AI.Brains
                     spells.Add((zone, ids[0]));
             }
             _newFaceUpSpellZones = spells.Where(x => !_enemySpellSnapshot.Contains(x)).Select(x => x.Zone).ToHashSet();
+            TrackTheirWaboku(enemySide, spells.Where(x => !_enemySpellSnapshot.Contains(x)));  // Knowledge/TheirWaboku.cs
             _enemySpellSnapshot = spells;
             // When each face-down card of theirs was set (a card set this turn can't be activated yet).
             for (int zone = 0; zone < Math.Min(5, spellZones.Length); zone++)

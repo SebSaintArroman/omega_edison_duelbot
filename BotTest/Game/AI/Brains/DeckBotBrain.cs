@@ -257,6 +257,8 @@ namespace BotTest.Game.AI.Brains
                 await ObserveTempBoostsAsync(header, field);
             await ObserveMonstersBeforeTheirBattleAsync(header);
             await TrackVayuNegationAsync(field);
+            TrackColdWave(field, header.CurrentTurn);
+            TrackGladiatorSummons(field);
             _ownHandIds = field.OwnSide.Hand ?? Array.Empty<int>();
             _theirLifePoints = field.EnemySide.LifePoints;
             _weCanProtect = Search.SearchHost.Available && (field.OwnSide.SpellZones ?? Array.Empty<CardArray>())

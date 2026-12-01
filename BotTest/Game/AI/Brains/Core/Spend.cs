@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -496,25 +496,25 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Explosiveness assumed without deck-list data. Tune from logs.</summary>
-        [Tunable("Explosiveness assumed without deck-list data. Tune from logs.")]
+        [Tunable("Explosiveness assumed without deck-list data. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double DefaultExplosiveness { get; set; } = 0.5;
         /// <summary>Big-turn weight of each card in their hand. Tune from logs.</summary>
-        [Tunable("Big-turn weight of each card in their hand. Tune from logs.")]
+        [Tunable("Big-turn weight of each card in their hand. Tune from logs.", Group = TableGroups.StrategicState)]
         public double BigTurnPerHandCard { get; set; } = 0.35;
         /// <summary>
         /// Big-turn weight of each card in their graveyard that makes a play from there (Vayu, Fortress): close to a card
         /// in hand. Cards that do nothing there count 0. Tune from logs.
         /// </summary>
-        [Tunable("Big-turn weight of each card in their graveyard that makes a play from there (Vayu, Fortress): close to a card in hand. Cards that do nothing there count 0. Tune from logs.")]
+        [Tunable("Big-turn weight of each card in their graveyard that makes a play from there (Vayu, Fortress): close to a card in hand. Cards that do nothing there count 0. Tune from logs.", Group = TableGroups.StrategicState)]
         public double BigTurnPerGravePlay { get; set; } = 0.3;
         /// <summary>Big-turn chance at which pushing is neither boosted nor damped. Tune from logs.</summary>
-        [Tunable("Big-turn chance at which pushing is neither boosted nor damped. Tune from logs.")]
+        [Tunable("Big-turn chance at which pushing is neither boosted nor damped. Tune from logs.", Group = TableGroups.StrategicState)]
         public double BigTurnBaseline { get; set; } = 0.4;
         /// <summary>How strongly their big-turn chance moves the push chance. Tune from logs.</summary>
-        [Tunable("How strongly their big-turn chance moves the push chance. Tune from logs.")]
+        [Tunable("How strongly their big-turn chance moves the push chance. Tune from logs.", Group = TableGroups.StrategicState)]
         public double BigTurnPushWeight { get; set; } = 1.5;
         /// <summary>The push chance is never damped below this factor by a low big-turn chance. Tune from logs.</summary>
-        [Tunable("The push chance is never damped below this factor by a low big-turn chance. Tune from logs.")]
+        [Tunable("The push chance is never damped below this factor by a low big-turn chance. Tune from logs.", Group = TableGroups.StrategicState)]
         public double BigTurnPushMinFactor { get; set; } = 0.8;
 
         protected Task<bool> PushRollAsync(BotStateHeader header, double through)
@@ -570,46 +570,46 @@ namespace BotTest.Game.AI.Brains
         /// If the opponent is already on a clock of this many turns or fewer, hold resources unless they win now or answer a threat.
         /// 2 = only hold on a quick clock, 5 = also hold on a long clock (default), larger = hold on very long clocks too.
         /// </summary>
-        [Tunable("If the opponent is already on a clock of this many turns or fewer, hold resources unless they win now or answer a threat. 2 = only hold on a quick clock, 5 = also hold on a long clock (default), larger = hold on very long clocks too.")]
+        [Tunable("If the opponent is already on a clock of this many turns or fewer, hold resources unless they win now or answer a threat. 2 = only hold on a quick clock, 5 = also hold on a long clock (default), larger = hold on very long clocks too.", Group = TableGroups.StrategicState)]
         public int HoldWhenClockAtMost { get; set; } = 5;
 
         /// <summary>Clock turns each spare resource copy lowers the hold threshold (<see cref="HoldWhenClockAtMost"/>) by.</summary>
-        [Tunable("Clock turns each spare resource copy lowers the hold threshold (HoldWhenClockAtMost) by.")]
+        [Tunable("Clock turns each spare resource copy lowers the hold threshold (HoldWhenClockAtMost) by.", Group = TableGroups.StrategicState)]
         public int SpareClockStep { get; set; } = 2;
 
         /// <summary>Push chance multiplier per spare resource copy.</summary>
-        [Tunable("Push chance multiplier per spare resource copy.")]
+        [Tunable("Push chance multiplier per spare resource copy.", Group = TableGroups.StrategicState)]
         public double SparePushBoost { get; set; } = 1.5;
 
 
         protected bool _pushRollGo;
 
         /// <summary>At or below this many life points, their hand counts towards "they kill us next turn" for racing.</summary>
-        [Tunable("At or below this many life points, their hand counts towards \"they kill us next turn\" for racing.")]
+        [Tunable("At or below this many life points, their hand counts towards \"they kill us next turn\" for racing.", Group = TableGroups.StrategicState)]
         public int RaceHandLifePoints { get; set; } = 3000;
 
         /// <summary>Exponent on the get-through chance for a lethal push when we're well ahead anyway.</summary>
-        [Tunable("Exponent on the get-through chance for a lethal push when we're well ahead anyway.")]
+        [Tunable("Exponent on the get-through chance for a lethal push when we're well ahead anyway.", Group = TableGroups.StrategicState)]
         public double AheadPushExponent { get; set; } = 3;
 
         // Weights for PushChance; tune these from the logged rolls.
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.StrategicState)]
         public double PushHandFactorPerCard { get; set; } = 0.8;
 
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.StrategicState)]
         public double PushFreeSummonFactor { get; set; } = 0.5;
 
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.StrategicState)]
         public double PushNoClockBoost { get; set; } = 1.5;
 
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.StrategicState)]
         public double PushSetTrapFactor { get; set; } = 0.7;
 
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.StrategicState)]
         public double PushOpenBoost { get; set; } = 1.5;
 
         /// <summary>An opponent with no set Spell/Traps and at most this many cards in hand is "open": speed comes first.</summary>
-        [Tunable("An opponent with no set Spell/Traps and at most this many cards in hand is \"open\": speed comes first.")]
+        [Tunable("An opponent with no set Spell/Traps and at most this many cards in hand is \"open\": speed comes first.", Group = TableGroups.StrategicState)]
         public int PushOpenHandMax { get; set; } = 2;
 
     }

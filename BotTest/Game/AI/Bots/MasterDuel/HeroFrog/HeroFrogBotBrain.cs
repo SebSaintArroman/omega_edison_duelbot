@@ -28,45 +28,45 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
     {
         // ------------------------------------------------------------------ tunable numbers
 
-        [Tunable("The search's setup value for Treeborn Frog in our graveyard with no spell/trap of ours out (it comes back).")]
+        [Tunable("The search's setup value for Treeborn Frog in our graveyard with no spell/trap of ours out (it comes back).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TreebornLiveValue = new(0.6); // an exception to "no deck graveyard values", like Jinzo
-        [Tunable("The search's setup value for Treeborn Frog in our graveyard while a spell/trap of ours blocks it (negative: a cost).")]
+        [Tunable("The search's setup value for Treeborn Frog in our graveyard while a spell/trap of ours blocks it (negative: a cost).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TreebornBlockedValue = new(-2); // blocked by our spell/trap it can't come back: cancels its GY reading (1.0) and costs 1.0 more, above the set-card bonuses
-        [Tunable("The search's setup value for the Dupe Frog lock (two face-up Dupe Frogs).")]
+        [Tunable("The search's setup value for the Dupe Frog lock (two face-up Dupe Frogs).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> DupeLockValue = new(2.0);
-        [Tunable("The search's setup value for one face-up Dupe Frog.")]
+        [Tunable("The search's setup value for one face-up Dupe Frog.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> DupeOneValue = new(0.3);
-        [Tunable("A Monarch is held when our cheapest tribute costs at least this (a boss-level monster of ours).")]
+        [Tunable("A Monarch is held when our cheapest tribute costs at least this (a boss-level monster of ours).", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> MonarchHoldTributeCost = new(4.5);
-        [Tunable("Caius targets their DARK monster (+1000 damage) when it's at least this share of their biggest threat.")]
+        [Tunable("Caius targets their DARK monster (+1000 damage) when it's at least this share of their biggest threat.", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> CaiusDarkTargetShare = new(0.8);
-        [Tunable("Raiza's value on an Extra Deck monster or token (gone for good): its threat x this.")]
+        [Tunable("Raiza's value on an Extra Deck monster or token (gone for good): its threat x this.", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> RaizaGoneForGoodFactor = new(1.5);
-        [Tunable("Raiza's value on a face-up Level 5+ main-deck monster (comes straight back): its threat x this.")]
+        [Tunable("Raiza's value on a face-up Level 5+ main-deck monster (comes straight back): its threat x this.", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> RaizaComesBackFactor = new(0.5);
-        [Tunable("Tribute order: Absolute Zero while they have 2+ monsters (its wipe is live).")]
+        [Tunable("Tribute order: Absolute Zero while they have 2+ monsters (its wipe is live).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeAbsoluteZeroLive = new(0.5);
-        [Tunable("Tribute order: Absolute Zero otherwise.")]
+        [Tunable("Tribute order: Absolute Zero otherwise.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeAbsoluteZero = new(5);
-        [Tunable("Tribute order: a Dupe Frog while the lock (2 Dupes) is up.")]
+        [Tunable("Tribute order: a Dupe Frog while the lock (2 Dupes) is up.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeDupeLock = new(4);
-        [Tunable("Tribute order: a Dupe Frog otherwise.")]
+        [Tunable("Tribute order: a Dupe Frog otherwise.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeDupe = new(2.4);
-        [Tunable("Tribute order: a token.")]
+        [Tunable("Tribute order: a token.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeToken = new(1.5);
-        [Tunable("Tribute order: Infernal Prodigy.")]
+        [Tunable("Tribute order: Infernal Prodigy.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeInfernalProdigy = new(1.6);
-        [Tunable("Tribute order: Battle Fader.")]
+        [Tunable("Tribute order: Battle Fader.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeBattleFader = new(1.7);
-        [Tunable("Tribute order: Swap Frog.")]
+        [Tunable("Tribute order: Swap Frog.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeSwapFrog = new(2);
-        [Tunable("Tribute order: Junk Synchron.")]
+        [Tunable("Tribute order: Junk Synchron.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeJunkSynchron = new(2.5);
-        [Tunable("Tribute order: Substitoad.")]
+        [Tunable("Tribute order: Substitoad.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeSubstitoad = new(3.2);
-        [Tunable("Tribute order: Elemental HERO Ocean / Stratos.")]
+        [Tunable("Tribute order: Elemental HERO Ocean / Stratos.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeOceanStratos = new(3.3);
-        [Tunable("Tribute order: Des Frog (expendable once it has attacked).")]
+        [Tunable("Tribute order: Des Frog (expendable once it has attacked).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeDesFrog = new(1.8);
 
         private static readonly int[] Monarchs =
@@ -191,7 +191,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 ? MonarchReturnValue : 0;
         }
 
-        [Tunable("A Monarch returned to hand after using its effect this turn, with no other Monarch in hand, is worth this at the end of a line (card units): it removes their best card next turn. Caius on the field (2400 ATK) is ~4.1 against ~1.1 in hand, so this has to cover ~3 for the bounce to win. User, 2026-11-24.")]
+        [Tunable("A Monarch returned to hand after using its effect this turn, with no other Monarch in hand, is worth this at the end of a line (card units): it removes their best card next turn. Caius on the field (2400 ATK) is ~4.1 against ~1.1 in hand, so this has to cover ~3 for the bounce to win. User, 2026-11-24.", Group = TableGroups.CardEvaluation)]
         public double MonarchReturnValue { get; set; } = 3.5;
 
         internal override double SearchSetupValue(DuelSim.Engine.SideSummary own)
@@ -1598,7 +1598,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         }
 
         /// <summary>Direct-attack damage from which Battle Fader comes out (LP matter little above ~1500). Tune from logs.</summary>
-        [Tunable("Direct-attack damage from which Battle Fader comes out (LP matter little above ~1500). Tune from logs.")]
+        [Tunable("Direct-attack damage from which Battle Fader comes out (LP matter little above ~1500). Tune from logs.", Group = TableGroups.RuleParams)]
         public int FaderMinDamage { get; set; } = 1500;
 
         private async Task<string?> RaigekiNowAsync(DecisionContext<SelectChainData> context)
@@ -1655,7 +1655,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
 
         // ------------------------------------------------------------------ prompts
 
-        // A planner line taking Stratos' destroy over its search (both on offer) pays the suggestion cost: it
+        // RULE herofrog.stratos-search-over-destroy: a planner line taking Stratos' destroy over its search (both on offer) pays its cost: it
         // searches almost always, and a planned option is answered before the brain is asked.
         internal override double PlanSuggestions(IReadOnlyList<Search.PlanStep> steps, int index, IReadOnlyList<string> offered, DuelSim.Engine.SideSummary theirs)
         {
@@ -1664,7 +1664,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             static bool Stratos(int d) => d >= 0 && (d >> 4 == CardId.ElementalHEROStratos || d >> 4 == CardId.ElementalHEROStratos + 20);
             int chosen = Desc(steps[index].Key);
             var stratos = offered.Select(Desc).Where(Stratos).OrderBy(d => d & 0xF).ToList();
-            return Stratos(chosen) && stratos.Count >= 2 && chosen == stratos[0] ? cost + SuggestionCost : cost;
+            return Stratos(chosen) && stratos.Count >= 2 && chosen == stratos[0] ? cost + SuggestionCost(HeroFrogRules.StratosSearchOverDestroy) : cost;
         }
 
         public override async Task<int> OnSelectOptionAsync(DecisionContext<SelectOptionData> context, CancellationToken ct = default)

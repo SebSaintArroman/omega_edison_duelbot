@@ -568,17 +568,27 @@ namespace BotTest.Game.AI.Brains
         protected internal virtual bool PlanMayChoose(int code, MainAction action) =>
             action is not (MainAction.SetMonster or MainAction.SetSpell) || !CardRuleRegistry.NeverSets(code);
 
-        /// <summary>The cost (card units) of a line going against a strong suggestion.</summary>
-        [Tunable("The cost (card units) of a line going against a strong suggestion.")]
-        protected static readonly Tuned<double> SuggestionCost = new(1.5);
+        /// <summary>A line step going against this rule's suggestion (PlanSuggestions): the rule's own BreakCost, in our strategic
+        /// state, when its FireChance has it fire; else 0. Each suggestion is its own rule with its own number (user, 2026-12-01: "I
+        /// don't want them to share numbers").</summary>
+        protected double SuggestionCost(string rule) => Rules.Probability(rule, StrategicState) >= 0.5 ? HoldCost(rule) : 0;
 
-        /// <summary> The deck's strong suggestions: the cost (SuggestionCost) when our step at this index of an
-        /// MCTS line goes against one, given the keys on offer there and their field. The line's score pays it, so
+        /// <summary> The deck's strong suggestions: the cost when our step at this index of an MCTS line goes against one, given
+        /// the keys on offer there and their field (each suggestion a rule: SuggestionCost(rule)). The line's score pays it, so
         /// such a line must be that much better. The brain's own holds (Hold / HoldAttack: sets before battle,
         /// spends it wouldn't justify, pointless summons...) are charged separately, at every decision of a line;
-        /// this is for suggestions about picks and combinations that no single hold expresses. Default: none.
+        /// this is for suggestions about picks and combinations that no single hold expresses.
         /// </summary>
-        internal virtual double PlanSuggestions(IReadOnlyList<PlanStep> steps, int index, IReadOnlyList<string> offered, DuelSim.Engine.SideSummary theirs) => 0;
+        internal virtual double PlanSuggestions(IReadOnlyList<PlanStep> steps, int index, IReadOnlyList<string> offered, DuelSim.Engine.SideSummary theirs) =>
+            GrepherSpecialSummonPlanCost(steps, index);
+
+        /// <summary>RULE deck.grepher-special-summon-bad-trade: Dark Grepher's Special Summon from the hand (discarding a Level 5+
+        /// DARK) is a bad trade: a line only plays it when it's clearly better (user, 2026-12-01: "it's such a bad effect, the bot
+        /// should hardly ever be using it").</summary>
+        private double GrepherSpecialSummonPlanCost(IReadOnlyList<PlanStep> steps, int index) =>
+            index >= 0 && index < steps.Count && steps[index].Key is var key &&
+            key.StartsWith($"{(int)MainAction.SpSummon}:", StringComparison.Ordinal) && key.Contains("@hand", StringComparison.Ordinal) &&
+            SearchActions.KeyCardId(key) == CardId.DarkGrepher ? SuggestionCost(DeckRules.GrepherSpecialSummonBadTrade) : 0;
 
         /// <summary>The card id in a search key ("{action}:{id}@..." or "card:{id}@..."), official id, or 0.</summary>
         protected static int KeyCardId(string key) => SearchActions.KeyCardId(key);
@@ -1436,10 +1446,15 @@ namespace BotTest.Game.AI.Brains
             {
                 AttackInProgress = attacker is { } active ? new(ourAttack ? 0 : 1, active, target) : null,
                 RealTurn = _currentHeader.CurrentTurn,
+                // Last turn's Cold Wave still locks Spells/Traps this turn (the rebuilt position re-applies it).
+                ColdWaveActive = ColdWaveLocksThisTurn(_currentHeader.CurrentTurn),
                 EnemyNormalSummonUsed = TheirNormalSummonUsed(_currentHeader),
                 StrategicState = StrategicState,
                 ThreatHistory = _threatenedState.Copy(),
-                OpponentSummonedAndAttackedWithThreatTurn = _opponentSummonedAndAttackedWithThreat
+                OpponentSummonedAndAttackedWithThreatTurn = _opponentSummonedAndAttackedWithThreat,
+                // RULE deck.no-attack-after-waboku (Battle/Rules/NoAttackAfterWaboku.cs; the search's filter: SearchMoveRules.WabokuStopsAttacks).
+                TheirWabokuThisTurn = TheirWabokuThisTurn,
+                NoAttackAfterWaboku = Rules.Probability(DeckRules.NoAttackAfterWaboku, StrategicState) > 0,
             };
             view.LifePoints[0] = own.LifePoints;
             view.LifePoints[1] = enemy.LifePoints;
@@ -1460,7 +1475,7 @@ namespace BotTest.Game.AI.Brains
                     // this turn): it goes back in the rebuilt turn too and doesn't count toward our exposure (C1).
                     // Taken for good (Goyo): ours.
                     Borrowed = card.Owner == 1 && _activations.Cards.Overlaps(TemporaryControlIds),
-                    DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = IsVayuNegated(card),
+                    DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = IsSummonNegated(card), BanishOnLeave = IsBanishOnLeave(card), GladiatorSummoned = IsGladiatorSummoned(card, 0),
                     UsedEffectMask = UsedEffectMask(card) });
             foreach (var card in await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, true))
                 view.OwnSpells.Add(WithFutureFusion(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card),
@@ -1477,7 +1492,7 @@ namespace BotTest.Game.AI.Brains
                 if (faceUpMonsters.TryGetValue(z, out var up) && up.ID > 0)
                 {
                     view.EnemyMonsters.Add(ToView(up, up.ID) with { Improper = Summons.ImproperOnField(1, z), Battled = _battle.BattledThisTurn.Contains((_currentHeader.CurrentTurn, z, up.ID)),
-                        PositionLockEnds = PositionLockEnds(up) });
+                        PositionLockEnds = PositionLockEnds(up), GladiatorSummoned = IsGladiatorSummoned(up, 1) });
                     continue;
                 }
                 var faceDown = new DynamicCard { CurrentCoordinates = new CardCoordinate { Controller = 1, Location = (byte)CardLocation.MonsterZone, Sequence = (byte)z } };

@@ -49,7 +49,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Chance any one of the opponent's set cards stops a push (Mirror Force, Torrential, Sakuretsu, D-Prison, ...). Tune from logs.</summary>
-        [Tunable("Chance any one of the opponent's set cards stops a push (Mirror Force, Torrential, Sakuretsu, D-Prison, ...). Tune from logs.")]
+        [Tunable("Chance any one of the opponent's set cards stops a push (Mirror Force, Torrential, Sakuretsu, D-Prison, ...). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double SetCardStopsPushChance { get; set; } = 0.35;
 
         /// <summary>
@@ -86,7 +86,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Chance a Ryko flip in the way breaks a lethal push (it destroys one of the attackers). Tune from logs.</summary>
-        [Tunable("Chance a Ryko flip in the way breaks a lethal push (it destroys one of the attackers). Tune from logs.")]
+        [Tunable("Chance a Ryko flip in the way breaks a lethal push (it destroys one of the attackers). Tune from logs.", Group = TableGroups.RuleParams)]
         public double RykoBreaksPush { get; set; } = 0.8;
 
         /// <summary>
@@ -114,16 +114,16 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>How much their set spells/traps are feared as stoppers of a push (each one's stop chance times this; 0: none counts).</summary>
-        [Tunable("How much their set spells/traps are feared as stoppers of a push, a lethal roll or a direct attack: each one's stop chance times this (0: none counts at all). Per strategic state: Desperate 0 (user, 2026-11-24: \"remove the fear of heavy storm and traps\").", StateDefaults = "Desperate=0")]
+        [Tunable("How much their set spells/traps are feared as stoppers of a push, a lethal roll or a direct attack: each one's stop chance times this (0: none counts at all). Per strategic state: Desperate 0 (user, 2026-11-24: \"remove the fear of heavy storm and traps\").", StateDefaults = "Desperate=0", Group = TableGroups.OpponentModeling)]
         public double SetCardFear { get; set; } = 1;
 
         /// <summary>Without deck-list data: the share of push-stopping set cards that are quick-play spells (Book of Moon,
         /// Enemy Controller...), what's left of the threat while traps are negated. Tune from logs.</summary>
-        [Tunable("Without deck-list data: the share of push-stopping set cards that are quick-play spells (Book of Moon, Enemy Controller...), what's left of the threat while traps are negated. Tune from logs.")]
+        [Tunable("Without deck-list data: the share of push-stopping set cards that are quick-play spells (Book of Moon, Enemy Controller...), what's left of the threat while traps are negated. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double QuickPlayShareOfStoppers { get; set; } = 0.2;
 
         /// <summary>Traps negated: a set card whose chance of stopping an attack is below this is ignored as backrow. Tune from logs.</summary>
-        [Tunable("Traps negated: a set card whose chance of stopping an attack is below this is ignored as backrow. Tune from logs.")]
+        [Tunable("Traps negated: a set card whose chance of stopping an attack is below this is ignored as backrow. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double NegatedBackrowIgnoredBelow { get; set; } = 0.1;
 
         /// <summary>No trap can be activated now (face-up Jinzo on either side, or Royal Decree); read with the backrow odds.</summary>
@@ -139,16 +139,16 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Chance that any one of the opponent's set cards is Mirror Force (about 1 in 12 set cards). Tune from logs.</summary>
-        [Tunable("Chance that any one of the opponent's set cards is Mirror Force (about 1 in 12 set cards). Tune from logs.")]
+        [Tunable("Chance that any one of the opponent's set cards is Mirror Force (about 1 in 12 set cards). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double SetCardIsMirrorForceChance { get; set; } = 0.08;
         /// <summary>Chance that any one of the opponent's set cards is Torrential Tribute.</summary>
-        [Tunable("Chance that any one of the opponent's set cards is Torrential Tribute.")]
+        [Tunable("Chance that any one of the opponent's set cards is Torrential Tribute.", Group = TableGroups.OpponentModeling)]
         public double SetCardIsTorrentialChance { get; set; } = 0.08;
         /// <summary>Chance that any one of the opponent's set cards is Dimensional Prison. Tune from logs.</summary>
-        [Tunable("Chance that any one of the opponent's set cards is Dimensional Prison. Tune from logs.")]
+        [Tunable("Chance that any one of the opponent's set cards is Dimensional Prison. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double SetCardIsDPrisonChance { get; set; } = 0.1;
         /// <summary>Chance a set card is it when we know they hold it (e.g. seen by Trap Dustshoot) and they have set cards.</summary>
-        [Tunable("Chance a set card is it when we know they hold it (e.g. seen by Trap Dustshoot) and they have set cards.")]
+        [Tunable("Chance a set card is it when we know they hold it (e.g. seen by Trap Dustshoot) and they have set cards.", Group = TableGroups.OpponentModeling)]
         public double KnownStapleSetChance { get; set; } = 0.6;
 
         // ------------------------------------------------------------------ the opponent's Mirror Force / Torrential Tribute
@@ -186,7 +186,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Chance a monster of ours the opponent can run over in battle actually gets destroyed that way. Tune from logs.</summary>
-        [Tunable("Chance a monster of ours the opponent can run over in battle actually gets destroyed that way. Tune from logs.")]
+        [Tunable("Chance a monster of ours the opponent can run over in battle actually gets destroyed that way. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double BattleKillChance { get; set; } = 0.6;
 
         /// <summary>

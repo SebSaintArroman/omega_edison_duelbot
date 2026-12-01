@@ -56,6 +56,7 @@
         public const int ChargeOfTheLightBrigade = 94886282;
         public const int ChimeratechFortressDragon = 79229522;
         public const int ChimeratechOverdragon = 64599569;
+        public const int ColdWave = 60682203;
         public const int ColossalFighter = 23693634;
         public const int CompulsoryEvacuationDevice = 94192409;
         public const int CyberDragon = 70095154;
@@ -138,6 +139,7 @@
         public const int RaizaTheStormMonarch = 73125233;
         public const int RedDragonArchfiend = 70902743;
         public const int ReinforcementOfTheArmy = 32807846;
+        public const int RescueCat = 14878871;
         public const int Reinforcements = 17814387;
         public const int ReturnFromTheDifferentDimension = 27174286;
         public const int RisingEnergy = 78211862;

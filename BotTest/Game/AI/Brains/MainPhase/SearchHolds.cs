@@ -10,7 +10,7 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Torrential chance (the brain's backrow read) from which the test-for-Torrential rule applies.</summary>
-        [Tunable("Whatever the brain chose, sets wait for Main Phase 2 when a battle worth entering is ahead (deck.sets-after-battle): recorded for every deck after its decision, so a line that sets now pays even where the brain's flow picked its play before it ever considered sets (seen 2026-11-11: Icarus Attack set before Goyo's synchro, Raigeki Break before Indomitable, both unpenalised). Not when the brain s...")]
+        [Tunable("Whatever the brain chose, sets wait for Main Phase 2 when a battle worth entering is ahead (deck.sets-after-battle): recorded for every deck after its decision, so a line that sets now pays even where the brain's flow picked its play before it ever considered sets (seen 2026-11-11: Icarus Attack set before Goyo's synchro, Raigeki Break before Indomitable, both unpenalised). Not when the brain s...", Group = TableGroups.RuleParams)]
         public double TorrentialTestChance { get; set; } = 0.1;
 
         /// <summary>
@@ -67,7 +67,7 @@ namespace BotTest.Game.AI.Brains
                 HoldPhaseMove("end", DeckRules.SetTrapDustshoot);
         }
 
-        [Tunable("Trap Dustshoot is set (ending the turn without it is held) when their hand has this many cards or more.")]
+        [Tunable("Trap Dustshoot is set (ending the turn without it is held) when their hand has this many cards or more.", Group = TableGroups.RuleParams)]
         public static readonly Tuned<int> DustshootSetAtHand = new(3);
 
         /// <summary> Monsters whose effect works from the hand (Battle Fader, Honest, Kalut) aren't set: set, they

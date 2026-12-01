@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -485,11 +485,11 @@ namespace BotTest.Game.AI.Brains
         /// The most the current attack may cost us (AttackCostAsync points: a destroyed monster is 2+, a small direct hit
         /// under 1) for a single answer to be saved for a bigger attacker. Tune from logs.
         /// </summary>
-        [Tunable("The most the current attack may cost us (AttackCostAsync points: a destroyed monster is 2+, a small direct hit under 1) for a single answer to be saved for a bigger attacker. Tune from logs.")]
+        [Tunable("The most the current attack may cost us (AttackCostAsync points: a destroyed monster is 2+, a small direct hit under 1) for a single answer to be saved for a bigger attacker. Tune from logs.", Group = TableGroups.RuleParams)]
         public double HoldMaxCurrentCost { get; set; } = 1.0;
 
         /// <summary>What losing a graveyard-effect card from hand to a discard costs. Tune from logs.</summary>
-        [Tunable("What losing a graveyard-effect card from hand to a discard costs. Tune from logs.")]
+        [Tunable("What losing a graveyard-effect card from hand to a discard costs. Tune from logs.", Group = TableGroups.RuleParams)]
         public double DiscardedGraveyardPieceCost { get; set; } = 0.3;
 
         /// <summary>

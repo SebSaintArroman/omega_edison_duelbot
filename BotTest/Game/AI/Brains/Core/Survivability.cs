@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Logging;
 using OmegaBotWrapper.Struct;
@@ -13,11 +13,11 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Fewer than this many cards of ours (hand, monsters, spells/traps) counts as "low on cards".</summary>
-        [Tunable("Fewer than this many cards of ours (hand, monsters, spells/traps) counts as \"low on cards\".")]
+        [Tunable("Fewer than this many cards of ours (hand, monsters, spells/traps) counts as \"low on cards\".", Group = TableGroups.RuleParams)]
         public int SurvivabilityCardLimit { get; set; } = 3;
 
         /// <summary>How much less likely the new monster must be to be run over (0-1) for the spend to count. Tune from logs.</summary>
-        [Tunable("How much less likely the new monster must be to be run over (0-1) for the spend to count. Tune from logs. was 0.3 (user, 2026-11-16: \"make them a little bit stronger\", slowly)")]
+        [Tunable("How much less likely the new monster must be to be run over (0-1) for the spend to count. Tune from logs. was 0.3 (user, 2026-11-16: \"make them a little bit stronger\", slowly)", Group = TableGroups.RuleParams)]
         public double SurvivabilityGain { get; set; } = 0.25; // was 0.3
 
         /// <summary>

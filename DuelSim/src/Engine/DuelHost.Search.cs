@@ -211,6 +211,10 @@ internal sealed partial class DuelHost
     /// <summary>Answers a prompt with an engine response.</summary>
     public void Respond(Prompt prompt, byte[] engineResponse)
     {
+        // A zone answer lets a move or summon go on, and the engine can change the card before any message about it (a union
+        // monster unequipped on its way to the Monster Zone: 2026-11-30 stale boards, Machina Peacekeeper): a new board version.
+        if (prompt.State is BotState.SelectPlace or BotState.SelectDisfield)
+            BoardChanged();
         if (prompt.State == BotState.SelectIdleCmd && engineResponse.Length >= 4 &&
             (BitConverter.ToInt32(engineResponse) & 0xffff) is (int)MainAction.Summon or (int)MainAction.SetMonster)
         {
@@ -410,7 +414,8 @@ internal sealed partial class DuelHost
     // The stale-board check: a sample of the board versions records the board as it was read; a later prompt on the
     // same version must still see that board. A difference means the engine changed the board without a message the
     // host counts, so cached reads were stale (SearchTimings.StaleBoards).
-    private const int StaleCheckEvery = 32; // ~1% of a line at 1 in 8 (two engine reads of the whole board per check)
+    // ~1% of a line at 1 in 8 (two engine reads of the whole board per check). replay-check --stale-every 1 checks every version.
+    internal static int StaleCheckEvery = 32;
     private long _checkedVersion = -1;
     private string? _checkedBoard;
     private BotState _checkedState;

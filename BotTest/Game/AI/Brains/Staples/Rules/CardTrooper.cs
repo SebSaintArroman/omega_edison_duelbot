@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -61,7 +61,7 @@ namespace BotTest.Game.AI.Brains
         /// Card Trooper doesn't mill at all with fewer cards than this in the deck (it goes to defence instead). Low on
         /// purpose: running close to deck-out is fine.
         /// </summary>
-        [Tunable("Card Trooper doesn't mill at all with fewer cards than this in the deck (it goes to defence instead). Low on purpose: running close to deck-out is fine.")]
+        [Tunable("Card Trooper doesn't mill at all with fewer cards than this in the deck (it goes to defence instead). Low on purpose: running close to deck-out is fine.", Group = TableGroups.RuleParams)]
         private static readonly Tuned<int> MinDeckToMill = new(5);
     }
 }

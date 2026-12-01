@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -34,7 +34,7 @@ namespace BotTest.Game.AI.Brains
         private (int Turn, string? Note)? _backrowPunisher;
 
         /// <summary>Backrow-hitting cards (besides Heavy Storm / MST) in their deck from which we stay careful after their Storm.</summary>
-        [Tunable("Backrow-hitting cards (besides Heavy Storm / MST) in their deck from which we stay careful after their Storm.")]
+        [Tunable("Backrow-hitting cards (besides Heavy Storm / MST) in their deck from which we stay careful after their Storm.", Group = TableGroups.OpponentModeling)]
         public int BackrowPunisherCount { get; set; } = 2;
 
         /// <summary>How many spells/traps this card's effect can remove (0 if none, or unknown).</summary>

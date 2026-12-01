@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -404,7 +404,7 @@ namespace BotTest.Game.AI.Brains
         private int _crowPreemptTurn = -1;
 
         /// <summary>Weight of Crow's banish-first against DAD (chaining is better, so not too often). Tune from logs.</summary>
-        [Tunable("Weight of Crow's banish-first against DAD (chaining is better, so not too often). Tune from logs.")]
+        [Tunable("Weight of Crow's banish-first against DAD (chaining is better, so not too often). Tune from logs.", Group = TableGroups.RuleParams)]
         public double CrowPreemptWeight { get; set; } = 0.6;
 
         // A monster whose effect works from the graveyard ("... in your GY/Graveyard: ...").
@@ -471,11 +471,11 @@ namespace BotTest.Game.AI.Brains
         /// card with a graveyard effect first, then a Fairy, then other monsters by ATK, spells/traps last. The
         /// lower-ranked cards are held, so the search's lines pay to pick them. Null if not that prompt.
         /// </summary>
-        [Tunable("The deck-read chance (their deck type, or their list running Dark Armed Dragon) from which a graveyard fuel goal applies.")]
+        [Tunable("The deck-read chance (their deck type, or their list running Dark Armed Dragon) from which a graveyard fuel goal applies.", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> FuelGoalDeckChance = new(0.5);
-        [Tunable("Against a Fairy deck: Fairies in their graveyard up to which banishing one is a goal (a card wants 4 there).")]
+        [Tunable("Against a Fairy deck: Fairies in their graveyard up to which banishing one is a goal (a card wants 4 there).", Group = TableGroups.RuleParams)]
         public static readonly Tuned<int> FairyFuelLimit = new(4);
-        [Tunable("Against a Dark Armed Dragon deck: DARKs in their graveyard up to which banishing one is a goal (DAD wants 3).")]
+        [Tunable("Against a Dark Armed Dragon deck: DARKs in their graveyard up to which banishing one is a goal (DAD wants 3).", Group = TableGroups.RuleParams)]
         public static readonly Tuned<int> DarkFuelLimit = new(3);
 
         protected IList<byte>? GraveBanishPick(DecisionContext<SelectCardData> context)

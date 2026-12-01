@@ -176,7 +176,7 @@ namespace BotTest.Game.AI.Brains
         /// Against Grand Mole, a face-down monster does nothing: Mole attacks it and returns it to our hand (a flipped
         /// Ryko gets bounced too). Setting monsters is scaled by this (1 = no change, 0 = never). Tune from logs.
         /// </summary>
-        [Tunable("Against Grand Mole, a face-down monster does nothing: Mole attacks it and returns it to our hand (a flipped Ryko gets bounced too). Setting monsters is scaled by this (1 = no change, 0 = never). Tune from logs.")]
+        [Tunable("Against Grand Mole, a face-down monster does nothing: Mole attacks it and returns it to our hand (a flipped Ryko gets bounced too). Setting monsters is scaled by this (1 = no change, 0 = never). Tune from logs.", Group = TableGroups.RuleParams)]
         public double SetIntoBouncerFactor { get; set; } = 0.05;
 
         private readonly Random _bouncerRandom = new();

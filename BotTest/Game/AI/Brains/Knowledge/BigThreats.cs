@@ -18,7 +18,7 @@ namespace BotTest.Game.AI.Brains
         // ------------------------------------------------------------------ big vs small threats
 
         /// <summary>Effect score (see <see cref="EffectEvaluator"/>) from which a monster counts as a big threat on its effect alone.</summary>
-        [Tunable("Effect score (see EffectEvaluator) from which a monster counts as a big threat on its effect alone.")]
+        [Tunable("Effect score (see EffectEvaluator) from which a monster counts as a big threat on its effect alone.", Group = TableGroups.OpponentModeling)]
         public double StrongEffectScore { get; set; } = 6;
 
         /// <summary>

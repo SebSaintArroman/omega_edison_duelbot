@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -17,7 +17,7 @@ namespace BotTest.Game.AI.Brains
         // ------------------------------------------------------------------ defence against Mirror Force
 
         /// <summary>Mirror Force chance from which monsters that work as well in defence go to defence. Tune from logs.</summary>
-        [Tunable("Mirror Force chance from which monsters that work as well in defence go to defence. Tune from logs.")]
+        [Tunable("Mirror Force chance from which monsters that work as well in defence go to defence. Tune from logs.", Group = TableGroups.RuleParams)]
         public double MirrorDefenceChance { get; set; } = 0.05;
 
         /// <summary>
@@ -30,7 +30,7 @@ namespace BotTest.Game.AI.Brains
         /// When its attack does matter (pressure: a target worth hitting, or a faster clock), defence is a roll: chance
         /// MirrorForceChance x this weight (e.g. 9% -> 27%, 28% -> 84%). Tune from logs.
         /// </summary>
-        [Tunable("When its attack does matter (pressure: a target worth hitting, or a faster clock), defence is a roll: chance MirrorForceChance x this weight (e.g. 9% -> 27%, 28% -> 84%). Tune from logs.")]
+        [Tunable("When its attack does matter (pressure: a target worth hitting, or a faster clock), defence is a roll: chance MirrorForceChance x this weight (e.g. 9% -> 27%, 28% -> 84%). Tune from logs.", Group = TableGroups.RuleParams)]
         public double MirrorDefenceWeight { get; set; } = 3;
 
         private readonly Dictionary<(int Turn, int CardId), double> _mirrorDefenceRolls = new();

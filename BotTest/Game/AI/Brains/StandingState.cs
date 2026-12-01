@@ -8,7 +8,7 @@ namespace BotTest.Game.AI.Brains
     ///  - Conservative: our LP at least ConservativeLpFrom and neither side more than ConservativeCardGap ahead
     ///  ("when its lifepoints are high and neither person has much card advantage on the other, it should play a
     ///  little more conservatively"). Resource holds ([ResourceHold] rules) then cost their own Conservative hold
-    ///  cost (StateTuning: HoldCost.<rule>@Conservative). Card score: each side's whole card advantage score as the
+    ///  cost (StateTuning: <Brain>.<rule>.BreakCost@Conservative). Card score: each side's whole card advantage score as the
     ///  search counts it (BoardEvaluator.CardAdvantageScores: hand count and values, monsters, spells/traps and set
     ///  trap values, graveyard values, Vayu pairs). Priority (ThreatenedState.Assessment): Desperate, Threatened,
     ///  Pressuring, Conservative, Base.

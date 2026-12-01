@@ -20,7 +20,7 @@ namespace BotTest.Game.AI.Brains
         protected const int GorzAttack = 2700;
 
         /// <summary>Chance per card in the opponent's hand that it is Gorz (about 1 copy in 40). Tune from logs.</summary>
-        [Tunable("Chance per card in the opponent's hand that it is Gorz (about 1 copy in 40). Tune from logs.")]
+        [Tunable("Chance per card in the opponent's hand that it is Gorz (about 1 copy in 40). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double GorzChancePerCard { get; set; } = 0.025;
 
         private int _gorzDecisionTurn = -1;
@@ -144,22 +144,22 @@ namespace BotTest.Game.AI.Brains
         /// Cards held while setting keep this share of their Gorz chance per spell/trap of theirs on the field (0.3 for one,
         /// 0.09 for two). Tune from logs.
         /// </summary>
-        [Tunable("Cards held while setting keep this share of their Gorz chance per spell/trap of theirs on the field (0.3 for one, 0.09 for two). Tune from logs.")]
+        [Tunable("Cards held while setting keep this share of their Gorz chance per spell/trap of theirs on the field (0.3 for one, 0.09 for two). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double GorzSetResidual { get; set; } = 0.3;
 
         // Their deliberate pass with a big hand and an empty field: per-card Gorz chance multiplier (1 = none).
         private double _gorzPassFactor = 1;
 
         /// <summary>Hand size from which passing with an empty field and nothing played reads as holding Gorz. Tune from logs.</summary>
-        [Tunable("Hand size from which passing with an empty field and nothing played reads as holding Gorz. Tune from logs.")]
+        [Tunable("Hand size from which passing with an empty field and nothing played reads as holding Gorz. Tune from logs.", Group = TableGroups.RuleParams)]
         public int GorzPassHand { get; set; } = 4;
 
         /// <summary>Per-card Gorz chance multiplier after such a pass (until they put a card on the field). Tune from logs.</summary>
-        [Tunable("Per-card Gorz chance multiplier after such a pass (until they put a card on the field). Tune from logs.")]
+        [Tunable("Per-card Gorz chance multiplier after such a pass (until they put a card on the field). Tune from logs.", Group = TableGroups.RuleParams)]
         public double GorzPassBoost { get; set; } = 3;
 
         /// <summary>After such a pass, the chance they hold Gorz is multiplied by this (1.3 = 30% more).</summary>
-        [Tunable("After a complete pass (empty field, nothing played), the chance they hold Gorz is multiplied by this (1.5 = 50% more). User, 2026-11-18.")]
+        [Tunable("After a complete pass (empty field, nothing played), the chance they hold Gorz is multiplied by this (1.5 = 50% more). User, 2026-11-18.", Group = TableGroups.RuleParams)]
         public double GorzPassBonus { get; set; } = 1.5; // user, 2026-11-18: "lets up it to x1.5"
 
         /// <summary>They passed their turn with an empty field and a big hand that didn't shrink: their cards are likelier Gorz.</summary>

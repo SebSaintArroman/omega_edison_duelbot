@@ -40,7 +40,11 @@ namespace BotTest.Game.AI.Search
         /// Phase summon never comes.</summary>
         int FutureFusionCounter = -1, int FutureFusionCode = 0,
         /// <summary>Ours: its effects negated while it stays face-up (a synchro Vayu's graveyard effect summoned): the rebuild re-applies it.</summary>
-        bool Negated = false);
+        bool Negated = false,
+        /// <summary>Ours: banished when it leaves the field (Plaguespreader Zombie revived by its own effect): the rebuild re-applies it.</summary>
+        bool BanishOnLeave = false,
+        /// <summary>A Gladiator Beast a Gladiator Beast effect Special Summoned (its tag-out and the like need it): the rebuild restores the summon type.</summary>
+        bool GladiatorSummoned = false);
 
     /// <summary>
     /// Everything the bot knows at a decision (only what Omega shows it, plus its own deck list and the deck read), and
@@ -125,8 +129,15 @@ namespace BotTest.Game.AI.Search
         /// expendable until our next turn.</summary>
         public bool LylaEffectUsed { get; set; }
 
-        /// <summary>Cards drawn from our deck into the hand when a line starts (a projected next turn whose draw we don't know).</summary>
+        /// <summary>The opponent activated Waboku earlier this turn (DeckBotBrain.TheirWabokuThisTurn): RULE deck.no-attack-after-waboku.</summary>
+        public bool TheirWabokuThisTurn { get; set; }
+
+        /// <summary>RULE deck.no-attack-after-waboku is on for this brain (off for the Gladiator Beast brain).</summary>
+        public bool NoAttackAfterWaboku { get; set; }
+
+        /// <summary>A Cold Wave from the previous turn still locks Spells/Traps (activating and setting) until this turn's end.</summary>
         public bool ColdWaveActive { get; set; }
+        /// <summary>Cards drawn from our deck into the hand when a line starts (a projected next turn whose draw we don't know).</summary>
         public int DrawsAtStart { get; set; }
 
         /// <summary>What our real turn has done so far, for the line penalties (see TurnRecord).</summary>
@@ -213,6 +224,7 @@ namespace BotTest.Game.AI.Search
                 OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
                 ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
                 LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected,
+                TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
             };
             v.EnemyKnownExtra.AddRange(EnemyKnownExtra);
             v.EnemyDeckTop.AddRange(EnemyDeckTop);
@@ -396,6 +408,8 @@ namespace BotTest.Game.AI.Search
                 p.Battled = card.Battled && controller == 1;
                 p.DestroyAtOwnersEnd = card.DestroyAtOwnersEnd && controller == 0;
                 p.Negated = card.Negated && location == SearchPosition.LocMZone;
+                p.BanishOnLeave = card.BanishOnLeave && location == SearchPosition.LocMZone;
+                p.GladiatorSummoned = card.GladiatorSummoned && location == SearchPosition.LocMZone;
                 p.UsedEffectMask = controller == 0 ? card.UsedEffectMask : 0;
                 (p.FutureFusionCounter, p.FutureFusionCode) = (card.FutureFusionCounter, card.FutureFusionCode);
                 p.PositionLockEndPhases = card.PositionLockEnds > 0 ? Math.Max(0, card.PositionLockEnds - RealTurn + 1) : 0;

@@ -75,6 +75,9 @@ internal sealed partial class DuelHost : IDisposable
     private int _lastSummonedCardId;
     private bool _summonWindow;
     private bool _summonIdleSeen;
+    // The summoned card's own effect was chained in its summon window: the window ends with that chain (2026-12-01: Dark Armed
+    // Dragon's ActivateOnSummon kept forcing a 2nd-5th activation, onto our own monsters, in the replays from the turn start).
+    private bool _summonEffectChained;
     private readonly bool[] _wipeInChain = new bool[2];
 
     /// <summary>The card at this place is about to go: a chain link of the other player targets it, or wipes the spells/traps.</summary>
@@ -449,10 +452,9 @@ internal sealed partial class DuelHost : IDisposable
             byte id = reader.U8();
             // Anything but a hint, a retry or the prompt itself may have changed the board: the search views are dropped before the
             // first such message is read (its handling and the prompt's may query the board), and the board gets a new version.
-            // A new phase changes nothing the reads report but the attack in progress, which it clears (a stat change tied to the phase
-            // alone would be caught by the stale-board check).
-            bool phaseOnly = id == Msg.NewPhase && _attack == null && !InDamageStep;
-            if (!changed && id != Msg.Hint && id != Msg.Retry && id != Msg.CardHint && id != Msg.PlayerHint && !phaseOnly && !IsPromptMessage(id))
+            // A new phase too: a continuous effect tied to the phase changes stats with no message of its own (Spirit of Flames'
+            // +300 in its Battle Phase: 2026-11-30 stale boards).
+            if (!changed && id != Msg.Hint && id != Msg.Retry && id != Msg.CardHint && id != Msg.PlayerHint && !IsPromptMessage(id))
             {
                 changed = true;
                 BoardChanged();
@@ -549,6 +551,9 @@ internal sealed partial class DuelHost : IDisposable
                     _wipeInChain[triggerController] = true;
                 _previousChainCard = _lastChainCard;
                 _lastChainCard = card;
+                if (_summonWindow && triggerController == _lastSummonPlayer &&
+                    (code == _lastSummonedCardId || _cards.Get(code)?.Alias == _lastSummonedCardId || _cards.Get(_lastSummonedCardId)?.Alias == code))
+                    _summonEffectChained = true;
                 if (triggerController < 2)
                 {
                     if (!_activatedByTurn[triggerController].TryGetValue(Turn, out var activated))
@@ -594,6 +599,9 @@ internal sealed partial class DuelHost : IDisposable
                 return null;
             case Msg.ChainEnd:
                 _resolvingChainIndex = -1;
+                if (_summonEffectChained)
+                    _summonWindow = false;
+                _summonEffectChained = false;
                 _pendingChainEffects.Clear();
                 _chainTargets.Clear();
                 _wipeInChain[0] = _wipeInChain[1] = false;
@@ -613,6 +621,7 @@ internal sealed partial class DuelHost : IDisposable
                     _summonedThisTurn.Add(at.Key);
                 _summonWindow = true;
                 _summonIdleSeen = false;
+                _summonEffectChained = false;
                 string kind = id == Msg.Summoning ? "summons" : id == Msg.SpSummoning ? "special summons" : "flip summons";
                 Event?.Invoke($"  player {at.Controller} {kind} {CardName(code)}");
                 return null;

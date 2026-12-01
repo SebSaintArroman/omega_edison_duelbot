@@ -19,7 +19,7 @@ internal static class ReplayCheck
     {
         if (args.Length < 2)
         {
-            write("Usage: DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose]");
+            write("Usage: DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose] [--stale-every N]");
             return 1;
         }
         if (!SearchHost.Available)
@@ -33,6 +33,8 @@ internal static class ReplayCheck
         int ms = int.Parse(Option(args, "--ms", "0"));
         int seed = int.Parse(Option(args, "--seed", "1"));
         bool verbose = args.Contains("--verbose") || !Directory.Exists(target);
+        // How often the search's board reads are checked against the engine (1: every board version; the search samples 1 in 32).
+        DuelHost.StaleCheckEvery = Math.Max(1, int.Parse(Option(args, "--stale-every", "32")));
         var files = Directory.Exists(target)
             ? Directory.GetFiles(target, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToList()
             : new List<string> { target };
@@ -133,7 +135,9 @@ internal static class ReplayCheck
                 Replay = midChain!.Value.Script, UsedEffects = dump.MidChain.UsedEffects, LiveRootKeys = dump.Options,
                 CollectReplayMisses = true,
             };
+        SearchTimings.Reset();
         var outcome = search.Run(seed);
+        long stale = SearchTimings.StaleBoards;
         int reached = Math.Max(0, outcome.Iterations - search.ReplayMisses);
         write($"{(verbose ? "  " : head + ": ")}search at {rootState}: {reached}/{outcome.Iterations} line(s) reached the decision, {search.ReplayMisses} missed" +
               $"{(outcome.Failures > 0 ? $", {outcome.Failures} failed ({outcome.FirstFailure})" : "")}");
@@ -144,7 +148,10 @@ internal static class ReplayCheck
         if (verbose)
             foreach (var stat in outcome.Root.Take(8))
                 write($"    {stat.Label,-50} {BoardEvaluator.CuPm(stat.Mean, stat.StdErr)} card units ({stat.Visits} lines)");
-        return search.ReplayMisses == 0;
+        // A stale board fails the check too: the lines' board reads must be the engine's board.
+        if (stale > 0)
+            write($"    STALE BOARD in {stale} check(s) (first: {SearchTimings.FirstStaleBoard})");
+        return search.ReplayMisses == 0 && stale == 0;
     }
 
     private static string Option(string[] args, string name, string fallback)

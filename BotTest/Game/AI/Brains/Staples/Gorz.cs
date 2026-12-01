@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -72,20 +72,20 @@ namespace BotTest.Game.AI.Brains
         private (int Turn, bool Hold, string Why) _gorzHoldRoll = (-1, false, "");
 
         /// <summary>Hold-for-Gorz chance before adjustments. Tune from logs.</summary>
-        [Tunable("Hold-for-Gorz chance before adjustments. Tune from logs.")]
+        [Tunable("Hold-for-Gorz chance before adjustments. Tune from logs.", Group = TableGroups.RuleParams)]
         public double GorzHoldBase { get; set; } = 0.45;
         /// <summary>Added per 1000 ATK of their biggest attacker (the token copies that hit). Tune from logs.</summary>
-        [Tunable("Added per 1000 ATK of their biggest attacker (the token copies that hit). Tune from logs.")]
+        [Tunable("Added per 1000 ATK of their biggest attacker (the token copies that hit). Tune from logs.", Group = TableGroups.RuleParams)]
         public double GorzHoldPerThousand { get; set; } = 0.1;
         /// <summary>Taken off per other play we could make this turn. Tune from logs.</summary>
-        [Tunable("Taken off per other play we could make this turn. Tune from logs.")]
+        [Tunable("Taken off per other play we could make this turn. Tune from logs.", Group = TableGroups.RuleParams)]
         public double GorzHoldPerPlay { get; set; } = 0.15;
         /// <summary>Added to the hold-for-Gorz chance when Solemn Judgment is in hand too (it waits for Gorz). Tune from logs.</summary>
-        [Tunable("Added to the hold-for-Gorz chance when Solemn Judgment is in hand too (it waits for Gorz). Tune from logs.")]
+        [Tunable("Added to the hold-for-Gorz chance when Solemn Judgment is in hand too (it waits for Gorz). Tune from logs.", Group = TableGroups.RuleParams)]
         public double GorzHoldWithSolemn { get; set; } = 0.3;
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.RuleParams)]
         public double GorzHoldMin { get; set; } = 0;
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.RuleParams)]
         public double GorzHoldMax { get; set; } = 1;
 
         /// <summary>

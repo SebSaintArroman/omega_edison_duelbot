@@ -30,7 +30,6 @@
 
   <ItemGroup>
     <Folder Include="wwwroot\assets\" />
-    <None Update="scoring-table.csv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

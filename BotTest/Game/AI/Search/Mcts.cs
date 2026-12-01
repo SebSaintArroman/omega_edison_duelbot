@@ -1,4 +1,4 @@
-using BotTest.Game.AI.Brains;
+﻿using BotTest.Game.AI.Brains;
 using BotTest.Game.AI.Bots.MasterDuel.Blackwing;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -1484,10 +1484,15 @@ namespace BotTest.Game.AI.Search
             } : null;
             (int Attack, int Links, HashSet<string> Options)? attackResponse = null;
             Prompt? prompt;
+            // Omega's chain window after a chain resolved in our turn (the engine goes straight to the Main Phase prompt): the root's
+            // "pass" answers nothing in the engine; the same Main Phase prompt is then played again, past the window.
+            Prompt? heldPrompt = null;
+            bool chainWindowPassed = false;
             try
             {
-                while ((prompt = host.NextPrompt(StopTurn, ct)) != null)
+                while ((prompt = heldPrompt ?? host.NextPrompt(StopTurn, ct)) != null)
                 {
+                    heldPrompt = null;
                     prompts++;
                     if (trace != null && prompt.Player == 0)
                     {
@@ -1810,7 +1815,9 @@ namespace BotTest.Game.AI.Search
                     }
                     if (rootReached && inTree && OptionsFor(prompt, ours, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, allowSetsBeforePlays: node == _start, brain: brain, setPlanDone: PlanDone())
                             is { Count: > 0 } rawOptions &&
-                        (node == _start && LiveRootKeys != null ? AsLiveKeys(rawOptions, LiveRootKeys) : rawOptions) is var options &&
+                        (node == _start && _rootState == BotState.SelectChain && prompt.Data is IdleCmdData && !chainWindowPassed
+                            ? ChainWindowFromIdle(rawOptions, LiveRootKeys ?? RootOptionKeys())
+                            : node == _start && LiveRootKeys != null ? AsLiveKeys(rawOptions, LiveRootKeys) : rawOptions) is var options &&
                         (node != _start || NoteOffered(node, prompt, LiveRootKeys)) &&
                         (node != _start || !ours || NoteRuleAllowed(options, prompt, host, rng)) &&
                         (options.Count > 1 || ours && (prompt.Data is IdleCmdData ||
@@ -2045,6 +2052,13 @@ namespace BotTest.Game.AI.Search
                         }
                         node = child;
                         inTree = !isNew;
+                        if (selectedOption.Packet.Length == 0)
+                        {
+                            // Omega's chain window passed (ChainWindowFromIdle): nothing to answer; the same Main Phase prompt goes on.
+                            chainWindowPassed = true;
+                            heldPrompt = prompt;
+                            continue;
+                        }
                         NoteOurMainMove(prompt, selectedOption.Packet, options);
                         Answer(host, prompt, selectedOption.Packet);
                         continue;
@@ -2623,15 +2637,58 @@ namespace BotTest.Game.AI.Search
         /// This prompt is the searched decision: its kind, board and answers are the real ones (<paramref name="key"/>). A sum the engine asks
         /// at once counts as Omega's one-card-at-a-time pick of it (SelectUnselectCard), with the same cards on offer ("cancel" aside).
         /// </summary>
+        /// <summary>The root's answers (after the root key's last '#').</summary>
+        private IReadOnlyCollection<string> RootOptionKeys() =>
+            RootKey is { } key && key.LastIndexOf('#') is var hash and >= 0 ? key[(hash + 1)..].Split(';', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
+
+        /// <summary>
+        /// The root is Omega's chain window after a chain resolved in our turn, where the engine gives the Main Phase prompt (2026-12-01:
+        /// Jar of Greed chainable after Allure of Darkness resolved): the window's answers on that prompt. "pass" answers nothing
+        /// (an empty packet: the same prompt is played on past the window); a card's chain answer is its activation there.
+        /// </summary>
+        private static List<Option> ChainWindowFromIdle(List<Option> idleOptions, IReadOnlyCollection<string> rootKeys)
+        {
+            var list = new List<Option>();
+            foreach (string key in rootKeys)
+            {
+                if (key == "pass")
+                {
+                    list.Add(new Option("pass", "don't chain", Array.Empty<byte>()));
+                    continue;
+                }
+                if (!key.StartsWith("chain:", StringComparison.Ordinal))
+                    continue;
+                int card = SearchActions.KeyCardId(key);
+                if (idleOptions.FirstOrDefault(o => o.Key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal) &&
+                        SearchHost.Is(SearchActions.KeyCardId(o.Key), card)) is { } activate)
+                    list.Add(new Option(key, activate.Label, activate.Packet));
+            }
+            return list;
+        }
+
         private bool IsRootPrompt(Prompt p, DuelHost h, string? key, Random rng)
         {
+            // Omega's chain window after a chain resolved in our turn, the engine's Main Phase prompt in its place: the same board.
+            if (key != null && p.State == BotState.SelectIdleCmd && _rootState == BotState.SelectChain && h.TurnPlayer == 0 && !h.Attacking &&
+                (FromTurnStart is not { } windowReplay || windowReplay.Checkpoints[^1] is { ChainCard: <= 0 } w && w.View.AttackInProgress == null))
+            {
+                static string Board(string k) => k.LastIndexOf('#') is var at and >= 0 ? k[..at] : k;
+                string board = DecisionKey.Of(BotState.SelectChain, h.Summary(0), h.Summary(1), Array.Empty<string>());
+                return Board(board) == Board(key) || FromTurnStart is { } replayed &&
+                       replayed.SameCheckpointBoard(board, Board(key) + "#", replayed.Checkpoints[^1].Phase);
+            }
+
             bool sumForPick = p.State == BotState.SelectSum && _rootState == BotState.SelectUnselectCard;
             if (key == null || p.State != _rootState && !sumForPick)
                 return false;
             string mine = DecisionKey.Of(_rootState, h.Summary(0), h.Summary(1), ReplayOptionKeys(p, h, rng));
             if (FromTurnStart is { } replay && replay.SameCheckpointBoard(mine, key, replay.Checkpoints[^1].Phase))
                 return true;
-            return sumForPick ? WithoutCancel(mine) == WithoutCancel(key) : mine == key || WithoutGraveOrder(mine) == WithoutGraveOrder(key);
+            // (A card pick Omega makes cancelable where the engine asked a yes / no first (Ryko's optional destroy): the same pick without
+            // its cancel; 2026-11-30.)
+            bool pick = p.State is BotState.SelectUnselectCard or BotState.SelectCard;
+            return sumForPick ? WithoutCancel(mine) == WithoutCancel(key)
+                : mine == key || WithoutGraveOrder(mine) == WithoutGraveOrder(key) || pick && WithoutCancel(mine) == WithoutCancel(key);
         }
 
         /// <summary> A decision key with its answers' graveyard places dropped ("card:7391468@1.16.10" to
@@ -2763,10 +2820,13 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>The line from the root through our turn (our decisions by StepAt; theirs are walked past), for the log.</summary>
         /// <param name="firstKey">The root choice the line starts with (null: the most-visited one).</param>
-        private List<PlanStep> BestLine(string? firstKey = null)
+        private List<PlanStep> BestLine(string? firstKey = null) => LineFrom(_start, firstKey);
+
+        /// <summary>The line from <paramref name="start"/> through our turn, as BestLine (the plan's line from a node of an earlier tree).</summary>
+        internal static List<PlanStep> LineFrom(MctsNode start, string? firstKey = null)
         {
             var steps = new List<PlanStep>();
-            var node = _start;
+            var node = start;
             for (int guard = 0; guard < 64; guard++)
             {
                 KeyValuePair<string, MctsNode> next;
@@ -3072,7 +3132,8 @@ namespace BotTest.Game.AI.Search
                 }
                 case BattleCmdData battle:
                     return SearchActions.Battle(battle)
-                        .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, c, host))
+                        .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, c, host) &&
+                                    !MoveRules.WabokuStopsAttacks(prompt, c, host))
                         .Select(c => new Option(c.Key, c.Label, SearchActions.Packet(c.Response))).ToList();
                 // Card picks, single or several (Brionac's discards and targets). No "cancel" for an attack target:
                 // whether to attack is decided at the battle prompt.
@@ -3110,6 +3171,35 @@ namespace BotTest.Game.AI.Search
                     var must = (sum.MandatoryCards ?? Array.Empty<DynamicCard>()).Select(Param).ToList();
                     var all = cards.Select(Param).ToList();
                     var list = new List<Option>();
+                    // The root is a later card of Omega's one-card-at-a-time pick (TurnReplay.RootSumPrePicks): the cards our earlier
+                    // answers took are in every sum, and each option is one more card.
+                    if (FromTurnStart?.RootSumPrePicks is { Count: > 0 } prePicks)
+                    {
+                        static string Loose(DynamicCard c) => SearchActions.LooseKey($"card:{SearchActions.CardKey(c)}")[5..];
+                        var fixedAt = new List<int>();
+                        foreach (string pre in prePicks)
+                        {
+                            int at = Enumerable.Range(0, cards.Length).FirstOrDefault(i => !fixedAt.Contains(i) && Loose(cards[i]) == pre, -1);
+                            if (at < 0)
+                                break;
+                            fixedAt.Add(at);
+                        }
+                        if (fixedAt.Count == prePicks.Count)
+                        {
+                            var rest = Enumerable.Range(0, cards.Length).Where(i => !fixedAt.Contains(i)).ToList();
+                            var mustWith = must.Concat(fixedAt.Select(i => all[i])).ToList();
+                            var restParams = rest.Select(i => all[i]).ToList();
+                            for (int j = 0; j < rest.Count; j++)
+                                if (DuelSim.Engine.SumSolver.FindWith(mustWith, restParams, j, sum.Sum, Math.Max(0, sum.Minimum - fixedAt.Count),
+                                        Math.Max(1, sum.Maximum - fixedAt.Count), sum.MustBeExactValue) is { } more)
+                                {
+                                    var picked = fixedAt.Concat(more.Select(x => rest[x])).ToList();
+                                    var one = SearchActions.CardPicks(new[] { cards[rest[j]] }, 1, 1, false)[0];
+                                    list.Add(new Option(one.Key, one.Label, new[] { (byte)picked.Count }.Concat(picked.Select(x => (byte)x)).ToArray()));
+                                }
+                            return list.GroupBy(o => o.Key).Select(g => g.First()).ToList();
+                        }
+                    }
                     for (int i = 0; i < cards.Length; i++)
                         if (DuelSim.Engine.SumSolver.FindWith(must, all, i, sum.Sum, sum.Minimum, sum.Maximum, sum.MustBeExactValue) is { } picked)
                         {

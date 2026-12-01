@@ -515,6 +515,17 @@ namespace BotTest.Game.AI.Brains
                  CardRules.IsAttackBoost(card.ID, card.CurrentCoordinates.Location)));
 
         /// <summary>
+        /// RULE deck.no-attack-after-waboku (a hard rule, user 2026-12-01; the brain's side: Battle/Rules/NoAttackAfterWaboku.cs):
+        /// once the opponent activated Waboku this turn, our attacks are filtered out. Seen in the line (the engine's record of
+        /// their activations this turn) or, when the search starts at the decision, in the real turn before it (the view). Off
+        /// for the Gladiator Beast brain (its probability 0: view.NoAttackAfterWaboku false).
+        /// </summary>
+        public bool WabokuStopsAttacks(Prompt prompt, SearchActions.Choice<BattleCmdResponse> c, DuelHost? host) =>
+            prompt.Player == 0 && c.Response.Action == BattleAction.Attack && _view.NoAttackAfterWaboku &&
+            (host?.ActivatedInTurn(1, host.Turn).Any(id => SearchHost.Is(id, Waboku)) == true ||
+             _viewTurnActivationsCount && _view.TheirWabokuThisTurn && (host == null || host.Turn == _rootTurn));
+
+        /// <summary>
         /// Our Mystical Space Typhoon in the Battle Phase: its card rule (no spell/trap of theirs to hit:
         /// held) applies here too. Also D.D. Crow: held unless one of its reasons holds (CrowMayActivate). Only
         /// these two: other cards' rules read context the battle prompt lacks.

@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -65,7 +65,7 @@ namespace BotTest.Game.AI.Brains
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>LP worth one card when paying a cost (LP matter little above ~1500; a cost that leaves us in reach is never paid).</summary>
-        [Tunable("LP worth one card when paying a cost (LP matter little above ~1500; a cost that leaves us in reach is never paid).")]
+        [Tunable("LP worth one card when paying a cost (LP matter little above ~1500; a cost that leaves us in reach is never paid).", Group = TableGroups.CardEvaluation)]
         public int LifePointsPerCard { get; set; } = 2000;
 
         /// <summary> Whether a card of ours with an activation cost, about to be removed, is worth using now: the
@@ -178,11 +178,11 @@ namespace BotTest.Game.AI.Brains
             return (true, raigekiSums);
         }
 
-        [Tunable("A face-down card of theirs as a target for a doomed Raigeki Break / Icarus Attack (effect points).")]
+        [Tunable("A face-down card of theirs as a target for a doomed Raigeki Break / Icarus Attack (effect points).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> UnknownCardTargetWorth = new(1.5);
 
         /// <summary>Chance a set bait card is hit (untargeted-looking removal) from which it's chained. Tune from logs.</summary>
-        [Tunable("Chance a set bait card is hit (untargeted-looking removal) from which it's chained. Tune from logs.")]
+        [Tunable("Chance a set bait card is hit (untargeted-looking removal) from which it's chained. Tune from logs.", Group = TableGroups.RuleParams)]
         public double BaitHitChance { get; set; } = 0.5;
 
         /// <summary>

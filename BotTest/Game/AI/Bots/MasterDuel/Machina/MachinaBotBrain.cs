@@ -31,15 +31,15 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
     {
         // ------------------------------------------------------------------ tunable numbers
 
-        [Tunable("The search's value for Jinzo in our graveyard (Machina Jinzo list: Jinzo - Returner revives it), card units.")]
+        [Tunable("The search's value for Jinzo in our graveyard (Machina Jinzo list: Jinzo - Returner revives it), card units.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> GraveJinzoValue = new(0.4);
-        [Tunable("The search's setup value for Machina Force with 8+ Levels of Machine fodder ready.")]
+        [Tunable("The search's setup value for Machina Force with 8+ Levels of Machine fodder ready.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> ForceReadySetupValue = new(1.0);
-        [Tunable("Machina Fortress (or Machina Force with a Fortress to revive) in hand, in rough card points.")]
+        [Tunable("Machina Fortress (or Machina Force with a Fortress to revive) in hand, in rough card points.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> FortressHandValue = new(3.5);
-        [Tunable("Machina Force in hand with no Fortress in the graveyard (only fodder), in rough card points.")]
+        [Tunable("Machina Force in hand with no Fortress in the graveyard (only fodder), in rough card points.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> ForceFodderHandValue = new(1);
-        [Tunable("Machina Fortress destroyed by battle: what it gains, the killer's threat + this share of its own (it comes back).")]
+        [Tunable("Machina Fortress destroyed by battle: what it gains, the killer's threat + this share of its own (it comes back).", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> FortressDeathOwnShare = new(0.5);
 
         // XX-Saber Gottoms is in the Extra Deck for one card: Tytannial, Princess of Camellias. The brain doesn't
@@ -60,10 +60,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             ReturnerSuggestion(steps, index) +
             // Future Fusion outside a finishing push (see the main phase).
             (steps[index].Key.StartsWith($"{(int)MainAction.Activate}:") && KeyCardId(steps[index].Key) == CardId.FutureFusion && !_futureFusionFinishes
-                ? SuggestionCost : 0) +
+                ? SuggestionCost(MachinaRules.FutureFusionOnlyToFinish) : 0) +
             (steps[index].Key.StartsWith($"{(int)MainAction.SpSummon}:") && KeyCardId(steps[index].Key) == CardId.XXSaberGottoms &&
              !theirs.Monsters.Any(m => m.FaceUp && (m.Code == CardId.FairyCheerGirl || Search.SearchHost.CanonicalId(m.Code) == CardId.FairyCheerGirl))
-                ? SuggestionCost : 0);
+                ? SuggestionCost(MachinaRules.GottomsNeedsCheerGirl) : 0);
 
         // A hand Fortress discards itself + one of these (cheapest first). Machina Force only if nothing else.
         private static readonly int[] FortressFodder =
@@ -189,7 +189,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         private static readonly string[] ExplorationRules = Array.Empty<string>();
 
         /// <summary>Fire rate of the rules under test (see ExplorationRules).</summary>
-        [Tunable("Fire rate of the rules under test (see ExplorationRules).")]
+        [Tunable("Fire rate of the rules under test (see ExplorationRules).", Group = TableGroups.Search)]
         private static readonly Tuned<double> ExplorationRate = new(0.75);
 
         // Recorded in duel results to identify the strategy version.
@@ -749,14 +749,14 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         }
 
         /// <summary>Bottomless chance per set card without deck-list data. Tune from logs.</summary>
-        [Tunable("Bottomless chance per set card without deck-list data. Tune from logs.")]
+        [Tunable("Bottomless chance per set card without deck-list data. Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double SetCardIsBottomlessChance { get; set; } = 0.08;
         /// <summary>Bottomless chance from which a Fortress summon is held, with 3 / 2 / 1 Fortress(es) not banished. Tune from logs.</summary>
-        [Tunable("Bottomless chance from which a Fortress summon is held, with 3 / 2 / 1 Fortress(es) not banished. Tune from logs.")]
+        [Tunable("Bottomless chance from which a Fortress summon is held, with 3 / 2 / 1 Fortress(es) not banished. Tune from logs.", Group = TableGroups.RuleParams)]
         public double FortressBanishRiskLimit3 { get; set; } = 0.35;
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.RuleParams)]
         public double FortressBanishRiskLimit2 { get; set; } = 0.25;
-        [Tunable("")]
+        [Tunable("", Group = TableGroups.RuleParams)]
         public double FortressBanishRiskLimit1 { get; set; } = 0.15;
 
         /// <summary>
@@ -1281,7 +1281,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         }
 
         /// <summary>Effect-destruction chance from which a union equips to a Fortress. Tune from logs.</summary>
-        [Tunable("Effect-destruction chance from which a union equips to a Fortress. Tune from logs.")]
+        [Tunable("Effect-destruction chance from which a union equips to a Fortress. Tune from logs.", Group = TableGroups.RuleParams)]
         public double UnionOnFortressMinThreat { get; set; } = 0.15;
 
         // Guard against looping on an effect the engine keeps offering.
@@ -1390,19 +1390,19 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 .FirstOrDefault();
         }
 
-        // A planner line that Normal Summons Jinzo - Returner without crashing it into something in the same line
-        // pays the suggestion cost; setting it pays half ("setting it isn't very strong so don't do that much").
-        private static double ReturnerSuggestion(IReadOnlyList<Search.PlanStep> steps, int index)
+        // RULES machina.returner-summon-crashes / machina.returner-no-set: a planner line that Normal Summons Jinzo - Returner without
+        // crashing it into something in the same line pays the first; setting it pays the second ("setting it isn't very strong so don't do that much").
+        private double ReturnerSuggestion(IReadOnlyList<Search.PlanStep> steps, int index)
         {
             string key = steps[index].Key;
             if (KeyCardId(key) != CardId.JinzoReturner)
                 return 0;
             if (key.StartsWith($"{(int)MainAction.SetMonster}:"))
-                return SuggestionCost / 2;
+                return SuggestionCost(MachinaRules.ReturnerNoSet);
             if (!key.StartsWith($"{(int)MainAction.Summon}:"))
                 return 0;
             bool crashes = steps.Skip(index + 1).Any(step => step.Key.StartsWith("attack:") && KeyCardId(step.Key) == CardId.JinzoReturner);
-            return crashes ? 0 : SuggestionCost;
+            return crashes ? 0 : SuggestionCost(MachinaRules.ReturnerSummonCrashes);
         }
 
         /// <summary>
@@ -1457,13 +1457,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         }
 
         /// <summary>Base chance to Solemn a banish aimed at Fortress. Tune from logs.</summary>
-        [Tunable("Base chance to Solemn a banish aimed at Fortress. Tune from logs.")]
+        [Tunable("Base chance to Solemn a banish aimed at Fortress. Tune from logs.", Group = TableGroups.RuleParams)]
         public double SolemnSavesFortressChance { get; set; } = 0.4;
         /// <summary>
         /// Added per Fortress already banished (fewer left, each one matters more). 0.3: with two gone, the last Fortress
         /// is always protected (0.4 + 2 x 0.3 = 100%). Tune from logs.
         /// </summary>
-        [Tunable("Added per Fortress already banished (fewer left, each one matters more). 0.3: with two gone, the last Fortress is always protected (0.4 + 2 x 0.3 = 100%). Tune from logs.")]
+        [Tunable("Added per Fortress already banished (fewer left, each one matters more). 0.3: with two gone, the last Fortress is always protected (0.4 + 2 x 0.3 = 100%). Tune from logs.", Group = TableGroups.RuleParams)]
         public double SolemnPerBanishedFortress { get; set; } = 0.3;
 
         // Fortress destroyed by battle destroys a card (and comes back from the graveyard).
@@ -1899,7 +1899,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         }
 
         /// <summary>How much more threat (OpponentThreat points) another card needs before Fortress's trigger skips its killer. Tune from logs.</summary>
-        [Tunable("How much more threat (OpponentThreat points) another card needs before Fortress's trigger skips its killer. Tune from logs.")]
+        [Tunable("How much more threat (OpponentThreat points) another card needs before Fortress's trigger skips its killer. Tune from logs.", Group = TableGroups.RuleParams)]
         public int BetterThanKillerMargin { get; set; } = 1000;
 
         private static void Note<T>(DecisionContext<T> context, string message) => context.Bot.LogNote($"machina: {message}");

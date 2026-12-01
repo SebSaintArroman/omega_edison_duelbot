@@ -1,4 +1,4 @@
-using BotTest.Game.AI.Search;
+﻿using BotTest.Game.AI.Search;
 using DuelSim.Engine;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
@@ -317,15 +317,27 @@ namespace BotTest.Game.AI.Brains
         // Returner was just used: our Jinzo zones before it resolved (the new one is Returner's).
         private HashSet<int>? _jinzoZonesBeforeReturner;
 
-        // Our monster zones holding a monster Vayu's graveyard effect summoned (its effects negated while it stays face-up), by card.
-        private readonly Dictionary<int, int> _vayuSynchroZones = new();
-        // Vayu's graveyard effect was just used: our face-up monsters (zone -> card) before it resolved (the new one is its synchro).
-        private Dictionary<int, int>? _monstersBeforeVayu;
+        // Our monster zones holding a monster summoned with its effects negated while it stays face-up (Vayu's graveyard effect's synchro,
+        // Shura's summon from the deck), by card.
+        private readonly Dictionary<int, int> _negatedSummonZones = new();
+        // Vayu's graveyard effect / Shura's summon was just used: our face-up monsters (zone -> card) before it resolved (the new one is negated).
+        private Dictionary<int, int>? _monstersBeforeNegatedSummon;
 
-        /// <summary>A synchro of ours summoned by Vayu's graveyard effect: its effects are negated (the rebuilt position re-applies it).</summary>
-        protected bool IsVayuNegated(DynamicCard card) =>
+        /// <summary>A monster of ours summoned with its effects negated (Vayu's synchro, Shura's summon from the deck): the rebuilt position
+        /// re-applies the negation (a negated Vayu can be Synchro Material).</summary>
+        protected bool IsSummonNegated(DynamicCard card) =>
             card.CurrentCoordinates.Controller == 0 && card.IsFaceup() &&
-            _vayuSynchroZones.TryGetValue(card.CurrentCoordinates.Sequence, out int code) && card.ID == code;
+            _negatedSummonZones.TryGetValue(card.CurrentCoordinates.Sequence, out int code) && card.ID == code;
+
+        // Our monster zones holding a Plaguespreader Zombie its own graveyard effect revived (banished when it leaves the field), by card.
+        private readonly Dictionary<int, int> _banishOnLeaveZones = new();
+        // Plaguespreader's graveyard effect was just used: our face-up monsters (zone -> card) before it resolved (the new one is it).
+        private Dictionary<int, int>? _monstersBeforePlagueRevive;
+
+        /// <summary>A Plaguespreader Zombie of ours its own effect revived: banished when it leaves the field (the rebuilt position re-applies it).</summary>
+        protected bool IsBanishOnLeave(DynamicCard card) =>
+            card.CurrentCoordinates.Controller == 0 && card.IsFaceup() &&
+            _banishOnLeaveZones.TryGetValue(card.CurrentCoordinates.Sequence, out int code) && card.ID == code;
 
         /// <summary>A Jinzo our Jinzo - Returner revived: it dies in our next End Phase whatever happens (a temporary monster).</summary>
         protected bool IsReturnerJinzo(DynamicCard card) =>
@@ -406,20 +418,38 @@ namespace BotTest.Game.AI.Brains
         /// <summary>At each prompt: Returner's Jinzo found after Returner was used, and zones no longer holding a Jinzo forgotten.</summary>
         private async Task TrackTemporaryMonstersAsync()
         {
-            // Vayu's synchro: found after Vayu's effect resolved, forgotten once a different card is in its zone.
-            if (_vayuSynchroZones.Count > 0 || _monstersBeforeVayu != null)
+            // Vayu's synchro / Shura's summon: found after the effect resolved, forgotten once a different card is in its zone.
+            if (_negatedSummonZones.Count > 0 || _monstersBeforeNegatedSummon != null)
             {
                 var faceUp = (await GetBotMonsterCardsAsync(onlyFaceUp: true)).Where(m => m.ID > 0)
                     .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
-                foreach (var zone in _vayuSynchroZones.Keys.ToList())
-                    if (!faceUp.TryGetValue(zone, out int code) || code != _vayuSynchroZones[zone])
-                        _vayuSynchroZones.Remove(zone);
-                if (_monstersBeforeVayu is { } beforeVayu &&
-                    faceUp.Where(kv => !beforeVayu.TryGetValue(kv.Key, out int was) || was != kv.Value).ToList() is { Count: > 0 } summoned)
+                foreach (var zone in _negatedSummonZones.Keys.ToList())
+                    if (!faceUp.TryGetValue(zone, out int code) || code != _negatedSummonZones[zone])
+                        _negatedSummonZones.Remove(zone);
+                if (_monstersBeforeNegatedSummon is { } beforeSummon &&
+                    faceUp.Where(kv => !beforeSummon.TryGetValue(kv.Key, out int was) || was != kv.Value).ToList() is { Count: > 0 } summoned)
                 {
                     foreach (var kv in summoned)
-                        _vayuSynchroZones[kv.Key] = kv.Value;
-                    _monstersBeforeVayu = null;
+                        _negatedSummonZones[kv.Key] = kv.Value;
+                    _monstersBeforeNegatedSummon = null;
+                }
+            }
+            // Plaguespreader revived by its own effect: found after the effect resolved (the Plaguespreader that turned up), forgotten
+            // once its zone holds anything else.
+            if (_banishOnLeaveZones.Count > 0 || _monstersBeforePlagueRevive != null)
+            {
+                var faceUp = (await GetBotMonsterCardsAsync(onlyFaceUp: true)).Where(m => m.ID > 0)
+                    .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
+                foreach (var zone in _banishOnLeaveZones.Keys.ToList())
+                    if (!faceUp.TryGetValue(zone, out int code) || code != _banishOnLeaveZones[zone])
+                        _banishOnLeaveZones.Remove(zone);
+                if (_monstersBeforePlagueRevive is { } beforeRevive &&
+                    faceUp.Where(kv => (!beforeRevive.TryGetValue(kv.Key, out int was) || was != kv.Value) && SearchHost.Is(kv.Value, PlaguespreaderZombie))
+                        .ToList() is { Count: > 0 } plagueRevived)
+                {
+                    foreach (var kv in plagueRevived)
+                        _banishOnLeaveZones[kv.Key] = kv.Value;
+                    _monstersBeforePlagueRevive = null;
                 }
             }
             if (_returnerJinzoZones.Count == 0 && _jinzoZonesBeforeReturner == null)
@@ -441,9 +471,20 @@ namespace BotTest.Game.AI.Brains
                 !step.Key.StartsWith("pick:"))
                 _jinzoZonesBeforeReturner = _ownMonsters.Where(m => m.IsCode(Jinzo) && m.IsFaceup()).Select(m => (int)m.CurrentCoordinates.Sequence).ToHashSet();
             // Vayu's graveyard effect used: the monster that turns up next is its negated synchro.
+            // (Its activation from the graveyard only, as Plaguespreader's below: a position change or set of a Vayu on the field isn't it.
+            // 2026-12-01: a flipped Vayu was marked negated, and the search let it be Synchro Material.)
             if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } vayuStep && vayuStep.Key.Contains(BlackwingVayuTheEmblemOfHonor.ToString()) &&
-                !vayuStep.Key.StartsWith("pick:"))
-                _monstersBeforeVayu = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
+                !vayuStep.Key.StartsWith("pick:") && vayuStep.Key.Contains("@0.16."))
+                _monstersBeforeNegatedSummon = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
+                    .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
+            // Plaguespreader Zombie's graveyard effect used (its revive, banished when it leaves the field): the Plaguespreader that turns up next.
+            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } plagueStep && !plagueStep.Key.StartsWith("pick:") &&
+                SearchActions.KeyCardId(plagueStep.Key) is var plagueId && SearchHost.Is(plagueId, PlaguespreaderZombie) && plagueStep.Key.Contains("@0.16."))
+                _monstersBeforePlagueRevive = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
+                    .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
+            // Shura's summon from the deck (its effects negated): the monster that turns up next.
+            if (!IsSearchTwin && data is SelectCardData shuraPick && Bots.MasterDuel.Blackwing.BlackwingBotBrain.IsShuraDeckSummon(shuraPick))
+                _monstersBeforeNegatedSummon = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
                     .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
             // Sirocco the Dawn used: its target (our next pick of our own monster) alone may attack this turn (SearchView.OnlyAttackerZone).
             if (!IsSearchTwin && _siroccoPending == _currentHeader.CurrentTurn && data is SelectCardData siroccoPick && response.Length >= 2 &&
@@ -614,7 +655,8 @@ namespace BotTest.Game.AI.Brains
             if (best == null || best.Key == "cancel")
                 return null;
             var pick = picks.First(p => p.Key == best.Key);
-            bot.LogNote($"search: {pick.Label} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines, from the turn's start)");
+            bot.LogNote($"search: pick search from the turn's start chose {pick.Label} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines); score breakdown below");
+            LogBreakdowns(bot, outcome!, best.Key, options.ToHashSet());
             return pick.Indexes.Select(i => (byte)i).ToList();
         }
 

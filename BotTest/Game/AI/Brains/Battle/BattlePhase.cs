@@ -119,7 +119,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>
         /// The generic attack choice. The steps, in order (the first that declares an attack, or leaves, decides):
-        ///  1. nothing can attack: leave;
+        ///  1. nothing can attack: leave; their Waboku was activated this turn: leave (Battle/Rules/NoAttackAfterWaboku.cs);
         ///  2. their field has no monsters: direct attacks (Battle/DirectAttacks.cs);
         ///  3. an unknown face-down monster: who probes it (Battle/UnknownFaceDown.cs);
         ///  4. a face-down monster we saw face-up before (Battle/Rules/AttackRememberedFaceDown.cs);
@@ -143,6 +143,10 @@ namespace BotTest.Game.AI.Brains
                 ClearAim();
                 return LeaveBattle(context);
             }
+
+            // 1b. Their Waboku was activated this turn: no more attacks (Battle/Rules/NoAttackAfterWaboku.cs).
+            if (NoAttackAfterWaboku(context, offered) is { } afterWaboku)
+                return afterWaboku;
 
             var targets = await AttackableTargetsAsync((await GetPlayerCardsInZoneAsync(CardLocation.MonsterZone))
                 .Where(card => !card.IsDisabled())

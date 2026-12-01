@@ -58,8 +58,8 @@ public sealed class Evolver
     {
         var opponents = (_o.Opponents ?? []).Select(name => MatchRunner.FindDeck(_o.Format, name).DeckId).ToArray();
         if (_o.Duels < 1 || _o.Workers < 1 || _o.Mutations < 1 || _o.SeedsPerOpponent < 1 || _o.StageTrials < 1 ||
-            !double.IsFinite(_o.Strength) || _o.Strength <= 0 || _o.SearchMs < 0)
-            throw new ArgumentException("Evolution needs positive duels, workers, mutations, strength, seeds per opponent and stage trials, and a nonnegative search budget.");
+            !double.IsFinite(_o.Strength) || _o.Strength <= 0 || _o.SearchMs <= 0)
+            throw new ArgumentException("Evolution needs positive duels, workers, mutations, strength, seeds per opponent and stage trials, and a positive search budget (the search is always on).");
         Directory.CreateDirectory(_paths.Tuning);
         var deck = MatchRunner.FindDeck(_o.Format, _o.BaseDeck);
         string schedulePath = Path.Combine(_paths.Tuning, $"{_o.Name}-schedule.json");

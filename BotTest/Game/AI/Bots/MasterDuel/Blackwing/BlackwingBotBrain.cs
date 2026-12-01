@@ -28,50 +28,50 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
     {
         // ------------------------------------------------------------------ tunable numbers
 
-        [Tunable("Dark Armed Dragon in hand that is live (or can be made live), in rough card points (discard / Allure choices).")]
+        [Tunable("Dark Armed Dragon in hand that is live (or can be made live), in rough card points (discard / Allure choices).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> DadLiveHandValue = new(7);
-        [Tunable("Dark Armed Dragon in hand that can't be made live, in rough card points.")]
+        [Tunable("Dark Armed Dragon in hand that can't be made live, in rough card points.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> DadDeadHandValue = new(0.5);
-        [Tunable("The search's setup value for a face-up Card Trooper of ours (a mill engine for Vayu and Dark Armed Dragon), card units.")]
+        [Tunable("The search's setup value for a face-up Card Trooper of ours (a mill engine for Vayu and Dark Armed Dragon), card units.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TrooperSetupValue = new(1.0);
-        [Tunable("The search's setup value for Dark Armed Dragon in hand with exactly 3 DARKs in the graveyard (card units).")]
+        [Tunable("The search's setup value for Dark Armed Dragon in hand with exactly 3 DARKs in the graveyard (card units).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> DadLiveSetupValue = new(1.2);
-        [Tunable("The search's setup value for Dark Armed Dragon in hand with 2 DARKs in the graveyard (card units).")]
+        [Tunable("The search's setup value for Dark Armed Dragon in hand with 2 DARKs in the graveyard (card units).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> DadNearSetupValue = new(0.4);
-        [Tunable("Burial / Miracle Dig pick rank (high first): a Vayu while we have more partners than Vayus.")]
+        [Tunable("Burial / Miracle Dig pick rank (high first): a Vayu while we have more partners than Vayus.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankVayuShort = new(10);
-        [Tunable("Burial / Miracle Dig pick rank: a Vayu with as many partners as Vayus.")]
+        [Tunable("Burial / Miracle Dig pick rank: a Vayu with as many partners as Vayus.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankVayuEven = new(7.5);
-        [Tunable("Burial / Miracle Dig pick rank: a Vayu beyond the partners.")]
+        [Tunable("Burial / Miracle Dig pick rank: a Vayu beyond the partners.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankVayuSpare = new(4);
-        [Tunable("Burial / Miracle Dig pick rank: a partner while we have more Vayus than partners.")]
+        [Tunable("Burial / Miracle Dig pick rank: a partner while we have more Vayus than partners.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankPartnerShort = new(10);
-        [Tunable("Burial / Miracle Dig pick rank: a partner with as many Vayus as partners.")]
+        [Tunable("Burial / Miracle Dig pick rank: a partner with as many Vayus as partners.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankPartnerEven = new(1.5);
-        [Tunable("Burial / Miracle Dig pick rank: a partner beyond the Vayus (below Necro Gardna).")]
+        [Tunable("Burial / Miracle Dig pick rank: a partner beyond the Vayus (below Necro Gardna).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankPartnerSpare = new(0.3);
-        [Tunable("Burial / Miracle Dig pick rank: Plaguespreader with none in the graveyard.")]
+        [Tunable("Burial / Miracle Dig pick rank: Plaguespreader with none in the graveyard.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankPlague = new(6);
-        [Tunable("Burial / Miracle Dig pick rank: a second Plaguespreader.")]
+        [Tunable("Burial / Miracle Dig pick rank: a second Plaguespreader.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankPlagueSecond = new(1);
-        [Tunable("Burial / Miracle Dig pick rank: Necro Gardna with none in the graveyard.")]
+        [Tunable("Burial / Miracle Dig pick rank: Necro Gardna with none in the graveyard.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankNecro = new(2);
-        [Tunable("Burial / Miracle Dig pick rank: a second Necro Gardna.")]
+        [Tunable("Burial / Miracle Dig pick rank: a second Necro Gardna.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> BurialRankNecroSecond = new(0.5);
         [Tunable("The turn planner's cost for a recursion play (Return from the Different Dimension / Burial) that brings Vayus back.")]
         public static readonly Tuned<double> RecursionPlayCost = new(2.5);
         [Tunable("The turn planner's cost for using the Normal Summon in a play.")]
         public static readonly Tuned<double> NormalSummonPlayCost = new(0.5);
 
-        [Tunable("The search's value for Kalut in hand (its +1400 in battle), card units.")]
+        [Tunable("The search's value for Kalut in hand (its +1400 in battle), card units.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> KalutHandValue = new(1.0); // raise it
-        [Tunable("The search's value for a face-up Black Whirlwind (a search per Blackwing summon), card units.")]
+        [Tunable("The search's value for a face-up Black Whirlwind (a search per Blackwing summon), card units.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> WhirlwindFieldValue = new(0.8);
-        [Tunable("Tribute order: a Vayu of ours.")]
+        [Tunable("Tribute order: a Vayu of ours.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeVayu = new(1);
-        [Tunable("Tribute order: Blizzard, Kalut or Gale (small Blackwings, done once used).")]
+        [Tunable("Tribute order: Blizzard, Kalut or Gale (small Blackwings, done once used).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TributeSmallBlackwing = new(1.5);
-        [Tunable("Icarus Attack chained to save our Blackwing as its free tribute: from this chance that it's doomed anyway.")]
+        [Tunable("Icarus Attack chained to save our Blackwing as its free tribute: from this chance that it's doomed anyway.", Group = TableGroups.RuleParams)]
         public static readonly Tuned<double> IcarusDoomedChance = new(0.5);
 
         // Non-Tuner Blackwings that can pair with Vayu in the graveyard (Vayu L1 + partner = Synchro level):
@@ -651,15 +651,15 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         /// Below this many expected extra plays, sending another Vayu isn't worth it over Plaguespreader (e.g. its only
         /// partner would be a field synchro that probably survives). Tune from logs.
         /// </summary>
-        [Tunable("Which DARK to send from the deck (Armageddon Knight / Dark Grepher), best first: - Plaguespreader if the opponent has a face-up 2300-2800 ATK monster a level 6 synchro can beat, - Vayu (graveyard-only effect), then its partner Sirocco (unless a partner is already in or headed for the GY), - a second / third Vayu, - Plaguespreader (a synchro play of its own), - Necro Gardna (a nice to have), - e...")]
+        [Tunable("Which DARK to send from the deck (Armageddon Knight / Dark Grepher), best first: - Plaguespreader if the opponent has a face-up 2300-2800 ATK monster a level 6 synchro can beat, - Vayu (graveyard-only effect), then its partner Sirocco (unless a partner is already in or headed for the GY), - a second / third Vayu, - Plaguespreader (a synchro play of its own), - Necro Gardna (a nice to have), - e...", Group = TableGroups.CardEvaluation)]
         public double UnpairedSendGain { get; set; } = 0.4;
 
         /// <summary>Chance a Vayu / partner in hand reaches the graveyard soon (set and destroyed, a cost...). Tune from logs.</summary>
-        [Tunable("Chance a Vayu / partner in hand reaches the graveyard soon (set and destroyed, a cost...). Tune from logs.")]
+        [Tunable("Chance a Vayu / partner in hand reaches the graveyard soon (set and destroyed, a cost...). Tune from logs.", Group = TableGroups.RuleParams)]
         public double HandToGraveChance { get; set; } = 0.35;
 
         /// <summary>The same with a discard outlet (Dark Grepher in hand or on the field). Tune from logs.</summary>
-        [Tunable("The same with a discard outlet (Dark Grepher in hand or on the field). Tune from logs.")]
+        [Tunable("The same with a discard outlet (Dark Grepher in hand or on the field). Tune from logs.", Group = TableGroups.RuleParams)]
         public double HandToGraveWithOutletChance { get; set; } = 0.8;
 
         private async Task<(List<int> Order, string Why)> DarkSendPriorityAsync()
@@ -1220,7 +1220,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Blackwing
         // Banished monsters worth getting back with Burial: Vayu and its partners, Necro Gardna, Plaguespreader (they
         // work from the graveyard). Other monsters there don't really matter.
         /// <summary>Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).</summary>
-        [Tunable("Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).")]
+        [Tunable("Burial-worthy banished monsters needed to set it as bait (chained when they try to remove it).", Group = TableGroups.RuleParams)]
         public int BurialBaitAt { get; set; } = 2;
 
         // Our Burial-worthy banished monsters, refreshed at main-phase / chain decisions.
@@ -1323,10 +1323,10 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return goodSummon ? WhirlwindNextSummonValue : 0;
         }
 
-        [Tunable("Black Whirlwind ours and triggered this turn: a Level 4-or-lower Blackwing of at least WhirlwindGoodSummonAtk ATK kept in hand for next turn is worth this (card units). User, 2026-11-18.")]
+        [Tunable("Black Whirlwind ours and triggered this turn: a Level 4-or-lower Blackwing of at least WhirlwindGoodSummonAtk ATK kept in hand for next turn is worth this (card units). User, 2026-11-18.", Group = TableGroups.CardEvaluation)]
         public double WhirlwindNextSummonValue { get; set; } = 0.5;
 
-        [Tunable("The ATK from which a Blackwing in hand is a good Normal Summon for Black Whirlwind next turn (it searches a smaller Blackwing).")]
+        [Tunable("The ATK from which a Blackwing in hand is a good Normal Summon for Black Whirlwind next turn (it searches a smaller Blackwing).", Group = TableGroups.RuleParams)]
         public int WhirlwindGoodSummonAtk { get; set; } = 1700; // user, 2026-11-18: "at least 1700 attack... bora and above count"
 
         internal override double SearchSetupValue(DuelSim.Engine.SideSummary own)
@@ -2541,11 +2541,15 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
 
         private static bool IsBlackwing(DynamicCard card) => card.IsCode(OurBlackwings);
 
-        internal static int ShuraVayuPick(SelectCardData data) =>
-            data is { SelectionHint: (int)DHint.SPSUMMON, Minimum: 1, Maximum: 1, SelectableCards: { } cards } &&
+        /// <summary>Shura's summon from the deck: 1 Blackwing of ours from the deck to Special Summon (its effects negated).</summary>
+        internal static bool IsShuraDeckSummon(SelectCardData data) =>
+            data is { SelectionHint: (int)DHint.SPSUMMON, Minimum: 1, Maximum: 1, SelectableCards: { Length: > 0 } cards } &&
             cards.All(card => card.CurrentCoordinates.Controller == 0 &&
-                card.CurrentCoordinates.Location == (byte)CardLocation.Deck && IsBlackwing(card))
-                ? Array.FindIndex(cards, card => card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor))
+                card.CurrentCoordinates.Location == (byte)CardLocation.Deck && IsBlackwing(card));
+
+        internal static int ShuraVayuPick(SelectCardData data) =>
+            IsShuraDeckSummon(data)
+                ? Array.FindIndex(data.SelectableCards!, card => card.IsCode(CardId.BlackwingVayuTheEmblemOfHonor))
                 : -1;
 
         /// <summary>Aggro tuning (set in the constructor): push more, hold less.</summary>
@@ -2911,7 +2915,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return bora;
         }
 
-        // A planner line putting Sirocco's boost on anything but a Bora / Shura on offer pays the suggestion cost.
+        // RULE blackwing.sirocco-boost-on-bora-or-shura: a planner line putting Sirocco's boost on anything but a Bora / Shura on offer pays its cost.
         internal override double PlanSuggestions(IReadOnlyList<Search.PlanStep> steps, int index, IReadOnlyList<string> offered, DuelSim.Engine.SideSummary theirs)
         {
             double cost = base.PlanSuggestions(steps, index, offered, theirs);
@@ -2919,7 +2923,7 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
                 !steps[index - 1].Key.StartsWith($"{(int)MainAction.Activate}:") || KeyCardId(steps[index - 1].Key) != CardId.BlackwingSiroccoTheDawn)
                 return cost;
             static bool BoraOrShura(string key) => KeyCardId(key) is CardId.BlackwingBoraTheSpear or CardId.BlackwingShuraTheBlueFlame;
-            return !BoraOrShura(steps[index].Key) && offered.Any(BoraOrShura) ? cost + SuggestionCost : cost;
+            return !BoraOrShura(steps[index].Key) && offered.Any(BoraOrShura) ? cost + SuggestionCost(BlackwingRules.SiroccoBoostOnBoraOrShura) : cost;
         }
 
         /// <summary>Sirocco's target when its boost is the one-attack lethal and Bora is on offer: Bora, as the card rule says (AllowedTargets

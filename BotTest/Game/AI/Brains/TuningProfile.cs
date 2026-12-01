@@ -6,7 +6,7 @@ namespace BotTest.Game.AI.Brains
     /// One side's own tuning values in a DuelSim duel (self-play tuning): a file in the bot-tuning.txt
     /// format ("Key = value   # comment") that lists only the numbers it changes. Keys are the tuning file's: a
     /// static number (BoardEvaluator.SetTrapBase), a brain's own (VayuBotBrain.X), a rule's hold cost
-    /// (DeckBotBrain.HoldCost.&lt;rule&gt;). The side's async flow carries it (Use), so its brain, its search twins
+    /// (DeckBotBrain.&lt;rule&gt;.BreakCost). The side's async flow carries it (Use), so its brain, its search twins
     /// and its search threads all read these values while the other side reads its own; numbers the profile doesn't
     /// list stay the tuning file's.
     /// </summary>

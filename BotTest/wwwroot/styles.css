@@ -881,7 +881,7 @@ option {
   padding-block: 0;
 }
 
-.entry[data-pass="true"][data-open="true"] {
+.entry[data-pass="true"][data-selected="true"] {
   font-size: 1em;
   padding-block: 0.3rem;
   opacity: 0.85;
@@ -920,30 +920,24 @@ option {
 .entry-strategic-state[data-state="pressuring"] { color: var(--success); }
 .entry-strategic-state[data-state="conservative"] { color: #8fc8ff; }
 
-.entry-caret {
-  width: 0.7rem;
-  color: var(--muted);
-  font-size: 0.65rem;
-  transition: transform 0.15s ease;
-}
-
-.entry-caret::before {
-  content: "\25B8"; /* ▸ */
-}
-
-.entry[data-open="true"] .entry-caret {
-  transform: rotate(90deg);
-}
-
-.entry:not([data-open="true"]) .entry-reasons,
-.entry:not([data-open="true"]) .entry-detail,
-.entry:not([data-open="true"]) .entry-offer {
+/* An entry's reasons and details show in the box under the terminal, not in the line (user, 2026-11-30). */
+.entry > .entry-body {
   display: none;
+}
+
+/* The decision shown in the box: highlighted in the terminal. */
+.entry[data-selected="true"],
+.entry[data-selected="true"]:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(241, 195, 111, 0.45);
+  opacity: 1;
 }
 
 /* A flag on the summary line, so a problem isn't missed while the entry is closed. */
 .entry[data-flag="unplanned"] .entry-head::after,
-.entry[data-flag="override"] .entry-head::after {
+.entry[data-flag="override"] .entry-head::after,
+.decision-panel-summary[data-flag="unplanned"] .entry-head::after,
+.decision-panel-summary[data-flag="override"] .entry-head::after {
   font-size: 0.66rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -951,13 +945,15 @@ option {
   border-radius: 999px;
 }
 
-.entry[data-flag="unplanned"] .entry-head::after {
+.entry[data-flag="unplanned"] .entry-head::after,
+.decision-panel-summary[data-flag="unplanned"] .entry-head::after {
   content: "CHECK";
   color: #ff5f5f;
   background: rgba(255, 95, 95, 0.14);
 }
 
-.entry[data-flag="override"] .entry-head::after {
+.entry[data-flag="override"] .entry-head::after,
+.decision-panel-summary[data-flag="override"] .entry-head::after {
   content: "SEARCH";
   color: var(--accent-strong);
   background: var(--accent-soft);
@@ -984,11 +980,6 @@ option {
   opacity: 0.85;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .entry-caret {
-    transition: none;
-  }
-}
 
 .entry-time {
   font-family: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
@@ -1087,7 +1078,8 @@ option {
   padding-left: 1.5em;
 }
 
-.terminal[data-thinking="true"] .entry-reasons li[data-kind="thinking"] {
+.terminal[data-thinking="true"] .entry-reasons li[data-kind="thinking"],
+.decision-panel[data-thinking="true"] .entry-reasons li[data-kind="thinking"] {
   display: list-item;
 }
 
@@ -1392,10 +1384,6 @@ kbd {
 
 /* Score breakdowns (user, 2026-11-20): the played move on the left, an alternative on the right (a dropdown picks which); each card
    has positive and negative parts with bars, the net, then its best line with a 95% interval range per step. */
-.entry:not([data-open="true"]) .entry-breakdown {
-  display: none;
-}
-
 .entry-breakdown {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1599,6 +1587,49 @@ kbd {
   .entry-breakdown {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* A pick that kept the plan without a new search: one card with a tick icon where the score breakdown would be, and the plan's line. */
+.entry-plan-kept {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.plan-kept-card {
+  border-color: rgba(156, 224, 177, 0.35);
+}
+
+.plan-kept-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 50%;
+  background: rgba(156, 224, 177, 0.16);
+  color: var(--success);
+  font-size: 0.8rem;
+  font-weight: 700;
+  align-self: center;
+}
+
+.plan-kept-card .breakdown-role {
+  background: rgba(156, 224, 177, 0.16);
+  color: var(--success);
+}
+
+.plan-kept-line {
+  margin: 0.3rem 0 0;
+  padding-left: 1.4rem;
+  font-size: 0.76rem;
+  color: #c3d3e2;
+}
+
+.plan-kept-line li {
+  padding: 0.08rem 0;
+}
+
+.plan-kept-line li::marker {
+  color: var(--muted);
 }
 
 .breakdown-section {
@@ -1946,4 +1977,55 @@ kbd {
 
 .entry-breakdown .breakdown-picker select:focus {
   transform: none;
+}
+
+/* ---- the selected decision's box under the terminal (user, 2026-11-30: "show it in a box below the terminal output, and just
+   highlight the selected move in the terminal output") ---- */
+.decision-panel {
+  margin-top: 1rem;
+  padding: 0 0.9rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(241, 195, 111, 0.35);
+  background: rgba(3, 9, 16, 0.86);
+  font-size: 0.86rem;
+  line-height: 1.45;
+  overflow: hidden;
+}
+
+.decision-panel[hidden],
+.panel-log[data-collapsed="true"] .decision-panel {
+  display: none;
+}
+
+/* The box's header: the selected decision's summary line, full width across the top; click it to close the box. */
+.decision-panel-summary {
+  margin: 0 -0.9rem 0.6rem;
+  cursor: pointer;
+  background: linear-gradient(180deg, rgba(241, 195, 111, 0.2), rgba(241, 195, 111, 0.08));
+  border-bottom: 1px solid rgba(241, 195, 111, 0.4);
+  transition: background 0.15s ease;
+}
+
+.decision-panel-summary:hover,
+.decision-panel-summary:focus-visible {
+  background: linear-gradient(180deg, rgba(241, 195, 111, 0.28), rgba(241, 195, 111, 0.12));
+  outline: none;
+}
+
+.decision-panel-summary .entry-head {
+  cursor: pointer;
+  padding: 0.55rem 0.9rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.decision-panel-body:empty::after {
+  content: "No reasons or details were logged for this decision.";
+  display: block;
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8rem;
 }

@@ -1,4 +1,4 @@
-﻿using BotTest.Game.AI.Brains;
+using BotTest.Game.AI.Brains;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
@@ -26,37 +26,37 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
     {
         // ------------------------------------------------------------------ tunable numbers
 
-        [Tunable("A Gladiator board's worth for the tag-out weighing: per monster, this + GladBodyPerThousand x ATK/1000.")]
+        [Tunable("A Gladiator board's worth for the tag-out weighing: per monster, this + GladBodyPerThousand x ATK/1000.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> GladBodyBase = new(0.6);
-        [Tunable("A Gladiator board's worth: card units per 1000 ATK of each monster.")]
+        [Tunable("A Gladiator board's worth: card units per 1000 ATK of each monster.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> GladBodyPerThousand = new(0.8);
-        [Tunable("A face-down monster of theirs with at least this Ryko chance counts as a flip effect coming (War Chariot worth more).")]
+        [Tunable("A face-down monster of theirs with at least this Ryko chance counts as a flip effect coming (War Chariot worth more).", Group = TableGroups.OpponentModeling)]
         public static readonly Tuned<double> FlipThreatChance = new(0.25);
-        [Tunable("Tag-out value: Murmillo's kill counts this share when Raigeki Break in hand could do it too.")]
+        [Tunable("Tag-out value: Murmillo's kill counts this share when Raigeki Break in hand could do it too.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagMurmilloOtherAnswerShare = new(0.5);
-        [Tunable("Tag-out value: Bestiari destroying a spell/trap of theirs (card units).")]
+        [Tunable("Tag-out value: Bestiari destroying a spell/trap of theirs (card units).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagBestiariValue = new(1);
-        [Tunable("Tag-out value: Bestiari's extra when they have 2+ spells/traps to choose from.")]
+        [Tunable("Tag-out value: Bestiari's extra when they have 2+ spells/traps to choose from.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagBestiariChoiceBonus = new(0.3);
-        [Tunable("Tag-out value: Equeste returning War Chariot.")]
+        [Tunable("Tag-out value: Equeste returning War Chariot.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagEquesteChariotValue = new(1);
-        [Tunable("Tag-out value: Equeste's extra for War Chariot when a monster effect of theirs is likely next turn.")]
+        [Tunable("Tag-out value: Equeste's extra for War Chariot when a monster effect of theirs is likely next turn.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagEquesteChariotNeededBonus = new(0.5);
-        [Tunable("Tag-out value: Equeste returning a Gladiator Beast.")]
+        [Tunable("Tag-out value: Equeste returning a Gladiator Beast.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagEquesteGladValue = new(1);
-        [Tunable("Tag-out value: Equeste returning a Gladiator Beast with one already in hand.")]
+        [Tunable("Tag-out value: Equeste returning a Gladiator Beast with one already in hand.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagEquesteGladWithOneInHand = new(0.8);
-        [Tunable("Tag-out value: Retiari banishing an important card from their graveyard.")]
+        [Tunable("Tag-out value: Retiari banishing an important card from their graveyard.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagRetiariStrongValue = new(1.2);
-        [Tunable("Tag-out value: Retiari banishing a minor card from their graveyard.")]
+        [Tunable("Tag-out value: Retiari banishing a minor card from their graveyard.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagRetiariMinorValue = new(0.3);
-        [Tunable("Tag-out value: Darius reviving a Gladiator Beast for Gyzarus / Heraklinos.")]
+        [Tunable("Tag-out value: Darius reviving a Gladiator Beast for Gyzarus / Heraklinos.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagDariusUsefulValue = new(1.2);
-        [Tunable("Tag-out value: Darius when its revive sets nothing up.")]
+        [Tunable("Tag-out value: Darius when its revive sets nothing up.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagDariusIdleValue = new(0.1);
-        [Tunable("Tag-out value: the share of the tagged-in monster's body (ATK table) that counts.")]
+        [Tunable("Tag-out value: the share of the tagged-in monster's body (ATK table) that counts.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagBodyShare = new(0.2);
-        [Tunable("Tag-out value: extra when the tagged-in monster is bigger than their best attacker.")]
+        [Tunable("Tag-out value: extra when the tagged-in monster is bigger than their best attacker.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagBodySafeBonus = new(0.3);
 
         /// <summary> Indomitable Gladiator Beast may go off in a Main Phase while it can come back for another use:
@@ -623,7 +623,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                 return cost;
             bool worthy = monster.Code != 0 &&
                           (Math.Max(monster.Attack, monster.Defense) >= 1900 || monster.Level >= 5 || (monster.Type & extraDeck) != 0);
-            return worthy ? cost : cost + SuggestionCost;
+            return worthy ? cost : cost + SuggestionCost(GladRules.RaigekiBreakWorthyTarget);
         }
 
 

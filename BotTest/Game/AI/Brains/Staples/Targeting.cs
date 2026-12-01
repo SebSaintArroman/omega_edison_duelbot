@@ -1,4 +1,4 @@
-﻿using OmegaBotWrapper;
+using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
@@ -20,11 +20,11 @@ namespace BotTest.Game.AI.Brains
         /// Removal-target score of an opponent's set card in our Main Phase 1 with attackers out (it could be Mirror Force).
         /// Above most monsters (a 2000 beater is about 4-6), below the biggest threats. Tune from logs.
         /// </summary>
-        [Tunable("Removal-target score of an opponent's set card in our Main Phase 1 with attackers out (it could be Mirror Force). Above most monsters (a 2000 beater is about 4-6), below the biggest threats. Tune from logs.")]
+        [Tunable("Removal-target score of an opponent's set card in our Main Phase 1 with attackers out (it could be Mirror Force). Above most monsters (a 2000 beater is about 4-6), below the biggest threats. Tune from logs.", Group = TableGroups.RuleParams)]
         public double SetCardBeforeAttackScore { get; set; } = 7;
 
         /// <summary>Removal-target score of an opponent's set spell/trap otherwise: one card. Tune from logs.</summary>
-        [Tunable("Removal-target score of an opponent's set spell/trap otherwise: one card. Tune from logs.")]
+        [Tunable("Removal-target score of an opponent's set spell/trap otherwise: one card. Tune from logs.", Group = TableGroups.RuleParams)]
         public double SetCardBaseScore { get; set; } = 1;
 
         /// <summary>The turn the next removal pick takes their best monster over their set cards (then cleared); -1 for none.</summary>
@@ -48,7 +48,7 @@ namespace BotTest.Game.AI.Brains
         protected const int DadAttack = 2800;
 
         /// <summary>Combined-lethal plans: extra cost per set card of theirs the plan leaves standing (a trap there likely stops it).</summary>
-        [Tunable("Combined-lethal plans: extra cost per set card of theirs the plan leaves standing (a trap there likely stops it).")]
+        [Tunable("Combined-lethal plans: extra cost per set card of theirs the plan leaves standing (a trap there likely stops it).", Group = TableGroups.RuleParams)]
         public double SetCardLeftCost { get; set; } = 1.5;
 
         private static readonly System.Text.RegularExpressions.Regex DestroyedByBattleText = new(
@@ -56,11 +56,11 @@ namespace BotTest.Game.AI.Brains
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>Removal-target bonus on our turn for a monster that negates attacks (Fulhelmknight). Tune from logs.</summary>
-        [Tunable("Removal-target bonus on our turn for a monster that negates attacks (Fulhelmknight). Tune from logs.")]
+        [Tunable("Removal-target bonus on our turn for a monster that negates attacks (Fulhelmknight). Tune from logs.", Group = TableGroups.RuleParams)]
         public double AttackNegatorRemovalBonus { get; set; } = 4;
 
         /// <summary>Banish-target bonus for a monster that rewards its destruction (Card Trooper, floaters). Tune from logs.</summary>
-        [Tunable("Banish-target bonus for a monster that rewards its destruction (Card Trooper, floaters). Tune from logs.")]
+        [Tunable("Banish-target bonus for a monster that rewards its destruction (Card Trooper, floaters). Tune from logs.", Group = TableGroups.RuleParams)]
         public double BanishDeniesRewardBonus { get; set; } = 3;
 
         /// <summary>
@@ -309,7 +309,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Removal-score bonus for a hand card whose summon condition is live or nearly so (see NearlyLiveBossAsync).</summary>
-        [Tunable("Removal-score bonus for a hand card whose summon condition is live or nearly so (see NearlyLiveBossAsync).")]
+        [Tunable("Removal-score bonus for a hand card whose summon condition is live or nearly so (see NearlyLiveBossAsync).", Group = TableGroups.RuleParams)]
         public double NearlyLiveBossBonus { get; set; } = 4;
 
         private static readonly System.Text.RegularExpressions.Regex ExactlyInGraveyard = new(
