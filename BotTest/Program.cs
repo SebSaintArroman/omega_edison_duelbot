@@ -19,10 +19,14 @@ var app = builder.Build();
 app.UseDefaultFiles();
 // The AI Room's files change often while the bots are worked on: the browser must check for a new copy every time
 // (without this it kept an old styles.css for days and the page showed unstyled).
-app.UseStaticFiles(new StaticFileOptions
+// The page itself (/) is served by the fallback below, not by UseStaticFiles (routing picks the fallback first, and the
+// static files step then leaves the request alone): it needs the same options, or the browser keeps an old page and
+// pairs it with a new app.js (the script then fails on an element the old page lacks).
+var noCacheFiles = new StaticFileOptions
 {
     OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache"
-});
+};
+app.UseStaticFiles(noCacheFiles);
 
 app.MapGet("/api/options", (BotControlService controlService) =>
 {
@@ -122,7 +126,7 @@ app.MapDelete("/api/comments/{timestamp}", (DateTimeOffset timestamp, BotControl
 // The installed build, shown in the page's corner (BuildVersion reads it).
 app.MapGet("/api/version", () => Results.Ok(new { label = BuildVersion.Label, details = BuildVersion.Details }));
 
-app.MapFallbackToFile("index.html");
+app.MapFallbackToFile("index.html", noCacheFiles);
 
 app.Run();
 // A shutdown because the last page closed: a duel still running mustn't keep the process alive.
