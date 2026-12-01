@@ -107,6 +107,24 @@ app.MapDelete("/api/comments/{timestamp}", (DateTimeOffset timestamp, BotControl
         ? Results.Ok(CommandResult.Ok("Comment deleted."))
         : Results.NotFound(CommandResult.Fail("Comment no longer exists.")));
 
+// The installed build, shown small in the page's corner: tag.txt (release, build-<n>) and version.txt (commit) sit in the
+// package root, one folder above the bot. A build run from the repo has neither and shows as a dev build.
+app.MapGet("/api/version", () =>
+{
+    var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+    string? ReadFirstLine(string name)
+    {
+        var path = Path.Combine(root, name);
+        return File.Exists(path) ? File.ReadLines(path).FirstOrDefault()?.Trim() : null;
+    }
+    var tag = ReadFirstLine("tag.txt");
+    var details = ReadFirstLine("version.txt");
+    var commit = details is null ? null : System.Text.RegularExpressions.Regex.Match(details, @"commit (\S+)").Groups[1].Value;
+    var label = string.IsNullOrEmpty(tag) ? "dev build" : tag;
+    if (!string.IsNullOrEmpty(commit)) label += $" · {commit}";
+    return Results.Ok(new { label, details });
+});
+
 app.MapFallbackToFile("index.html");
 
 app.Run();

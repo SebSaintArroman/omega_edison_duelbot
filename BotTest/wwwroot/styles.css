@@ -2029,3 +2029,21 @@ kbd {
   color: var(--muted);
   font-size: 0.8rem;
 }
+
+/* The installed build, small in the bottom-right corner. */
+.version-badge {
+  position: fixed;
+  right: 0.5rem;
+  bottom: 0.35rem;
+  z-index: 5;
+  font-size: 0.62rem;
+  color: var(--muted);
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+  user-select: text;
+}
+
+.version-badge:empty {
+  display: none;
+}

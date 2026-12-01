@@ -1184,6 +1184,14 @@ commentText.addEventListener("keydown", (event) => {
 carouselPrevButton.addEventListener("click", () => stepCarousel(-1));
 carouselNextButton.addEventListener("click", () => stepCarousel(1));
 
+// The installed build, small in the bottom-right corner (hover for the full build line).
+async function showVersion() {
+  const badge = document.getElementById("versionBadge");
+  const version = await fetchJson("/api/version");
+  badge.textContent = version.label;
+  if (version.details) badge.title = version.details;
+}
+
 async function boot() {
   setCollapsed(storageGet("aiRoom.terminalCollapsed") === "1");
   chatterToggle.checked = storageGet("aiRoom.showChatter") === "1";
@@ -1195,6 +1203,7 @@ async function boot() {
   await refreshState();
   await refreshTerminal().catch(() => {});
   await refreshComments().catch(() => {});
+  showVersion().catch(() => {});
   window.setInterval(() => refreshState().catch(() => {}), 2500);
   window.setInterval(() => refreshTerminal().catch(() => {}), 1000);
 }
