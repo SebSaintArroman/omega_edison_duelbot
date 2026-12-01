@@ -128,7 +128,10 @@ internal static class ScoringTable
             if (File.Exists(Path.Combine(project, "BotTest.csproj")) && File.Exists(source))
                 return source;
         }
-        return null;
+
+        // An installed package has no repo: Package-DuelBot.ps1 puts the release's copy in the package root, next to bot\.
+        string packaged = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", FileName));
+        return File.Exists(packaged) ? packaged : null;
     }
 
     internal static DeckScope Use(string deck)

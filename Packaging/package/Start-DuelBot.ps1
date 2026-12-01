@@ -20,12 +20,16 @@ $botRunning = Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue
 if ((Test-Path $tagPath) -and -not $botRunning) {
     try {
         $current = (Get-Content $tagPath -Raw).Trim()
+        # Names shown to people: the commit names (v1.9.2). The build-<n> tags stay for comparing, which older launchers rely on.
+        $namePath = Join-Path $root 'release.txt'
+        $currentName = if (Test-Path $namePath) { (Get-Content $namePath -Raw).Trim() } else { $current }
         $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/SebSaintArroman/omega_edison_duelbot/releases/latest' `
             -Headers @{ 'User-Agent' = 'DuelBot-updater' } -TimeoutSec 5
         $asset = $release.assets | Where-Object { $_.name -eq 'DuelBot-Setup.exe' } | Select-Object -First 1
         if ($asset -and (Get-BuildNumber $release.tag_name) -gt (Get-BuildNumber $current)) {
+            $newName = if ($release.name) { $release.name } else { $release.tag_name }
             $answer = [System.Windows.Forms.MessageBox]::Show(
-                "A new Duel Bot version is out ($($release.tag_name); you have $current).`n`nUpdate now? It takes a minute, keeps your settings and logs, then starts the bot.",
+                "A new Duel Bot version is out ($newName; you have $currentName).`n`nUpdate now? It takes a minute, keeps your settings and logs, then starts the bot.",
                 'Duel Bot update', 'YesNo', 'Question')
             if ($answer -eq 'Yes') {
                 $setup = Join-Path $env:TEMP 'DuelBot-Setup.exe'
@@ -41,7 +45,7 @@ if ((Test-Path $tagPath) -and -not $botRunning) {
                 }
                 if (-not $failure) { $failure = "this install is still on $installed" }
                 [System.Windows.Forms.MessageBox]::Show(
-                    "The update to $($release.tag_name) didn't finish ($failure).`n`nWindows may have blocked the installer (Smart App Control). The installer was saved to:`n$setup`n`nStarting your current version ($current) instead.",
+                    "The update to $newName didn't finish ($failure).`n`nWindows may have blocked the installer (Smart App Control). The installer was saved to:`n$setup`n`nStarting your current version ($currentName) instead.",
                     'Duel Bot update failed', 'OK', 'Warning') | Out-Null
             }
         }

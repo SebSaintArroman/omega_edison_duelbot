@@ -35,6 +35,9 @@ if (Test-Path (Join-Path $repo 'DuelSim\scripts')) { Copy-Item (Join-Path $repo 
 # Cards newer than the vendored database (Mutiny in the Sky): loaded after it.
 if (Test-Path (Join-Path $repo 'DuelSim\cards-extra.cdb')) { Copy-Item (Join-Path $repo 'DuelSim\cards-extra.cdb') $sim }
 
+# The scoring table: the bot reads it from the repo, which an installed copy doesn't have, so the package carries one.
+Copy-Item (Join-Path $repo 'BotTest\scoring-table.csv') $out
+
 # 3. The user-facing scripts and the readme.
 Copy-Item (Join-Path $PSScriptRoot 'package\*') $out -Recurse
 
@@ -45,6 +48,8 @@ $dirty  = try { if (git -C $repo status --porcelain 2>$null) { ' (with uncommitt
 # The release tag (GitHub builds set DUELBOT_TAG = build-<n>): the installed bot compares it with the latest release to offer updates.
 # A local build has none, so it never offers one.
 if ($env:DUELBOT_TAG) { $env:DUELBOT_TAG | Set-Content (Join-Path $out 'tag.txt') -Encoding ascii }
+# The version name people see (v1.9.2, the commit's name): the AI Room's corner and the update prompts show it.
+if ($env:DUELBOT_RELEASE) { $env:DUELBOT_RELEASE | Set-Content (Join-Path $out 'release.txt') -Encoding ascii }
 
 # 5. One zip.
 $zip = Join-Path $dist "DuelBot-$stamp.zip"

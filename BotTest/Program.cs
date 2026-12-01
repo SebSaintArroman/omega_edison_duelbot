@@ -117,7 +117,8 @@ app.MapGet("/api/version", () =>
         var path = Path.Combine(root, name);
         return File.Exists(path) ? File.ReadLines(path).FirstOrDefault()?.Trim() : null;
     }
-    var tag = ReadFirstLine("tag.txt");
+    // release.txt: the version name (v1.9.2); older packages only have the build tag.
+    var tag = ReadFirstLine("release.txt") ?? ReadFirstLine("tag.txt");
     var details = ReadFirstLine("version.txt");
     var commit = details is null ? null : System.Text.RegularExpressions.Regex.Match(details, @"commit (\S+)").Groups[1].Value;
     var label = string.IsNullOrEmpty(tag) ? "dev build" : tag;

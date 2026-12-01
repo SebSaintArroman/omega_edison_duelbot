@@ -28,6 +28,16 @@ jobs:
         shell: pwsh
         run: ./DuelSim/setup.ps1
 
+      # The name people see is the commit name plus the build (v1.9.2 (build-26); "1.8.0" gets a v). A commit not named like a version falls back to
+      # the build tag. The tag itself stays build-<n>: installed launchers compare its number to offer updates.
+      - name: Version name
+        shell: pwsh
+        run: |
+          $subject = (git log -1 --format=%s).Trim()
+          $name = if ($subject -match '^v?(\d+(\.\d+)+)$') { "v$($Matches[1]) (build-${{ github.run_number }})" } else { "build-${{ github.run_number }}" }
+          "DUELBOT_RELEASE=$name" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Version name: $name"
+
       - name: Build the installer
         shell: pwsh
         env:
@@ -107,7 +117,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "build-${{ github.run_number }}"
-          $title = "${tag}: " + (git log -1 --format=%s)
+          # The title is the version name alone: the launcher shows it in the update prompt.
+          $title = $env:DUELBOT_RELEASE
 
           gh release create $tag `
             dist\DuelBot-Setup.exe `

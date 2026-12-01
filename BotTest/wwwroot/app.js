@@ -1187,7 +1187,14 @@ carouselNextButton.addEventListener("click", () => stepCarousel(1));
 // The installed build, small in the bottom-right corner (hover for the full build line).
 async function showVersion() {
   const badge = document.getElementById("versionBadge");
-  const version = await fetchJson("/api/version");
+  let version;
+  try {
+    version = await fetchJson("/api/version");
+  } catch {
+    // An older bot serving this page has no /api/version: say so rather than show nothing.
+    badge.textContent = "version unknown (restart the bot)";
+    return;
+  }
   badge.textContent = version.label;
   if (version.details) badge.title = version.details;
 }
@@ -1199,11 +1206,12 @@ async function boot() {
   thinkingToggle.checked = storageGet("aiRoom.showThinking") === "1";
   terminal.dataset.thinking = String(thinkingToggle.checked);
   decisionPanel.dataset.thinking = String(thinkingToggle.checked);
+  // First, on its own: an error further down boot() must not hide which build is running.
+  showVersion().catch(() => {});
   await loadOptions();
   await refreshState();
   await refreshTerminal().catch(() => {});
   await refreshComments().catch(() => {});
-  showVersion().catch(() => {});
   window.setInterval(() => refreshState().catch(() => {}), 2500);
   window.setInterval(() => refreshTerminal().catch(() => {}), 1000);
 }
