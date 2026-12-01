@@ -2,6 +2,8 @@ using BotTest.Web;
 
 // The AI Room shows the full terminal output (each decision with its reasoning): copy the console from the start.
 TerminalCapture.Install();
+// The very first line: which build is running.
+Console.WriteLine($"info: Duel Bot {BuildVersion.Label}");
 
 var builder = WebApplication.CreateBuilder(args);
 // Only warnings and errors from ASP.NET itself: its per-request "info" lines (every /api/state poll) flooded the terminal.
@@ -107,24 +109,8 @@ app.MapDelete("/api/comments/{timestamp}", (DateTimeOffset timestamp, BotControl
         ? Results.Ok(CommandResult.Ok("Comment deleted."))
         : Results.NotFound(CommandResult.Fail("Comment no longer exists.")));
 
-// The installed build, shown small in the page's corner: tag.txt (release, build-<n>) and version.txt (commit) sit in the
-// package root, one folder above the bot. A build run from the repo has neither and shows as a dev build.
-app.MapGet("/api/version", () =>
-{
-    var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
-    string? ReadFirstLine(string name)
-    {
-        var path = Path.Combine(root, name);
-        return File.Exists(path) ? File.ReadLines(path).FirstOrDefault()?.Trim() : null;
-    }
-    // release.txt: the version name (v1.9.2); older packages only have the build tag.
-    var tag = ReadFirstLine("release.txt") ?? ReadFirstLine("tag.txt");
-    var details = ReadFirstLine("version.txt");
-    var commit = details is null ? null : System.Text.RegularExpressions.Regex.Match(details, @"commit (\S+)").Groups[1].Value;
-    var label = string.IsNullOrEmpty(tag) ? "dev build" : tag;
-    if (!string.IsNullOrEmpty(commit)) label += $" · {commit}";
-    return Results.Ok(new { label, details });
-});
+// The installed build, shown in the page's corner (BuildVersion reads it).
+app.MapGet("/api/version", () => Results.Ok(new { label = BuildVersion.Label, details = BuildVersion.Details }));
 
 app.MapFallbackToFile("index.html");
 

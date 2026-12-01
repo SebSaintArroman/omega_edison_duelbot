@@ -2036,9 +2036,12 @@ kbd {
   right: 0.5rem;
   bottom: 0.35rem;
   z-index: 5;
-  font-size: 0.62rem;
+  font-size: 0.7rem;
   color: var(--muted);
-  opacity: 0.55;
+  opacity: 0.85;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.3rem;
+  background: rgba(3, 9, 16, 0.6);
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
   user-select: text;
