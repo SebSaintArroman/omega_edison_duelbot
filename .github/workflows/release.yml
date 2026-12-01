@@ -38,6 +38,11 @@ jobs:
           "DUELBOT_RELEASE=$name" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Version name: $name"
 
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
       - name: Build the installer
         shell: pwsh
         env:

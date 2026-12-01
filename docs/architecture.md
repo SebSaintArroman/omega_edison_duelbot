@@ -102,7 +102,7 @@ The offline simulator and benchmarking suite.
 
 ### 2.4 Packaging (`Packaging/`)
 Scripts and manifests for creating self-contained Windows releases.
-- **Purpose**: Compiles a single-file, self-extracting installer (`DuelBot-Setup.exe`) using Windows IExpress. Includes all dependencies (.NET 9 runtime, SQLite database, 13,000+ Lua scripts, and `ocgcore.dll`).
+- **Purpose**: Compiles the one-click installer (`DuelBot-Setup.exe`) with Inno Setup (`Packaging/installer/DuelBot.iss`). Includes all dependencies (.NET 9 runtime, SQLite database, 13,000+ Lua scripts, and `ocgcore.dll`).
 
 ---
 

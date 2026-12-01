@@ -73,7 +73,7 @@ Publishes a self-contained release:
 
 ### 2. `Packaging\Build-Installer.ps1`
 Wraps the zip package into a one-click self-extracting installer (`dist\DuelBot-Setup-<timestamp>.exe`):
-- Uses Windows built-in `iexpress.exe` to generate the self-extracting CAB executable.
+- Compiles `Packaging/installer/DuelBot.iss` with Inno Setup 6 (free; install it locally to build the installer).
 - At runtime on the user's PC, the installer extracts to `%LOCALAPPDATA%\Programs\DuelBot`, keeping existing settings, logs, and comments intact.
 - Creates two desktop shortcuts: **Duel Bot** and **Duel Bot - Export Logs**.
 

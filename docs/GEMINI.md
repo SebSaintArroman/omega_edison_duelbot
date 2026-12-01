@@ -63,7 +63,7 @@ The repository also includes `DuelSim`, a headless offline simulator for running
 ### Packaging & Automation
 - `Launch-DuelBot.ps1`: Launcher script starting Omega, the bot server, and opening the browser UI.
 - `Packaging/Package-DuelBot.ps1`: Builds self-contained release zip.
-- `Packaging/Build-Installer.ps1`: Uses Windows IExpress to build a single-file executable setup installer (`DuelBot-Setup.exe`).
+- `Packaging/Build-Installer.ps1`: Uses Inno Setup to build the one-click installer (`DuelBot-Setup.exe`).
 - `.github/workflows/release.yml`: GitHub Actions workflow building, signing, and publishing releases on push to `main`.
 
 ---
