@@ -72,11 +72,9 @@ app.MapPost("/api/logs/clear", (BotControlService controlService) =>
 
 // The AI Room page polls the terminal every second (nothing else does): the launcher asks whether a page is open
 // (/api/page-open) before opening another one, and asks an open page to reload itself (/api/page-reload) instead.
-long lastPagePoll = 0;
 string reloadToken = "";
 app.MapGet("/api/terminal", (long? after, string? page) =>
 {
-    Interlocked.Exchange(ref lastPagePoll, Environment.TickCount64);
     PageWatch.Polled(page);
     var chunk = TerminalCapture.After(after ?? 0);
     return Results.Ok(new { lines = chunk.Lines, last = chunk.Last, reload = Volatile.Read(ref reloadToken) });
@@ -87,12 +85,9 @@ app.MapPost("/api/page-reload", () =>
     Volatile.Write(ref reloadToken, Guid.NewGuid().ToString("N"));
     return Results.Ok(new { ok = true });
 });
-// withinMs: how recent a poll counts (a background tab's timers are throttled, up to a minute between polls).
-app.MapGet("/api/page-open", (long? withinMs) =>
-{
-    long last = Interlocked.Read(ref lastPagePoll);
-    return Results.Ok(new { open = last != 0 && Environment.TickCount64 - last < (withinMs ?? 5000) });
-});
+// withinMs: how recent a poll counts (a background tab's timers are throttled, up to a minute between polls). A page
+// that said it closed doesn't count, however recently it polled.
+app.MapGet("/api/page-open", (long? withinMs) => Results.Ok(new { open = PageWatch.IsOpen(withinMs ?? 5000) }));
 // A page being closed (or reloaded) says so: once no page is left, the bot shuts down (see PageWatch).
 app.MapPost("/api/page-closed", (string? page) =>
 {

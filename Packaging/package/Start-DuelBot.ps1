@@ -17,8 +17,32 @@ if (Test-Path $settingsPath) { $settings = Get-Content $settingsPath -Raw | Conv
 # (a local build) or no internet: skipped.
 function Get-BuildNumber($tag) { if ($tag -match '^build-(\d+)$') { [int]$Matches[1] } else { -1 } }
 $tagPath = Join-Path $root 'tag.txt'
+# What each launch did, for tracking down launcher problems (launcher.log in this folder).
+$logFile = Join-Path $root 'launcher.log'
+function Log($text) { try { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff')  $text" | Add-Content $logFile -Encoding utf8 } catch { } }
+Log '--- launch'
+# Whether an AI Room page is open on the running bot: one that polled within $withinMs and hasn't said it closed (the page
+# polls every second; a background tab can be throttled to about once a minute).
+function Test-PageOpen($withinMs) {
+    try { [bool](Invoke-RestMethod -Uri "http://127.0.0.1:58966/api/page-open?withinMs=$withinMs" -TimeoutSec 3).open } catch { $false }
+}
+# A bot running with no page open is left over from a closed page (it stops a few seconds after the page closes): stop
+# it now, so this launch starts fresh and checks for updates. Only a bot with a page open is reused.
 $botRunning = Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue
+if ($botRunning) {
+    if (Test-PageOpen 70000) {
+        Log 'bot running with a page open: reusing it (no update check)'
+    } else {
+        Log 'bot running with no page open: stopping it'
+        $botRunning | Stop-Process -Force -ErrorAction SilentlyContinue
+        $deadline = (Get-Date).AddSeconds(15)
+        while ((Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+        $botRunning = Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue
+        if ($botRunning) { Log 'the old bot did not stop within 15 seconds' }
+    }
+}
 if ((Test-Path $tagPath) -and -not $botRunning) {
+    Log 'checking for updates'
     try {
         $current = (Get-Content $tagPath -Raw).Trim()
         # Names shown to people: the commit names (v1.9.2). The build-<n> tags stay for comparing, which older launchers rely on.
@@ -77,9 +101,11 @@ if (-not (Test-Page)) {
     $env:ASPNETCORE_URLS = 'http://localhost:58966'
     $errorLog = Join-Path $root 'bot-errors.log'
     Start-Process -FilePath (Join-Path $botDir 'BotTest.exe') -WorkingDirectory $botDir -WindowStyle Hidden -RedirectStandardError $errorLog
+    Log 'started the bot'
     $deadline = (Get-Date).AddMinutes(2)
     while (-not (Test-Page)) {
         if ((Get-Date) -gt $deadline) {
+            Log 'the bot did not answer within 2 minutes'
             [System.Windows.Forms.MessageBox]::Show("The bot didn't start within 2 minutes. See $errorLog for an error.", 'Duel Bot') | Out-Null
             exit 1
         }
@@ -89,9 +115,6 @@ if (-not (Test-Page)) {
 
 # 3. The AI Room page: an open page (it polls the bot every second; a background tab can be throttled to about once a
 #    minute) is asked to reload instead of opening another tab.
-function Test-PageOpen($withinMs) {
-    try { [bool](Invoke-RestMethod -Uri "http://127.0.0.1:58966/api/page-open?withinMs=$withinMs" -TimeoutSec 3).open } catch { $false }
-}
 $open = Test-PageOpen 70000
 if (-not $open) {
     # A page left open while the bot was down reconnects within a few seconds.
@@ -102,7 +125,9 @@ if (-not $open) {
     }
 }
 if ($open) {
+    Log 'a page is open: asking it to reload'
     try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:58966/api/page-reload' -TimeoutSec 3 | Out-Null } catch { Start-Process $pageUrl }
 } else {
+    Log 'opening the page'
     Start-Process $pageUrl
 }

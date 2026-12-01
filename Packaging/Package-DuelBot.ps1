@@ -51,6 +51,19 @@ if ($env:DUELBOT_TAG) { $env:DUELBOT_TAG | Set-Content (Join-Path $out 'tag.txt'
 # The version name people see (v1.9.2, the commit's name): the AI Room's corner and the update prompts show it.
 if ($env:DUELBOT_RELEASE) { $env:DUELBOT_RELEASE | Set-Content (Join-Path $out 'release.txt') -Encoding ascii }
 
+# Every file's SHA-256 and size, one "<hash> <size> <path>" line each (files.sha256): Update-DuelBot.ps1 compares them
+# with an install's files and downloads only the ones that changed. Written last, so it covers everything above.
+Write-Host 'Listing file hashes...'
+$sha = [System.Security.Cryptography.SHA256]::Create()
+$hashLines = foreach ($file in Get-ChildItem $out -Recurse -File) {
+    $relative = $file.FullName.Substring($out.Length + 1).Replace('\', '/')
+    $stream = [System.IO.File]::OpenRead($file.FullName)
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose() }
+    "$hash $($file.Length) $relative"
+}
+$sha.Dispose()
+[System.IO.File]::WriteAllLines((Join-Path $out 'files.sha256'), [string[]]$hashLines)
+
 # 5. One zip.
 $zip = Join-Path $dist "DuelBot-$stamp.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }

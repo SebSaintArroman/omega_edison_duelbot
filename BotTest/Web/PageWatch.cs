@@ -43,6 +43,15 @@ internal static class PageWatch
         }
     }
 
+    /// <summary>Whether a page that hasn't said it closed polled within <paramref name="withinMs"/> (the launcher asks
+    /// this before opening a tab or reusing the bot; a page just closed doesn't count).</summary>
+    public static bool IsOpen(long withinMs)
+    {
+        long now = Environment.TickCount64;
+        lock (Sync)
+            return Pages.Values.Any(last => now - last < withinMs);
+    }
+
     public static void Start(IHostApplicationLifetime lifetime)
     {
         _ = Task.Run(async () =>
