@@ -1,9 +1,11 @@
 using BotTest.Web;
 
+// The console window's very first line: which build is running. Before the capture starts, so the AI Room's log
+// doesn't show it.
+Console.WriteLine($"info: Duel Bot {BuildVersion.Label}");
+
 // The AI Room shows the full terminal output (each decision with its reasoning): copy the console from the start.
 TerminalCapture.Install();
-// The very first line: which build is running.
-Console.WriteLine($"info: Duel Bot {BuildVersion.Label}");
 
 var builder = WebApplication.CreateBuilder(args);
 // Only warnings and errors from ASP.NET itself: its per-request "info" lines (every /api/state poll) flooded the terminal.
