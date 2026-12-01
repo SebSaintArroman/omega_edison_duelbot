@@ -34,3 +34,5 @@ DuelSim/dataset/
 
 # Local Claude Code settings
 .claude/settings.local.json
+bot-errors.log
+build.log

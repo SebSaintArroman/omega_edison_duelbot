@@ -70,9 +70,10 @@ app.MapPost("/api/logs/clear", (BotControlService controlService) =>
 // (/api/page-open) before opening another one, and asks an open page to reload itself (/api/page-reload) instead.
 long lastPagePoll = 0;
 string reloadToken = "";
-app.MapGet("/api/terminal", (long? after) =>
+app.MapGet("/api/terminal", (long? after, string? page) =>
 {
     Interlocked.Exchange(ref lastPagePoll, Environment.TickCount64);
+    PageWatch.Polled(page);
     var chunk = TerminalCapture.After(after ?? 0);
     return Results.Ok(new { lines = chunk.Lines, last = chunk.Last, reload = Volatile.Read(ref reloadToken) });
 });
@@ -88,6 +89,13 @@ app.MapGet("/api/page-open", (long? withinMs) =>
     long last = Interlocked.Read(ref lastPagePoll);
     return Results.Ok(new { open = last != 0 && Environment.TickCount64 - last < (withinMs ?? 5000) });
 });
+// A page being closed (or reloaded) says so: once no page is left, the bot shuts down (see PageWatch).
+app.MapPost("/api/page-closed", (string? page) =>
+{
+    PageWatch.Closed(page);
+    return Results.Ok(new { ok = true });
+});
+PageWatch.Start(app.Lifetime);
 
 app.MapGet("/api/comments", (BotControlService controlService) => Results.Ok(controlService.GetComments()));
 
@@ -117,3 +125,6 @@ app.MapGet("/api/version", () => Results.Ok(new { label = BuildVersion.Label, de
 app.MapFallbackToFile("index.html");
 
 app.Run();
+// A shutdown because the last page closed: a duel still running mustn't keep the process alive.
+if (PageWatch.ShutDown)
+    Environment.Exit(0);

@@ -1,6 +1,7 @@
 # Starts YGO Omega fullscreen (if it isn't running), the bot (if it isn't running), then opens the AI Room page (or
 # reloads it if one is open already).
-# The bot runs in its own console window; close that window to stop it.
+# The bot runs without a console window: the AI Room page shows its output, and closing the page stops the bot.
+# Its errors (a crash while starting) go to bot-errors.log in this folder.
 
 $ErrorActionPreference = 'Stop'
 $root    = $PSScriptRoot
@@ -74,11 +75,12 @@ if (-not (Get-Process -Name 'YGO Omega' -ErrorAction SilentlyContinue)) {
 function Test-Page { try { Invoke-WebRequest -Uri $pageUrl -UseBasicParsing -TimeoutSec 2 | Out-Null; $true } catch { $false } }
 if (-not (Test-Page)) {
     $env:ASPNETCORE_URLS = 'http://localhost:58966'
-    Start-Process -FilePath (Join-Path $botDir 'BotTest.exe') -WorkingDirectory $botDir
+    $errorLog = Join-Path $root 'bot-errors.log'
+    Start-Process -FilePath (Join-Path $botDir 'BotTest.exe') -WorkingDirectory $botDir -WindowStyle Hidden -RedirectStandardError $errorLog
     $deadline = (Get-Date).AddMinutes(2)
     while (-not (Test-Page)) {
         if ((Get-Date) -gt $deadline) {
-            [System.Windows.Forms.MessageBox]::Show('The bot didn''t start within 2 minutes. Check its console window for an error.', 'Duel Bot') | Out-Null
+            [System.Windows.Forms.MessageBox]::Show("The bot didn't start within 2 minutes. See $errorLog for an error.", 'Duel Bot') | Out-Null
             exit 1
         }
         Start-Sleep -Milliseconds 750

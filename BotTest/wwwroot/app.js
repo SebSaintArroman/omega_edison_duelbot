@@ -157,6 +157,7 @@ function updateState(state) {
     renderDeckCarousel();
   }
   statusBadge.textContent = state.status;
+  duelRunning = state.status === "Dueling";
   statusDetail.textContent = state.statusDetail;
   autoEnabled = state.autoEnabled !== false;
   startButton.textContent = autoEnabled ? "Pause auto-start" : "Resume auto-start";
@@ -882,11 +883,29 @@ function resetTerminal() {
 // The launcher (desktop shortcut) asks an open page to reload instead of opening a new tab: a new reload token.
 let knownReloadToken = null;
 
+// The bot stops once its last page is closed: each page polls with its own id and says when it goes away (a reload
+// comes back under a new id within a second, well inside the bot's grace period).
+const pageId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+window.addEventListener("pagehide", () => {
+  navigator.sendBeacon(`/api/page-closed?page=${pageId}`);
+});
+
+// Closing the page mid-duel stops the bot, which leaves the duel: the browser asks first (its own generic "Leave site?"
+// text; browsers don't show a page's message). Not for the launcher's reload, which must not wait on a dialog.
+let duelRunning = false;
+let launcherReload = false;
+window.addEventListener("beforeunload", (event) => {
+  if (!duelRunning || launcherReload) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+
 async function refreshTerminal() {
-  const chunk = await fetchJson(`/api/terminal?after=${terminalLast}`);
+  const chunk = await fetchJson(`/api/terminal?after=${terminalLast}&page=${pageId}`);
   if (knownReloadToken === null) {
     knownReloadToken = chunk.reload || "";
   } else if (chunk.reload && chunk.reload !== knownReloadToken) {
+    launcherReload = true;
     window.location.reload();
     return;
   }

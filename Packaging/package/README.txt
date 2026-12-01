@@ -19,7 +19,8 @@ FIRST TIME
 PLAYING
 -------
 1. Double-click "Duel Bot" on your desktop. It starts YGO Omega (if it isn't open), the bot, and the AI Room page in
-   your browser. A console window opens for the bot: leave it open while you play, close it to stop the bot.
+   your browser. The bot runs in the background while the AI Room page is open: closing the page stops the bot
+   (during a duel your browser asks first).
 2. In the AI Room page, pick the bot's deck (or Random).
 3. In YGO Omega, make a room and add a bot to it. The bot joins by itself.
 
@@ -35,5 +36,5 @@ Send that file back by whatever way you shared this folder. It holds only the du
 
 TROUBLE?
 --------
-- The bot's console window shows what went wrong.
+- The AI Room page shows the bot's output. If the bot doesn't start at all, bot-errors.log in this folder says why.
 - If YGO Omega moved, run Setup.bat again.

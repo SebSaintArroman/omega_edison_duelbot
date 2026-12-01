@@ -3,6 +3,7 @@
 # Omega starts in a maximized window.
 # The desktop shortcut "Duel Bot" runs this.
 #   -Build   rebuild first (default: start the last build as is; you rebuild yourself)
+# The bot runs without a console window and stops when its last AI Room page is closed.
 # Every launch writes what it did to launcher.log next to this script.
 param([switch]$Build)
 
@@ -17,6 +18,8 @@ $pageReloadUrl = 'http://127.0.0.1:58966/api/page-reload'
 # Omega opens windowed (no Unity fullscreen); the launcher then maximizes its window (Windows maximize).
 $omegaArgs = @('-screen-fullscreen', '0')
 $logFile  = Join-Path $repo 'launcher.log'
+$errorLog = Join-Path $repo 'bot-errors.log'
+$buildLog = Join-Path $repo 'build.log'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace LaunchDuelBot -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
@@ -92,26 +95,28 @@ try {
         Log 'old bot stopped'
     }
 
-    # 3. Start the bot server, in its own console window (close that window to stop the bot).
+    # 3. Start the bot server with no console window: the AI Room page shows its output, and closing the page stops the
+    #    bot. Its errors (a crash while starting) go to bot-errors.log next to this script.
     # The Release build: optimised, so the play search runs much faster than in a Debug build.
     $exe = Join-Path $project 'bin\Release\net9.0\win-x64\BotTest.exe'
-    if (-not $Build -and (Test-Path $exe)) {
-        $env:ASPNETCORE_URLS = 'http://localhost:58966'
-        $env:ASPNETCORE_ENVIRONMENT = 'Development'
-        Start-Process -FilePath $exe -WorkingDirectory $project
-        Log "started $exe (last build from $((Get-Item $exe).LastWriteTime))"
-    } else {
-        $runArgs = @('run', '--project', "`"$project`"", '-c', 'Release', '--launch-profile', 'BotTest')
-        Start-Process -FilePath 'dotnet' -ArgumentList $runArgs -WorkingDirectory $project
-        Log 'started dotnet run (builds first)'
+    if ($Build -or -not (Test-Path $exe)) {
+        Log 'building (dotnet build -c Release)'
+        $build = Start-Process -FilePath 'dotnet' -ArgumentList @('build', "`"$project`"", '-c', 'Release') -WorkingDirectory $project `
+            -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru -Wait
+        if ($build.ExitCode -ne 0) { Fail "The build failed. See $buildLog." }
+        Log 'build done'
     }
+    $env:ASPNETCORE_URLS = 'http://localhost:58966'
+    $env:ASPNETCORE_ENVIRONMENT = 'Development'
+    Start-Process -FilePath $exe -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardError $errorLog
+    Log "started $exe (build from $((Get-Item $exe).LastWriteTime))"
     $deadline = (Get-Date).AddMinutes(3)
     while (-not (Test-Page)) {
-        if ((Get-Date) -gt $deadline) { Fail "The bot didn't answer on $pageUrl within 3 minutes. Check its console window." }
-        if (-not (Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'dotnet' -ErrorAction SilentlyContinue)) {
+        if ((Get-Date) -gt $deadline) { Fail "The bot didn't answer on $pageUrl within 3 minutes. See $errorLog." }
+        if (-not (Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue)) {
             Start-Sleep -Seconds 2
             if (-not (Get-Process -Name 'BotTest' -ErrorAction SilentlyContinue) -and -not (Test-Page)) {
-                Fail 'The bot stopped while starting. Run it from the BotTest folder to see the error.'
+                Fail "The bot stopped while starting. See $errorLog."
             }
         }
         Start-Sleep -Milliseconds 750
