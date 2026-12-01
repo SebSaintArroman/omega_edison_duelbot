@@ -71,25 +71,24 @@ Publishes a self-contained release:
 4. Injects version stamp and git commit info into `version.txt` and `tag.txt`.
 5. Compresses everything into `dist\DuelBot-<timestamp>.zip`.
 
-### 2. `Packaging\Build-Installer.ps1`
-Wraps the zip package into a one-click self-extracting installer (`dist\DuelBot-Setup-<timestamp>.exe`):
-- Compiles `Packaging/installer/DuelBot.iss` with Inno Setup 6 (free; install it locally to build the installer).
-- At runtime on the user's PC, the installer extracts to `%LOCALAPPDATA%\Programs\DuelBot`, keeping existing settings, logs, and comments intact.
-- Creates two desktop shortcuts: **Duel Bot** and **Duel Bot - Export Logs**.
+### 2. `Packaging\installer\Install-DuelBot.ps1`
+The one-line installer, published with each release (there is no setup exe: Smart App Control blocks unsigned exes):
+- Pasted into PowerShell: `irm https://github.com/SebSaintArroman/omega_edison_duelbot/releases/latest/download/Install-DuelBot.ps1 | iex`.
+- Downloads `DuelBot.zip` into `%LOCALAPPDATA%\Programs\DuelBot`, keeping existing settings, logs, and comments intact.
+- On a first install runs `Setup.ps1`, which creates two desktop shortcuts: **Duel Bot** and **Duel Bot - Export Logs**.
 
 ### 3. Automatic Updates
 When the user launches the installed bot via `Start-DuelBot.ps1`:
 1. Reads `tag.txt` (e.g., `build-42`).
 2. Queries the GitHub API (`/repos/SebSaintArroman/omega_edison_duelbot/releases/latest`).
 3. If a higher build number is available, prompts the user to update.
-4. If approved, downloads the latest `DuelBot-Setup.exe` to `%TEMP%` and executes it, seamlessly upgrading the installation while retaining user logs and tuning files.
+4. If approved, runs `Update-DuelBot.ps1` in a visible window: it downloads the release's `DuelBot.zip` and copies it over the install, keeping settings, logs and comments. The launcher then checks `tag.txt` and reports a failed update.
 
 ### 4. CI/CD Workflow (`.github/workflows/release.yml`)
 - Triggers on every push to `main`.
 - Runs `DuelSim/setup.ps1` on a `windows-latest` runner.
-- Builds the installer with build number tag (`build-${{ github.run_number }}`).
-- Signs the installer with Authenticode using DigiCert timestamping.
-- Publishes the release to GitHub Releases with `DuelBot-Setup.exe` and public certificate `OmegaEdison.cer`.
+- Builds the package with build number tag (`build-${{ github.run_number }}`), named after the commit (`v1.9.2 (build-26)`).
+- Publishes the release to GitHub Releases with `DuelBot.zip` and `Install-DuelBot.ps1`.
 
 ---
 

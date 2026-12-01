@@ -1,3 +1,9 @@
 # Installer
 
-`DuelBot.iss` is the Inno Setup script for the one-click installer (`DuelBot-Setup.exe`). It installs the package folder and asks the first-install questions (YGO Omega's location, a name for log exports) without running any script. Build it through `Build-Installer.ps1`, which needs Inno Setup 6.
+`Install-DuelBot.ps1` is the one-line installer, published with every release. Paste into PowerShell:
+
+```powershell
+irm https://github.com/SebSaintArroman/omega_edison_duelbot/releases/latest/download/Install-DuelBot.ps1 | iex
+```
+
+It downloads the release's `DuelBot.zip` into `%LOCALAPPDATA%\Programs\DuelBot`, then runs `Setup.ps1` on a first install. Running it again updates in place. There is no setup exe: Smart App Control blocks unsigned exes, while pasted PowerShell runs.

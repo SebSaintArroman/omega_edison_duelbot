@@ -1,6 +1,7 @@
-
-# On every push to main: builds, signs and publishes the installer.
-name: Release installer
+# On every push to main: builds the package and publishes it with the one-line installer.
+# No setup exe: Smart App Control blocks every unsigned exe, so installing (Install-DuelBot.ps1, pasted into PowerShell)
+# and updating (the launcher's Update-DuelBot.ps1) both run in Windows' own PowerShell and download DuelBot.zip.
+name: Release
 
 on:
   push:
@@ -28,8 +29,8 @@ jobs:
         shell: pwsh
         run: ./DuelSim/setup.ps1
 
-      # The name people see is the commit name plus the build (v1.9.2 (build-26); "1.8.0" gets a v). A commit not named like a version falls back to
-      # the build tag. The tag itself stays build-<n>: installed launchers compare its number to offer updates.
+      # The name people see is the commit name plus the build (v1.9.2 (build-26); "1.8.0" gets a v). A commit not named
+      # like a version falls back to the build tag. The tag itself stays build-<n>: installed launchers compare its number.
       - name: Version name
         shell: pwsh
         run: |
@@ -38,88 +39,19 @@ jobs:
           "DUELBOT_RELEASE=$name" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Version name: $name"
 
-      - name: Inno Setup
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-
-      - name: Build the installer
+      - name: Build the package
         shell: pwsh
         env:
           DUELBOT_TAG: build-${{ github.run_number }}
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File Packaging\Build-Installer.ps1
-
-      - name: Sign installer
-        shell: pwsh
-        env:
-          SIGNING_CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-
-          # Restore the signing certificate
-          $pfxPath = "$env:RUNNER_TEMP\OmegaEdison.pfx"
-          $pfxBytes = [Convert]::FromBase64String($env:SIGNING_CERTIFICATE)
-          [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
-
-          $password = ConvertTo-SecureString `
-            $env:SIGNING_PASSWORD -AsPlainText -Force
-
-          Import-PfxCertificate `
-            -FilePath $pfxPath `
-            -CertStoreLocation Cert:\CurrentUser\My `
-            -Password $password | Out-Null
-
-          Remove-Item $pfxPath
-
-          # Find the certificate
-          $cert = Get-ChildItem Cert:\CurrentUser\My |
-            Where-Object {
-              $_.Subject -eq "CN=Omega Edison Duelbot" -and $_.HasPrivateKey
-            } |
-            Select-Object -First 1
-
-          if (-not $cert) {
-            throw "Signing certificate could not be imported."
-          }
-
-          # Find the installer
-          $exe = Get-ChildItem dist -Filter 'DuelBot-Setup-*.exe' |
-            Select-Object -First 1
-
-          if (-not $exe) {
-            throw "Installer EXE not found in dist."
-          }
-
-          # Sign the installer
-          Set-AuthenticodeSignature `
-            -FilePath $exe.FullName `
-            -Certificate $cert `
-            -HashAlgorithm SHA256 `
-            -TimestampServer "http://timestamp.digicert.com"
-
-          # Verify that the signature exists and belongs to our certificate
-          $signature = Get-AuthenticodeSignature $exe.FullName
-
-          if (-not $signature.SignerCertificate -or
-              $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
-            throw "Installer signing failed."
-          }
-
-          Write-Host "Installer successfully signed."
-
-          # Create the standard download filename
-          Copy-Item $exe.FullName dist\DuelBot-Setup.exe
-
-          # The package zip under a fixed name: installed launchers update from it (no setup exe, which Smart App Control blocks)
+          powershell -NoProfile -ExecutionPolicy Bypass -File Packaging\Package-DuelBot.ps1
+          if ($LASTEXITCODE) { throw "packaging failed (code $LASTEXITCODE)" }
+          # Fixed names: the install line and the launchers download releases/latest/download/<name>.
           $zip = Get-ChildItem dist -Filter 'DuelBot-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $zip) { throw "Package zip not found in dist." }
           Copy-Item $zip.FullName dist\DuelBot.zip
-
-          # Export the public certificate for users
-          Export-Certificate `
-            -Cert $cert `
-            -FilePath dist\OmegaEdison.cer | Out-Null
+          Copy-Item Packaging\installer\Install-DuelBot.ps1 dist\Install-DuelBot.ps1
 
       - name: Publish the release
         shell: pwsh
@@ -127,14 +59,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "build-${{ github.run_number }}"
-          # The title is the version name alone: the launcher shows it in the update prompt.
-          $title = $env:DUELBOT_RELEASE
+          $notes = @"
+          Commit $env:GITHUB_SHA.
+
+          **Install or update:** open PowerShell (Win+X -> Terminal), paste this line and press Enter:
+
+          ``````powershell
+          irm https://github.com/${{ github.repository }}/releases/latest/download/Install-DuelBot.ps1 | iex
+          ``````
+
+          Installed bots offer each new version when started.
+          "@
 
           gh release create $tag `
-            dist\DuelBot-Setup.exe `
             dist\DuelBot.zip `
-            dist\OmegaEdison.cer `
+            dist\Install-DuelBot.ps1 `
             --target $env:GITHUB_SHA `
-            --title $title `
-            --notes "Commit $env:GITHUB_SHA. Download DuelBot-Setup.exe and double-click it; install OmegaEdison.cer as a trusted certificate if you haven't already. Installed bots offer this update when started." `
+            --title $env:DUELBOT_RELEASE `
+            --notes $notes `
             --latest

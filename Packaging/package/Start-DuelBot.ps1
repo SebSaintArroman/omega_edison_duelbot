@@ -25,44 +25,31 @@ if ((Test-Path $tagPath) -and -not $botRunning) {
         $currentName = if (Test-Path $namePath) { (Get-Content $namePath -Raw).Trim() } else { $current }
         $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/SebSaintArroman/omega_edison_duelbot/releases/latest' `
             -Headers @{ 'User-Agent' = 'DuelBot-updater' } -TimeoutSec 5
-        # The package zip, updated by Update-DuelBot.ps1 from here (Smart App Control blocks the setup exe's scripts);
-        # releases from before the zip was published only have the setup exe.
+        # Updates come as the package zip, installed by Update-DuelBot.ps1 from here: no setup exe (Smart App Control
+        # blocks unsigned exes).
         $zipAsset = $release.assets | Where-Object { $_.name -eq 'DuelBot.zip' } | Select-Object -First 1
-        $setupAsset = $release.assets | Where-Object { $_.name -eq 'DuelBot-Setup.exe' } | Select-Object -First 1
         $updater = Join-Path $root 'Update-DuelBot.ps1'
-        $asset = if ($zipAsset -and (Test-Path $updater)) { $zipAsset } else { $setupAsset }
-        if ($asset -and (Get-BuildNumber $release.tag_name) -gt (Get-BuildNumber $current)) {
+        if ($zipAsset -and (Test-Path $updater) -and (Get-BuildNumber $release.tag_name) -gt (Get-BuildNumber $current)) {
             $newName = if ($release.name) { $release.name } else { $release.tag_name }
             $answer = [System.Windows.Forms.MessageBox]::Show(
                 "A new Duel Bot version is out ($newName; you have $currentName).`n`nUpdate now? It takes a minute, keeps your settings and logs, then starts the bot.",
                 'Duel Bot update', 'YesNo', 'Question')
             if ($answer -eq 'Yes') {
                 $failure = $null
-                $setup = $null
-                if ($asset -eq $zipAsset) {
-                    # In a visible window, so the steps (and any error) show. Afterwards this launcher carries on and
-                    # starts the bot from the new files.
-                    try {
-                        $update = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                            '-File', "`"$updater`"", '-ZipUrl', "`"$($zipAsset.browser_download_url)`"", '-Name', "`"$newName`""
-                        $update.WaitForExit()
-                    } catch { $failure = $_.Exception.Message }
-                } else {
-                    $setup = Join-Path $env:TEMP 'DuelBot-Setup.exe'
-                    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $setup -UseBasicParsing
-                    # WaitForExit, not Start-Process -Wait: -Wait also waits for every child, and the installer starts the bot.
-                    try { (Start-Process -FilePath $setup -PassThru).WaitForExit() } catch { $failure = $_.Exception.Message }
-                }
-                # Check the release really got installed: a blocked or failed update used to leave the old build running
-                # with no error shown.
+                # In a visible window, so the steps (and any error) show. Afterwards this launcher carries on and starts
+                # the bot from the new files.
+                try {
+                    $update = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                        '-File', "`"$updater`"", '-ZipUrl', "`"$($zipAsset.browser_download_url)`"", '-Name', "`"$newName`""
+                    $update.WaitForExit()
+                } catch { $failure = $_.Exception.Message }
+                # Check the release really got installed: a failed update used to leave the old build running with no
+                # error shown.
                 $installed = if (Test-Path $tagPath) { (Get-Content $tagPath -Raw).Trim() } else { '' }
-                if (-not $failure -and $installed -eq $release.tag_name) {
-                    if ($setup) { exit 0 }   # the installer has started the new version itself
-                } else {
+                if ($failure -or $installed -ne $release.tag_name) {
                     if (-not $failure) { $failure = "this install is still on $installed" }
-                    $where = if ($setup) { "`n`nWindows may have blocked the installer (Smart App Control). It was saved to:`n$setup" } else { '' }
                     [System.Windows.Forms.MessageBox]::Show(
-                        "The update to $newName didn't finish ($failure).$where`n`nStarting your current version ($currentName) instead.",
+                        "The update to $newName didn't finish ($failure).`n`nStarting your current version ($currentName) instead.",
                         'Duel Bot update failed', 'OK', 'Warning') | Out-Null
                 }
             }

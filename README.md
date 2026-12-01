@@ -8,9 +8,13 @@ Each of its decisions is checked by a search: it plays thousands of short lines 
 
 You need Windows 10 or 11 (64-bit) and [YGO Omega](https://omega.duelistsunite.org/).
 
-1. Download **[DuelBot-Setup.exe](https://github.com/SebSaintArroman/omega_edison_duelbot/releases/latest/download/DuelBot-Setup.exe)** (the latest release).
-2. Double-click it. The installer isn't signed, so Windows may warn "Windows protected your PC": click **More info**, then **Run anyway**.
-3. The setup:
+1. Open PowerShell: press **Win+X**, then click **Terminal** (or **Windows PowerShell**).
+2. Paste this line and press Enter:
+   ```powershell
+   irm https://github.com/SebSaintArroman/omega_edison_duelbot/releases/latest/download/Install-DuelBot.ps1 | iex
+   ```
+   It downloads the latest release into `%LOCALAPPDATA%\Programs\DuelBot`. There's no setup exe, so Smart App Control and "Windows protected your PC" don't get in the way.
+3. The setup then:
    - installs the Microsoft Visual C++ runtime if it's missing (Windows may ask for permission);
    - finds YGO Omega, or asks where `YGO Omega.exe` is;
    - asks for a name to put on your log exports;
@@ -22,7 +26,7 @@ To play, double-click **Duel Bot** on your desktop, then follow steps 2 and 3 of
 
 ### Updates
 
-Every push to `main` builds a new release here on GitHub. When you start the **Duel Bot** shortcut, it checks for a newer release and offers to update. If you say yes, it downloads and installs the update (your settings, duel logs and comments are kept), then starts the bot. You can also download the latest `DuelBot-Setup.exe` from the link above and run it over your install.
+Every push to `main` builds a new release here on GitHub. When you start the **Duel Bot** shortcut, it checks for a newer release and offers to update. If you say yes, it downloads and installs the update (your settings, duel logs and comments are kept), then starts the bot. You can also paste the install line again: it updates in place.
 
 ### Sending your logs back
 
@@ -83,7 +87,7 @@ Edit [the scoring table](BotTest/scoring-table.csv) and restart the bot. Each de
 
 ## Making the installer yourself
 
-- `Packaging/Build-Installer.ps1` builds `dist/DuelBot-Setup-<date>.exe`, the same one-click installer the releases have. A locally built installer never offers updates.
+- `Packaging/installer/Install-DuelBot.ps1` is the one-line installer the releases publish next to `DuelBot.zip`. A locally built package never offers updates.
 - `Packaging/Package-DuelBot.ps1` builds only the zip inside it: `dist/DuelBot-<date>.zip`, a self-contained copy with a setup script, a start script and a log-export script.
 - `.github/workflows/release.yml` builds and publishes a release on every push to `main`.
 

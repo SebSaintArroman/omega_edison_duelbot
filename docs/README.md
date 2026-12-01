@@ -41,7 +41,7 @@ This directory contains technical documentation for the `omega_edison_duelbot` r
 6. [Build, Packaging & Testing](build-packaging-testing.md)
    - Prerequisites and build commands (.NET 9, win-x64, Release configuration)
    - Asset setup script (`DuelSim/setup.ps1`)
-   - Packaging pipeline: self-contained publishing and Inno Setup installer
+   - Packaging pipeline: self-contained publishing and one-line PowerShell installer
    - Release workflow and update check mechanism
    - Test harness: `DuelSim` offline runner, benchmark scenarios (`DuelSim/scenarios/`), evolutionary parameter tuning (`DuelSim evolve`)
 
