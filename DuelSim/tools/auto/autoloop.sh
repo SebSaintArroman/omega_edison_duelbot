@@ -47,9 +47,10 @@ echo $$ > "$AUTO/LOCK"
 rm -f "$AUTO/STOP"
 
 # Keep the PC awake while the loop runs (the 2026-12-01 run slept for 3 h mid-duel and its bots timed out).
-powershell -NoProfile -Command '$s=Add-Type -MemberDefinition "[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);" -Name P -Namespace W -PassThru; while($true){ [void]$s::SetThreadExecutionState(0x80000001); Start-Sleep 60 }' &
+# It watches this bash's Windows pid and quits when the loop is gone (bash's kill doesn't reach the PowerShell process).
+powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$ROOT/$HERE/keep-awake.ps1")" -ParentPid "$(cat /proc/$$/winpid)" &
 AWAKE=$!
-cleanup() { kill $AWAKE 2>/dev/null; rm -f "$AUTO/LOCK"; say "autoloop ended"; }
+cleanup() { taskkill //F //PID "$(cat /proc/$AWAKE/winpid 2>/dev/null)" >/dev/null 2>&1; rm -f "$AUTO/LOCK"; say "autoloop ended"; }
 trap cleanup EXIT
 
 stopped() { [ -f "$AUTO/STOP" ] && { say "STOP file found"; return 0; }; return 1; }
@@ -92,7 +93,7 @@ for ((c=1; c<=CYCLES; c++)); do
     for d in DuelSim/out/rr-*; do [ -d "$d" ] && mv "$d" DuelSim/out/_superseded/; done
     RR=DuelSim/out/rr-$STAMP
     say "round robin -> $RR ($DUELS duels/pairing, $PARALLEL at a time)"
-    $TOOLS/roundrobin.sh "$RR" "$DUELS" "$PARALLEL" "$(cat $AUTO/EXE)" > "$CYCLE/roundrobin.txt" 2>&1
+    $TOOLS/roundrobin.sh "$RR" "$DUELS" "$PARALLEL" "$(cat $AUTO/EXE)" 3>&1 > "$CYCLE/roundrobin.txt" 2>&1
     grep -h "stalled\|ERROR\|simulator error" "$RR"/*.console.txt 2>/dev/null | sed -E 's/.*(duel [0-9]+:)/\1/' | sort -u > "$CYCLE/duel-errors.txt"
     say "round robin done: $(grep -c . "$CYCLE/duel-errors.txt") duel error line(s)"
   fi

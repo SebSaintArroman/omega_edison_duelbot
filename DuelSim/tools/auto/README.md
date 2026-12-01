@@ -5,13 +5,13 @@ summary for you, then deletes the run logs. Nothing to do in between.
 
 ## Start (one command)
 
-From the repo root, in PowerShell:
+Paste into any PowerShell window (it moves to the repo and allows the script for this run only):
 
 ```
-.\Start-AutoLoop.ps1
+cd C:\Users\Seb\Documents\GitHub\omega_edison_duelbot; powershell -ExecutionPolicy Bypass -File .\Start-AutoLoop.ps1
 ```
 
-(or `.\Start-AutoLoop.ps1 -Cycles 3 -Stages 6 -Duels 2 -Parallel 3`; from Git Bash: `DuelSim/tools/auto/autoloop.sh 3 6 2 3`).
+(add options at the end, e.g. `... .\Start-AutoLoop.ps1 -Cycles 3 -Stages 6 -Duels 2 -Parallel 3`; from Git Bash: `DuelSim/tools/auto/autoloop.sh 3 6 2 3`).
 
 That's all. It handles:
 

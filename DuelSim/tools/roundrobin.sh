@@ -3,16 +3,41 @@
 # Usage: DuelSim/tools/roundrobin.sh OUTDIR [DUELS=2] [PARALLEL=3] [EXE=DuelSim/bin/Release/DuelSim.exe] [DECKS...]
 # Prints one line per finished pairing (also in OUTDIR/progress.txt). Small output on purpose: read the duels with
 # miss-summary.sh / replay-recheck.sh, not by dumping logs.
+# Live status: one self-overwriting line (pairings done + duel/turn of each running pairing) on fd 3 when the caller
+# opens it (autoloop.sh points it at the terminal), else on stderr.
 cd "$(dirname "$0")/../.."
 OUT=$1; DUELS=${2:-2}; PAR=${3:-3}; EXE=${4:-DuelSim/bin/Release/DuelSim.exe}; shift 4 2>/dev/null
 DECKS=("$@"); [ ${#DECKS[@]} -eq 0 ] && DECKS=(Vayu MachinaControl HeroFrog Blackwing BlackwingHybrid GladiatorControl MachinaJinzo)
 mkdir -p "$OUT"
+{ true >&3; } 2>/dev/null || exec 3>&2
+CLR=$'\r\033[K'
 run() { $EXE run $1 $2 --duels $DUELS --out $OUT/$1-vs-$2 > $OUT/$1-vs-$2.console.txt 2>&1
   r=$(grep -E "^duel [0-9]+:" $OUT/$1-vs-$2.console.txt | sed -E 's/ \| warnings.*//' | tr '\n' ';')
+  printf '%s' "$CLR" >&3
   echo "done $1-vs-$2 $(date +%H:%M) $r" | tee -a $OUT/progress.txt; }
+ndone() { local c; c=$(grep -c "^done" $OUT/progress.txt 2>/dev/null); echo ${c:-0}; }
+TOTAL=$(( ${#DECKS[@]} * (${#DECKS[@]} - 1) / 2 ))
+START=$(ndone)
+status() { # every 5 s: "[rr 3/21 | 12m] | Vayu-vs-HeroFrog d1/2 t9 | ..." on one line, cut to the terminal width
+  local t0=$SECONDS cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 120)}
+  while sleep 5; do
+    local line="" f p s
+    for f in $OUT/*.console.txt; do
+      [ -f "$f" ] || continue; p=$(basename "$f" .console.txt)
+      grep -q "^done $p " $OUT/progress.txt 2>/dev/null && continue
+      s=$(tr '\r' '\n' < "$f" | grep -oE "duel [0-9]+/[0-9]+ \| turn [0-9]+" | tail -1 | sed -E 's/duel ([0-9/]+) \| turn /d\1 t/')
+      line="$line | $p ${s:-starting}"
+    done
+    line="[rr $(( $(ndone) - START ))/$TOTAL | $(( (SECONDS - t0) / 60 ))m]$line"
+    printf '%s%s' "$CLR" "${line:0:$((cols - 1))}" >&3
+  done; }
+status & STATUS=$!
+trap 'kill $STATUS 2>/dev/null' EXIT
+others() { jobs -p | grep -vx "$STATUS"; }
 n=0
 for ((i=0;i<${#DECKS[@]};i++)); do for ((j=i+1;j<${#DECKS[@]};j++)); do
   run ${DECKS[$i]} ${DECKS[$j]} &
-  n=$((n+1)); (( n % PAR == 0 )) && wait
+  n=$((n+1)); (( n % PAR == 0 )) && wait $(others)
 done; done
-wait; echo "ALL DONE $(date +%H:%M)" | tee -a $OUT/progress.txt
+wait $(others); kill $STATUS 2>/dev/null; printf '%s' "$CLR" >&3
+echo "ALL DONE $(date +%H:%M)" | tee -a $OUT/progress.txt
