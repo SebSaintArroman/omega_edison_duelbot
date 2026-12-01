@@ -49,7 +49,7 @@ if ((Test-Path $tagPath) -and -not $botRunning) {
                 if ($failure -or $installed -ne $release.tag_name) {
                     if (-not $failure) { $failure = "this install is still on $installed" }
                     [System.Windows.Forms.MessageBox]::Show(
-                        "The update to $newName didn't finish ($failure).`n`nStarting your current version ($currentName) instead.",
+                        "The update to $newName didn't finish ($failure).`n`nStarting your current version ($currentName) instead. If it was stopped while installing, some files may already be new: accept the update next time you start the bot, which copies everything again.",
                         'Duel Bot update failed', 'OK', 'Warning') | Out-Null
                 }
             }

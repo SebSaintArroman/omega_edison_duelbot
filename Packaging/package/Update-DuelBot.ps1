@@ -28,8 +28,13 @@ try {
     if (-not (Test-Path (Join-Path $source 'tag.txt'))) { throw 'the download is not a Duel Bot package' }
 
     Write-Host "Installing to $target ..."
-    robocopy $source $target /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $source $target /E /XF tag.txt release.txt /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "copying the files failed (robocopy code $LASTEXITCODE)" }
+    # The version files last: an update stopped part-way (window closed, error) still reads as the old version, so the
+    # launcher says it didn't finish and offers it again, which copies everything properly.
+    foreach ($file in 'release.txt', 'tag.txt') {
+        if (Test-Path (Join-Path $source $file)) { Copy-Item (Join-Path $source $file) $target -Force }
+    }
 
     Write-Host "Updated to $Name. Starting the Duel Bot..." -ForegroundColor Green
     Start-Sleep -Seconds 2   # long enough to read before the window closes

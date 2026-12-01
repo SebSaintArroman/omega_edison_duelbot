@@ -36,8 +36,13 @@
         Write-Host "Installing to $target ..."
         New-Item -ItemType Directory -Force $target | Out-Null
         # Copies the new files over the old ones; anything else already there (settings.json, duel logs, comments) stays.
-        robocopy $source $target /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        robocopy $source $target /E /XF tag.txt release.txt /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "copying the files failed (robocopy code $LASTEXITCODE)" }
+        # The version files last: an update stopped part-way (window closed, error) still reads as the old version, so the
+        # launcher says it didn't finish and offers it again, which copies everything properly.
+        foreach ($file in 'release.txt', 'tag.txt') {
+            if (Test-Path (Join-Path $source $file)) { Copy-Item (Join-Path $source $file) $target -Force }
+        }
         $name = Join-Path $target 'release.txt'
         $version = if (Test-Path $name) { (Get-Content $name -Raw).Trim() } else { 'the latest version' }
 
