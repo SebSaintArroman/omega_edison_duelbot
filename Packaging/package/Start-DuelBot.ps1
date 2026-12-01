@@ -30,8 +30,19 @@ if ((Test-Path $tagPath) -and -not $botRunning) {
             if ($answer -eq 'Yes') {
                 $setup = Join-Path $env:TEMP 'DuelBot-Setup.exe'
                 Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $setup -UseBasicParsing
-                Start-Process -FilePath $setup
-                exit 0
+                # Wait for the installer, then check it really installed the release: Windows (Smart App Control) can block
+                # its unpacked scripts, which used to leave the old build running with no error shown.
+                $failure = $null
+                # WaitForExit, not Start-Process -Wait: -Wait also waits for every child, and the installer starts the bot.
+                try { (Start-Process -FilePath $setup -PassThru).WaitForExit() } catch { $failure = $_.Exception.Message }
+                $installed = if (Test-Path $tagPath) { (Get-Content $tagPath -Raw).Trim() } else { '' }
+                if (-not $failure -and $installed -eq $release.tag_name) {
+                    exit 0   # the installer has started the new version
+                }
+                if (-not $failure) { $failure = "this install is still on $installed" }
+                [System.Windows.Forms.MessageBox]::Show(
+                    "The update to $($release.tag_name) didn't finish ($failure).`n`nWindows may have blocked the installer (Smart App Control). The installer was saved to:`n$setup`n`nStarting your current version ($current) instead.",
+                    'Duel Bot update failed', 'OK', 'Warning') | Out-Null
             }
         }
     } catch {

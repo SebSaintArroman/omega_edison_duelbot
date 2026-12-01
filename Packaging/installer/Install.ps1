@@ -15,7 +15,7 @@ try {
     }
 
     $updating = Test-Path (Join-Path $target 'settings.json')
-    Write-Host 'Unpacking...'
+    Write-Host 'Unpacking (about a minute: ~21,000 files)...'
     # .NET's unzip, not Expand-Archive (Windows PowerShell's took over 10 minutes on the ~21,000 files).
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $temp)
@@ -30,6 +30,7 @@ try {
     # An update (already set up: settings.json kept from before): no questions, just start the bot again. A first install: the setup.
     if ($updating) {
         Write-Host 'Updated. Starting the Duel Bot...' -ForegroundColor Green
+        Start-Sleep -Seconds 2   # long enough to read before the window closes
         Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $target 'Start-DuelBot.ps1')`""
     } else {
         & (Join-Path $target 'Setup.ps1')
