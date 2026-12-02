@@ -44,6 +44,14 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Whether the deck-list data is loaded (otherwise callers use their flat defaults).</summary>
         public static bool HasListData => Data.Value.Decks.Count > 0;
 
+        /// <summary>Every main-deck card of the Edison lists, the most played first (by copies across all lists): the pool a hidden card
+        /// of theirs is corrected from when the replay needs one (TurnReplay hidden-card correction).</summary>
+        public static IReadOnlyList<int> MainDeckPool() => Pool.Value;
+
+        private static readonly Lazy<List<int>> Pool = new(() =>
+            Data.Value.Decks.SelectMany(d => d.Main).GroupBy(kv => kv.Key).OrderByDescending(g => g.Sum(kv => kv.Value))
+                .Select(g => g.Key).ToList());
+
         private static (List<ListDeck>, Dictionary<int, char>) LoadData()
         {
             var decks = new List<ListDeck>();

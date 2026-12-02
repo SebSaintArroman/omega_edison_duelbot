@@ -463,7 +463,7 @@ namespace BotTest.Game.AI.Brains
             lock (node.Lock)
                 children = node.Children.Select(kv => (Key: NodeLoose(kv.Key), Node: kv.Value))
                     .Where(kv => kv.Node.Visits > 0 && byLoose.ContainsKey(kv.Key)).ToList();
-            var tried = children.Select(c => (Key: byLoose[c.Key], Mean: c.Node.LineValue(Mcts.LineValueVisits), c.Node.Visits, c.Node.StdErr)).ToList();
+            var tried = children.Select(c => (Key: byLoose[c.Key], Mean: c.Node.LineValue(), c.Node.Visits, c.Node.StdErr)).ToList();
             if (tried.Count == 0)
                 return null;
             var sure = tried.Where(t => t.Visits >= StartLines).OrderByDescending(t => t.Mean).ToList();
@@ -631,6 +631,14 @@ namespace BotTest.Game.AI.Brains
         private async Task<SearchOutcome?> MidChainSearchAsync(DuelBotWrapper bot, (int Turn, SearchView View, BotState State) anchor, SearchView now,
             List<string> options, string brainKey, (MctsTree Tree, MctsNode Node)? planned, CancellationToken ct, BotState rootState = BotState.SelectChain)
         {
+            // Built at the decision first (no replay from the last searched decision): the plan goes on from this search.
+            if (await TurnStartSearchAsync(bot, rootState, options, brainKey, ct, onlyAtDecision: true) is { } atDecision &&
+                _turnStartTree is { } built && _lastTurnStartSearch is { } last && built.Turn == anchor.Turn)
+            {
+                _turnTree = (anchor.Turn, built.Tree);
+                SetPlanStart(anchor.Turn, built.Tree, last.Root);
+                return atDecision;
+            }
             // The anchor's board with what we've learnt since: the cards that left our deck on top of it (milled first, in the
             // order they lie in our graveyard, then banished, then drawn or searched), their revealed cards where they were.
             var view = anchor.View.Clone();

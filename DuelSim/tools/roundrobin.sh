@@ -1,12 +1,12 @@
 #!/bin/bash
 # Round robin: every deck against every other, N duels per pairing, P pairings at a time.
-# Usage: DuelSim/tools/roundrobin.sh OUTDIR [DUELS=2] [PARALLEL=3] [EXE=DuelSim/bin/Release/DuelSim.exe] [DECKS...]
+# Usage: DuelSim/tools/roundrobin.sh OUTDIR [DUELS=2] [PARALLEL=1] [EXE=DuelSim/bin/Release/DuelSim.exe] [DECKS...]
 # Prints one line per finished pairing (also in OUTDIR/progress.txt). Small output on purpose: read the duels with
 # miss-summary.sh / replay-recheck.sh, not by dumping logs.
 # Live status: one self-overwriting line (pairings done + duel/turn of each running pairing) on fd 3 when the caller
 # opens it (autoloop.sh points it at the terminal), else on stderr.
 cd "$(dirname "$0")/../.."
-OUT=$1; DUELS=${2:-2}; PAR=${3:-3}; EXE=${4:-DuelSim/bin/Release/DuelSim.exe}; shift 4 2>/dev/null
+OUT=$1; DUELS=${2:-2}; PAR=${3:-1}; EXE=${4:-DuelSim/bin/Release/DuelSim.exe}; shift 4 2>/dev/null
 DECKS=("$@"); [ ${#DECKS[@]} -eq 0 ] && DECKS=(Vayu MachinaControl HeroFrog Blackwing BlackwingHybrid GladiatorControl MachinaJinzo)
 mkdir -p "$OUT"
 { true >&3; } 2>/dev/null || exec 3>&2
@@ -14,7 +14,17 @@ CLR=$'\r\033[K'
 run() { $EXE run $1 $2 --duels $DUELS --out $OUT/$1-vs-$2 > $OUT/$1-vs-$2.console.txt 2>&1
   r=$(grep -E "^duel [0-9]+:" $OUT/$1-vs-$2.console.txt | sed -E 's/ \| warnings.*//' | tr '\n' ';')
   printf '%s' "$CLR" >&3
-  echo "done $1-vs-$2 $(date +%H:%M) $r" | tee -a $OUT/progress.txt; }
+  echo "done $1-vs-$2 $(date +%H:%M) $r" | tee -a $OUT/progress.txt
+  [ -n "$RR_LOG" ] && human "$1" "$2"; }
+human() { # plain-English result line for the loop's log and terminal: "[Tue 15:28]   Vayu vs HeroFrog (3/21): Vayu 2 wins"
+  local f=$OUT/$1-vs-$2.console.txt res errs line
+  res=$(grep -E "^duel [0-9]+:" "$f" | sed -E 's/.*-> ([^ |]+).*/\1/' | sort | uniq -c | sort -rn |
+        awk '{ w = ($2 == "draw") ? ($1 == 1 ? "1 draw" : $1 " draws") : $2 " " $1 ($1 == 1 ? " win" : " wins");
+               printf "%s%s", sep, w; sep = ", " }')
+  errs=$(grep -c "stalled\|ERROR\|simulator error" "$f")
+  line="[$(date '+%a %H:%M')]   $1 vs $2 ($(( $(ndone) - START ))/$TOTAL): ${res:-no result}"
+  [ "$errs" -gt 0 ] && line="$line, $errs error(s)"
+  echo "$line" >> "$RR_LOG"; echo "$line" >&3; }
 ndone() { local c; c=$(grep -c "^done" $OUT/progress.txt 2>/dev/null); echo ${c:-0}; }
 TOTAL=$(( ${#DECKS[@]} * (${#DECKS[@]} - 1) / 2 ))
 START=$(ndone)

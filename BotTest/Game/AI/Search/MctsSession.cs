@@ -26,6 +26,10 @@ namespace BotTest.Game.AI.Search
             public Func<SearchBrain>? Brains;
             public Func<int, MainAction, bool>? MayChoose;
             public Func<IReadOnlyList<PlanStep>, int, IReadOnlyList<string>, SideSummary, double>? Suggestions;
+            /// <summary>The decision's board built at it (TurnReplay.AtDecision), its key and options; null: rebuilt from the view.</summary>
+            public TurnReplay? FromTurnStart;
+            public string? RootKey;
+            public IReadOnlyCollection<string>? LiveRootKeys;
         }
 
         private readonly object _lock = new();
@@ -115,7 +119,10 @@ namespace BotTest.Game.AI.Search
                     _idle.Reset();
                     var search = new Mcts(target.View, target.Tree, target.Start, target.RootState, null, Array.Empty<int>(),
                         target.Settings with { BudgetMs = 0, MaxIterations = int.MaxValue }, target.Evaluator, target.Brains)
-                    { MayChoose = target.MayChoose, Suggestions = target.Suggestions };
+                    {
+                        MayChoose = target.MayChoose, Suggestions = target.Suggestions,
+                        FromTurnStart = target.FromTurnStart, RootKey = target.RootKey, LiveRootKeys = target.LiveRootKeys,
+                    };
                     var outcome = search.Run(Interlocked.Increment(ref _seed), ct, ThreadPriority.BelowNormal);
                     // A board whose position can't be built: don't spin on it.
                     if (outcome.Iterations > 0 && outcome.Failures == outcome.Iterations && outcome.FirstFailure?.StartsWith("position") == true)

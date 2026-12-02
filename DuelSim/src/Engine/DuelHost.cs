@@ -56,6 +56,8 @@ internal sealed partial class DuelHost : IDisposable
     private (LocInfo Attacker, LocInfo? Target)? _attack;
     internal int AttackDeclarations { get; private set; }
     internal int ChainLinksStarted { get; private set; }
+    /// <summary>The chain's links so far (player, card), in order; empty when no chain is open or resolving.</summary>
+    internal List<(int Player, int Code)> OpenChain { get; } = new();
     internal bool IsDirectAttack => _attack is { Target: null };
 
     /// <summary>This turn's first battle damage from a direct attack: whether it took the defender to 0 (null: no direct hit yet). Gorz
@@ -509,6 +511,10 @@ internal sealed partial class DuelHost : IDisposable
                 Turn++;
                 _attackedThisTurn.Clear();
                 _summonedThisTurn.Clear();
+                // A turn built at the decision: the monsters that attacked before it (what rules read as "already attacked").
+                if (MidTurn is { } built && Turn == built.Turn)
+                    foreach (var state in built.CardStates.Where(state => state.AttacksDeclared > 0 && state.Location == Ocg.LocMZone))
+                        _attackedThisTurn.Add(((byte)state.Controller, (byte)state.Location, state.Sequence));
                 FirstDirectHitLethal = null;
                 PreviousTurnSummonedAndAttackedWithThreat = _summonedAndAttackedWithThreat;
                 _summonedAndAttackedWithThreat = false;
@@ -546,6 +552,7 @@ internal sealed partial class DuelHost : IDisposable
                 uint chainCount = r.U32();
                 _pendingChainEffects.Add((triggerController, code, triggerLocation));
                 _lastChainPlayer = triggerController;
+                OpenChain.Add((triggerController, code));
                 if (triggerController < 2 && _cards.Get(code)?.Text is { } wipeText &&
                     System.Text.RegularExpressions.Regex.IsMatch(wipeText, @"destroy all (Spells?|Spell(/| and )Trap)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     _wipeInChain[triggerController] = true;
@@ -599,6 +606,7 @@ internal sealed partial class DuelHost : IDisposable
                 return null;
             case Msg.ChainEnd:
                 _resolvingChainIndex = -1;
+                OpenChain.Clear();
                 if (_summonEffectChained)
                     _summonWindow = false;
                 _summonEffectChained = false;

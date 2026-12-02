@@ -116,8 +116,12 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>What the dead-time search grows: this view's root prompt, in this tree from this node.</summary>
-        private MctsSession.Target MakeTarget(DuelBotWrapper bot, SearchView view, MctsTree tree, MctsNode start, BotState rootState, string key, string label) => new()
+        private MctsSession.Target MakeTarget(DuelBotWrapper bot, SearchView view, MctsTree tree, MctsNode start, BotState rootState, string key, string label,
+            TurnReplay? atDecision = null, string? rootKey = null, IReadOnlyCollection<string>? rootOptions = null) => new()
         {
+            FromTurnStart = atDecision,
+            RootKey = atDecision == null ? null : rootKey,
+            LiveRootKeys = atDecision == null ? null : rootOptions,
             Key = key,
             Label = label,
             View = view,

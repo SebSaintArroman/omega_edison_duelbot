@@ -154,6 +154,18 @@ namespace BotTest.Game.AI.Brains
 
         private static bool IsTrap(int code) => code > 0 && SearchHost.Cards.Get(code) is { } r && (r.Type & 0x4) != 0;
 
+        /// <summary>A bigger attacker of theirs is still to come as Gorz is offered (SearchMoveRules.GorzWaits; set by the search).</summary>
+        public Func<bool>? GorzIsEarly { get; set; }
+
+        /// <summary>Gorz used on their turn while a bigger attack is still to come: LineRules.GorzTooEarlyCost.</summary>
+        public double OnGorz(int code, Action<string>? note)
+        {
+            if (!Is(code, Gorz) || GorzIsEarly?.Invoke() != true)
+                return 0;
+            note?.Invoke($"  (Gorz before their bigger attack: -{LineRules.GorzTooEarlyCost:0.#})");
+            return Charge("Gorz before their bigger attack", LineRules.GorzTooEarlyCost);
+        }
+
         /// <summary>Our chain answer on their turn: a trap fired in an eventless window (not their End Phase) costs LineRules.EarlyTrapCost.</summary>
         public double OnTheirTurnChain(SelectChainData chain, byte[] packet, bool eventless, bool attacking, Func<int, int, bool> doomed, int phase,
             Func<int>? ourFieldCards, Func<IEnumerable<int>>? ourHand, Action<string>? note)
@@ -162,6 +174,10 @@ namespace BotTest.Game.AI.Brains
                 return 0;
             int index = BitConverter.ToInt32(packet, 0);
             var cards = chain.SelectableCards ?? Array.Empty<OmegaBotWrapper.Struct.DynamicCard>();
+            // (Gorz first: a monster from the hand, not a trap.)
+            if (index >= 0 && index < cards.Length && cards[index].CurrentCoordinates.Controller == 0 &&
+                cards[index].CurrentCoordinates.Location == (byte)OmegaBotWrapper.Enum.CardLocation.Hand && Is(cards[index].ID, Gorz))
+                return OnGorz(cards[index].ID, note);
             if (index < 0 || index >= cards.Length || cards[index].CurrentCoordinates.Controller != 0 || !IsTrap(Canonical(cards[index].ID)))
                 return 0;
             // Return from the Different Dimension on their turn costs, unless it's about to be destroyed.

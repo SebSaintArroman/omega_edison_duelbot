@@ -44,7 +44,16 @@ namespace BotTest.Game.AI.Search
         /// <summary>Ours: banished when it leaves the field (Plaguespreader Zombie revived by its own effect): the rebuild re-applies it.</summary>
         bool BanishOnLeave = false,
         /// <summary>A Gladiator Beast a Gladiator Beast effect Special Summoned (its tag-out and the like need it): the rebuild restores the summon type.</summary>
-        bool GladiatorSummoned = false);
+        bool GladiatorSummoned = false,
+        /// <summary>Theirs: its once-per-turn Main Phase effect was used this turn (TurnReplay.UsedIgnitions), spent in a board built at the decision.</summary>
+        bool IgnitionUsed = false);
+
+    /// <summary>
+    /// An effect that resolved earlier this turn (a chain link of ours, from the answers we sent), to ghost-resolve onto a board built
+    /// at the decision: the card (official id), its effect (description, id*16+index; 0 = its only effect with an operation), its
+    /// targets (official ids, looked up where they are now), the player who activated it (0 us), and a label for reports.
+    /// </summary>
+    internal sealed record GhostLink(int Code, long Description, IReadOnlyList<int> Targets, int Player, string Label);
 
     /// <summary>
     /// Everything the bot knows at a decision (only what Omega shows it, plus its own deck list and the deck read), and
@@ -54,7 +63,7 @@ namespace BotTest.Game.AI.Search
     {
         internal readonly record struct BattleCard(int Code, int Zone);
         internal readonly record struct BattleAttack(int Player, BattleCard Attacker, BattleCard? Target);
-        public BattleAttack? AttackInProgress { get; init; }
+        public BattleAttack? AttackInProgress { get; set; }
         /// <summary>A face-down monster when the deck read can't name one: a plain 1200/1500 body (Beaver Warrior).</summary>
         public const int UnknownSetMonster = BeaverWarrior;
 
@@ -161,8 +170,23 @@ namespace BotTest.Game.AI.Search
         /// <summary>Turns skipped before the rebuilt turn (SearchPosition.SkipTurns): a replay from the start of a real turn.</summary>
         public int SkipTurns { get; set; }
 
+        /// <summary>
+        /// Built at the decision (2026-12-01, DuelSim/engine-patches/PLAN.md): the engine phase (Ocg.Phase*) the duel starts in, open,
+        /// on engine turn 1 + SkipTurns of <see cref="MidTurnPlayer"/>, with this board as it is now (nothing of the turn replayed). 0:
+        /// the old start, turn 1's Main Phase (or a replay from the turn's start). Needs the modified engine (OcgDuel.SupportsMidTurn).
+        /// </summary>
+        public uint MidTurnPhase { get; set; }
+        /// <summary>Whose turn it is in a mid-turn start (0 ours, 1 theirs).</summary>
+        public int MidTurnPlayer { get; set; }
+        /// <summary>Effects that resolved earlier this turn, before the board was taken, to ghost-resolve onto a mid-turn start (point 4).</summary>
+        public List<GhostLink> Ghosts { get; } = new();
+
         /// <summary>A blank (inert) card dealt as our next draw, after the deck cards we know are on top.</summary>
         public bool BlankNextDraw { get; set; }
+        /// <summary>Moves of ours (option keys) a rebuilt board offered and the real game doesn't: not possible this turn (TurnReplay.Forbid).</summary>
+        public List<string> Forbidden { get; } = new();
+        /// <summary>Effects of ours (option keys) the real game offers and a rebuilt board didn't: made available (TurnReplay.Adjust).</summary>
+        public List<string> Allowed { get; } = new();
 
         /// <summary>Their Extra Deck monsters we saw them use this turn (a replay from the turn's start summons them again).</summary>
         public List<int> EnemyKnownExtra { get; } = new();
@@ -225,7 +249,11 @@ namespace BotTest.Game.AI.Search
                 ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
                 LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected,
                 TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
+                MidTurnPhase = MidTurnPhase, MidTurnPlayer = MidTurnPlayer,
             };
+            v.Ghosts.AddRange(Ghosts);
+            v.Forbidden.AddRange(Forbidden);
+            v.Allowed.AddRange(Allowed);
             v.EnemyKnownExtra.AddRange(EnemyKnownExtra);
             v.EnemyDeckTop.AddRange(EnemyDeckTop);
             v.EnemyDeckKnown.AddRange(EnemyDeckKnown);
@@ -379,8 +407,20 @@ namespace BotTest.Game.AI.Search
             position.ColdWaveActive = ColdWaveActive;
             position.ForcedDraws.AddRange(ForcedDraws);
             position.RandomPicks.AddRange(RandomPicks);
+            position.Forbidden.AddRange(Forbidden);
+            position.Allowed.AddRange(Allowed);
             position.SkipTurns = SkipTurns;
             position.OnlyAttackerZone = OnlyAttackerZone;
+            if (MidTurnPhase != 0)
+            {
+                // Built at the decision: no turns are skipped, the duel starts in this turn (engine turn 1 + SkipTurns, as before).
+                position.MidTurnPhase = MidTurnPhase;
+                position.MidTurnPlayer = MidTurnPlayer;
+                position.StartTurn = 1 + SkipTurns;
+                position.SkipTurns = 0;
+                position.TurnPlayerNormalSummonUsed = MidTurnPlayer == 0 ? NormalSummonUsed : EnemyNormalSummonUsed;
+                position.Ghosts.AddRange(Ghosts);
+            }
 
             var placed = new Dictionary<(int, int, int), int>();
             var links = new List<(int Index, ViewCard Card, int Controller)>();
@@ -400,7 +440,8 @@ namespace BotTest.Game.AI.Search
                 // Owner = controller: the puzzle places a card on its owner's side, so a stolen monster (Goyo
                 // Guardian's, Brain Control's) would move back home. Lost: a stolen card destroyed in a line goes
                 // to the wrong GY.
-                p.Attacked = card.Attacked && controller == 0;
+                // (Built at the decision, theirs too: their turn isn't replayed, so their monsters that attacked must not attack again.)
+                p.Attacked = card.Attacked && (controller == 0 || MidTurnPhase != 0);
                 p.ThisTurn = card.ThisTurn && controller == 0;
                 p.NoAttack = card.NoAttack && controller == 0;
                 (p.BaseAttack, p.BaseDefense) = (card.BaseAttack, card.BaseDefense);
@@ -411,6 +452,7 @@ namespace BotTest.Game.AI.Search
                 p.BanishOnLeave = card.BanishOnLeave && location == SearchPosition.LocMZone;
                 p.GladiatorSummoned = card.GladiatorSummoned && location == SearchPosition.LocMZone;
                 p.UsedEffectMask = controller == 0 ? card.UsedEffectMask : 0;
+                p.IgnitionUsed = card.IgnitionUsed;
                 (p.FutureFusionCounter, p.FutureFusionCode) = (card.FutureFusionCounter, card.FutureFusionCode);
                 p.PositionLockEndPhases = card.PositionLockEnds > 0 ? Math.Max(0, card.PositionLockEnds - RealTurn + 1) : 0;
                 p.Proper = !card.Improper;

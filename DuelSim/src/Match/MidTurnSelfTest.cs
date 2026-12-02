@@ -1,0 +1,312 @@
+using DuelSim.Data;
+using DuelSim.Engine;
+using DuelSim.Native;
+
+namespace DuelSim.Match;
+
+/// <summary>
+/// DuelSim engine-selftest: checks the engine additions for building a board mid-turn (2026-12-01,
+/// DuelSim/engine-patches/duelsim-mid-turn.patch): OCG_StartDuelAt, OCG_DuelMoveCardSilent, OCG_DuelRemoveCardSilent.
+/// Each check prints PASS or FAIL; the exit code is the number of failures.
+/// </summary>
+internal static class MidTurnSelfTest
+{
+    private const int Gearframe = 42940404, Fortress = 5556499, Peacekeeper = 78349103, Mst = 5318639,
+        Laquari = 78868776, Bestiari = 41470137, RushRecklessly = 70046172, BookOfMoon = 14087893;
+    private const uint PhaseMain1 = Ocg.PhaseMain1, PhaseMain2 = Ocg.PhaseMain2;
+
+    public static int Run(SimPaths paths, Action<string> write)
+    {
+        var cards = CardStore.Load(paths.CardDbs);
+        var scripts = new ScriptStore(paths.Scripts, paths.CustomScripts);
+        int failures = 0;
+        void Check(string what, bool ok, string detail = "")
+        {
+            write($"{(ok ? "PASS" : "FAIL")}  {what}{(detail.Length > 0 ? "  (" + detail + ")" : "")}");
+            if (!ok)
+                failures++;
+        }
+
+        OcgDuel NewBoard()
+        {
+            var duel = OcgDuel.Create(cards, scripts, new ulong[] { 1, 2, 3, 4 }, Ocg.DuelModeEdison, startingHand: 0);
+            foreach (int code in new[] { Gearframe, Fortress, Peacekeeper, Mst })
+                duel.AddCard(0, code, Ocg.LocHand);
+            for (int i = 0; i < 10; i++)
+            {
+                duel.AddCard(0, Peacekeeper, Ocg.LocDeck);
+                duel.AddCard(1, Peacekeeper, Ocg.LocDeck);
+            }
+            duel.AddCard(1, Gearframe, Ocg.LocMZone, 2, Ocg.PosFaceUpAttack);
+            return duel;
+        }
+
+        // 1. Main Phase 1 of turn 3: player 0 is asked for a Main Phase action, with Normal Summons on offer.
+        using (var duel = NewBoard())
+        {
+            bool started = duel.StartAt(0, 3, PhaseMain1);
+            var (type, player, summonable) = FirstPrompt(duel);
+            Check("start at turn 3, Main Phase 1", started && type == Msg.SelectIdleCmd && player == 0,
+                $"prompt {type}, player {player}");
+            Check("Normal Summons offered when none used", summonable >= 2, $"{summonable} summonable");
+        }
+
+        // 2. The same with the Normal Summon already used: none offered.
+        using (var duel = NewBoard())
+        {
+            duel.StartAt(0, 3, PhaseMain1, normalSummonsUsed: 1);
+            var (type, _, summonable) = FirstPrompt(duel);
+            Check("no Normal Summon offered once it is used", type == Msg.SelectIdleCmd && summonable == 0, $"{summonable} summonable");
+        }
+
+        // 3. Main Phase 2 of turn 4, player 1's turn.
+        using (var duel = NewBoard())
+        {
+            bool started = duel.StartAt(1, 4, PhaseMain2);
+            var (type, player, _) = FirstPrompt(duel);
+            Check("start at turn 4, Main Phase 2, player 1", started && type == Msg.SelectIdleCmd && player == 1, $"prompt {type}, player {player}");
+        }
+
+        // 4. Every phase, at its start and open: the first prompt, the phases the engine announces, the hand counts.
+        const OcgDuel.PhaseEntry Open = OcgDuel.PhaseEntry.Open, Start = OcgDuel.PhaseEntry.Start, End = OcgDuel.PhaseEntry.End;
+        var cases = new (string Name, int Player, uint Phase, OcgDuel.PhaseEntry Entry, int BattleDone, uint After, byte Prompt, int PromptPlayer, int HandDelta, string Phases)[]
+        {
+            ("Draw Phase start (the draw still comes)", 0, Ocg.PhaseDraw, Start, 0, 0, Msg.SelectIdleCmd, 0, 1, "1,2,4"),
+            ("Draw Phase open (drawn already)", 0, Ocg.PhaseDraw, Open, 0, 0, Msg.SelectIdleCmd, 0, 0, "1,2,4"),
+            ("Draw Phase end", 0, Ocg.PhaseDraw, End, 0, 0, Msg.SelectIdleCmd, 0, 0, "1,2,4"),
+            ("Standby Phase start", 0, Ocg.PhaseStandby, Start, 0, 0, Msg.SelectIdleCmd, 0, 0, "2,4"),
+            ("Standby Phase open", 0, Ocg.PhaseStandby, Open, 0, 0, Msg.SelectIdleCmd, 0, 0, "2,4"),
+            ("Main Phase 1 start", 0, Ocg.PhaseMain1, Start, 0, 0, Msg.SelectIdleCmd, 0, 0, "4"),
+            ("Battle Phase start", 0, Ocg.PhaseBattleStart, Start, 0, 0, Msg.SelectBattleCmd, 0, 0, "8"),
+            ("Battle start step's end", 0, Ocg.PhaseBattleStart, End, 0, 0, Msg.SelectBattleCmd, 0, 0, ""),
+            ("Battle Step open", 0, Ocg.PhaseBattleStep, Open, 0, 0, Msg.SelectBattleCmd, 0, 0, "16"),
+            ("Battle Phase end, on to Main Phase 2", 0, Ocg.PhaseBattle, End, 1, Ocg.PhaseMain2, Msg.SelectIdleCmd, 0, 0, "256"),
+            ("Battle Phase end, on to the End Phase (Main Phase 2 announced and skipped, as in the engine)", 0, Ocg.PhaseBattle, End, 1, Ocg.PhaseEnd, Msg.SelectIdleCmd, 1, 0, "256,512,1,2,4"),
+            ("Main Phase 2 start (after a Battle Phase)", 0, Ocg.PhaseMain2, Start, 1, 0, Msg.SelectIdleCmd, 0, 0, "256"),
+            ("End Phase start (the turn passes)", 0, Ocg.PhaseEnd, Start, 1, 0, Msg.SelectIdleCmd, 1, 0, "512,1,2,4"),
+            ("End Phase open (the turn passes)", 0, Ocg.PhaseEnd, Open, 1, 0, Msg.SelectIdleCmd, 1, 0, "512,1,2,4"),
+        };
+        foreach (var c in cases)
+        {
+            using var duel = NewBoard();
+            uint hand = duel.QueryCount(0, Ocg.LocHand);
+            bool started = duel.StartAt(c.Player, 3, c.Phase, c.Entry, battlePhasesDone: c.BattleDone,
+                phaseAfterBattle: c.After == 0 ? Ocg.PhaseMain2 : c.After);
+            var (type, player, _, phases) = FirstPromptWithPhases(duel);
+            int delta = (int)duel.QueryCount(0, Ocg.LocHand) - (int)hand;
+            string seen = string.Join(",", phases);
+            Check(c.Name, started && type == c.Prompt && player == c.PromptPlayer && delta == c.HandDelta && seen == c.Phases,
+                $"prompt {type} for player {player}, hand {(delta >= 0 ? "+" : "")}{delta}, phases {seen}");
+        }
+
+        // 5. Silent moves: hand -> graveyard, graveyard -> hand, removal; no message, counts follow.
+        using (var duel = NewBoard())
+        {
+            duel.StartAt(0, 3, PhaseMain1);
+            FirstPrompt(duel);
+            uint hand = duel.QueryCount(0, Ocg.LocHand), grave = duel.QueryCount(0, Ocg.LocGrave);
+            bool moved = duel.MoveSilently(0, Ocg.LocHand, 1, 0, Ocg.LocGrave, 0, Ocg.PosFaceUp);
+            Check("silent move hand -> graveyard", moved && duel.QueryCount(0, Ocg.LocHand) == hand - 1 && duel.QueryCount(0, Ocg.LocGrave) == grave + 1,
+                $"hand {hand}->{duel.QueryCount(0, Ocg.LocHand)}, grave {grave}->{duel.QueryCount(0, Ocg.LocGrave)}");
+            var inGrave = duel.QueryLocationCodes(0, Ocg.LocGrave);
+            Check("the moved card is the one asked for", inGrave.Count == 1 && inGrave[0] == Fortress,
+                string.Join(",", inGrave));
+            bool back = duel.MoveSilently(0, Ocg.LocGrave, 0, 0, Ocg.LocHand, 0, Ocg.PosFaceDown);
+            Check("silent move graveyard -> hand", back && duel.QueryCount(0, Ocg.LocHand) == hand && duel.QueryCount(0, Ocg.LocGrave) == grave);
+            uint deck = duel.QueryCount(1, Ocg.LocDeck);
+            bool removed = duel.RemoveSilently(1, Ocg.LocDeck, 0);
+            Check("silent removal from the deck", removed && duel.QueryCount(1, Ocg.LocDeck) == deck - 1);
+            bool toField = duel.MoveSilently(0, Ocg.LocHand, 0, 0, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            var field = duel.QueryLocationCodes(0, Ocg.LocMZone);
+            Check("silent move hand -> monster zone", toField && field.Count > 0 && field[0] != null, string.Join(",", field));
+            bool occupied = duel.MoveSilently(0, Ocg.LocHand, 0, 0, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            Check("an occupied zone is refused", !occupied);
+            // The duel still runs after the edits: the engine answers a pass to the End Phase without errors.
+            duel.SetResponse(BitConverter.GetBytes(7)); // IdleCmd: to the End Phase
+            var (type, _, _) = FirstPrompt(duel);
+            Check("the duel goes on after silent edits", type != 0, $"next prompt {type}");
+        }
+
+        // 6. A card's state from earlier in the turn: Gladiator Beast Laquari battled a monster (now in the graveyard), so at
+        // the end of the Battle Phase its tag-out is offered; without that battle it isn't. Its "summoned by a Gladiator
+        // Beast" flag (set from Lua) makes its ATK 2100. Its arrival turn reads back through Lua.
+        OcgDuel GladiatorBoard(bool battled)
+        {
+            var duel = OcgDuel.Create(cards, scripts, new ulong[] { 1, 2, 3, 4 }, Ocg.DuelModeEdison, startingHand: 0);
+            duel.AddCard(0, Laquari, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            for (int i = 0; i < 5; i++)
+            {
+                duel.AddCard(0, Bestiari, Ocg.LocDeck);
+                duel.AddCard(1, Peacekeeper, Ocg.LocDeck);
+            }
+            duel.AddCard(1, Peacekeeper, Ocg.LocGrave, 0, Ocg.PosFaceUp);
+            duel.SetCardTurnState(0, Ocg.LocMZone, 0, arrivalTurn: 3, attacksDeclared: battled ? 1 : 0);
+            if (battled)
+                duel.AddCardBattle(0, Ocg.LocMZone, 0, 1, Ocg.LocGrave, 0, OcgDuel.BattleKind.All);
+            return duel;
+        }
+        using (var duel = GladiatorBoard(battled: true))
+        {
+            bool turnId = duel.LoadScriptText("check-turnid.lua", "assert(Duel.GetFieldCard(0,LOCATION_MZONE,0):GetTurnID()==3)");
+            Check("arrival turn reads back through Lua (GetTurnID)", turnId);
+            bool battledGroup = duel.LoadScriptText("check-battled.lua", "assert(Duel.GetFieldCard(0,LOCATION_MZONE,0):GetBattledGroupCount()==1)");
+            Check("battle record reads back through Lua (GetBattledGroupCount)", battledGroup);
+            bool atk = duel.LoadScriptText("check-flag.lua",
+                "local c=Duel.GetFieldCard(0,LOCATION_MZONE,0) c:RegisterFlagEffect(78868776,RESET_EVENT+RESETS_STANDARD,0,1) assert(c:GetAttack()==2100)");
+            Check("flag from Lua applies Laquari's 2100 ATK", atk);
+            duel.StartAt(0, 3, Ocg.PhaseBattle, OcgDuel.PhaseEntry.End, battlePhasesDone: 1);
+            var (type, player) = FirstAnyPrompt(duel);
+            Check("battled Laquari: its end-of-Battle-Phase tag-out is offered", (type == Msg.SelectEffectYn || type == Msg.SelectChain) && player == 0,
+                $"prompt {type} for player {player}");
+        }
+        using (var duel = GladiatorBoard(battled: false))
+        {
+            duel.StartAt(0, 3, Ocg.PhaseBattle, OcgDuel.PhaseEntry.End, battlePhasesDone: 1);
+            var (type, player) = FirstAnyPrompt(duel);
+            Check("Laquari that didn't battle: no tag-out, straight to Main Phase 2", type == Msg.SelectIdleCmd && player == 0,
+                $"prompt {type} for player {player}");
+        }
+
+        // 7. Ghost resolution. Rush Recklessly (in the graveyard: resolved earlier this turn) on Laquari: +700 ATK lands and
+        // lasts the turn, then ends with the End Phase. Mystical Space Typhoon on their set card: the destruction is
+        // suppressed (the board is already in its after-state), the set card stays.
+        using (var duel = OcgDuel.Create(cards, scripts, new ulong[] { 1, 2, 3, 4 }, Ocg.DuelModeEdison, startingHand: 0))
+        {
+            duel.AddCard(0, Laquari, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            duel.AddCard(0, RushRecklessly, Ocg.LocGrave, 0, Ocg.PosFaceUp);
+            duel.AddCard(0, Mst, Ocg.LocGrave, 0, Ocg.PosFaceUp);
+            duel.AddCard(1, BookOfMoon, Ocg.LocSZone, 0, Ocg.PosFaceDown);
+            for (int i = 0; i < 5; i++)
+            {
+                duel.AddCard(0, Peacekeeper, Ocg.LocDeck);
+                duel.AddCard(1, Peacekeeper, Ocg.LocDeck);
+            }
+            duel.LoadScriptText("base-atk.lua", "duelsim_base=Duel.GetFieldCard(0,LOCATION_MZONE,0):GetAttack()");
+            bool rush = duel.GhostResolve(0, Ocg.LocGrave, 0, 0, 0, new[] { (0, Ocg.LocMZone, 0u) });
+            bool mst = duel.GhostResolve(0, Ocg.LocGrave, 1, 0, 0, new[] { (1, Ocg.LocSZone, 0u) });
+            Check("ghost resolutions queued (effect and targets found)", rush && mst);
+            duel.StartAt(0, 3, Ocg.PhaseMain1);
+            // (The ghosts run their target functions too: their target prompts are answered with the first card.)
+            var (type, player) = FirstAnyPrompt(duel);
+            for (int round = 0; round < 10 && type == Msg.SelectCard; round++)
+            {
+                duel.SetResponse(Responses.Cards(new[] { 0 }));
+                (type, player) = FirstAnyPrompt(duel);
+            }
+            Check("the duel runs on after ghost resolutions", type == Msg.SelectIdleCmd && player == 0, $"prompt {type} for player {player}");
+            bool plus700 = duel.LoadScriptText("check-rush.lua", "assert(Duel.GetFieldCard(0,LOCATION_MZONE,0):GetAttack()==duelsim_base+700)");
+            Check("Rush Recklessly's +700 ATK landed on Laquari", plus700);
+            Check("MST's destruction was suppressed: their set card stays", duel.QueryCount(1, Ocg.LocSZone) == 1 && duel.QueryCount(1, Ocg.LocGrave) == 0,
+                $"their spell/trap zone {duel.QueryCount(1, Ocg.LocSZone)}, graveyard {duel.QueryCount(1, Ocg.LocGrave)}");
+            Check("the ghost cards stayed where they were", duel.QueryCount(0, Ocg.LocGrave) == 2, $"our graveyard {duel.QueryCount(0, Ocg.LocGrave)}");
+            duel.SetResponse(BitConverter.GetBytes(7)); // to the End Phase: the turn passes
+            FirstPrompt(duel);
+            bool reset = duel.LoadScriptText("check-reset.lua", "assert(Duel.GetFieldCard(0,LOCATION_MZONE,0):GetAttack()==duelsim_base)");
+            Check("the +700 ended with the End Phase (its reset was registered too)", reset);
+        }
+
+        // 8. Ghost resolution runs the activation too (cost and target, 2026-12-02): Gearframe's union equip registers its once-per-turn
+        // flag in its target function. Ghosted onto Machina Fortress, the flag is there and Gearframe stays where it is (the equip is
+        // suppressed); its target prompt is answered.
+        using (var duel = OcgDuel.Create(cards, scripts, new ulong[] { 1, 2, 3, 4 }, Ocg.DuelModeEdison, startingHand: 0))
+        {
+            duel.AddCard(0, Gearframe, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            duel.AddCard(0, Fortress, Ocg.LocMZone, 1, Ocg.PosFaceUpAttack);
+            for (int i = 0; i < 5; i++)
+            {
+                duel.AddCard(0, Peacekeeper, Ocg.LocDeck);
+                duel.AddCard(1, Peacekeeper, Ocg.LocDeck);
+            }
+            bool queued = duel.GhostResolve(0, Ocg.LocMZone, 0, 1068, 0, new[] { (0, Ocg.LocMZone, 1u) });
+            duel.StartAt(0, 3, Ocg.PhaseMain1);
+            int answered = 0;
+            byte type = 0;
+            for (int round = 0; round < 10; round++)
+            {
+                (type, _) = FirstAnyPrompt(duel);
+                if (type != Msg.SelectCard)
+                    break;
+                duel.SetResponse(Responses.Cards(new[] { 0 }));
+                answered++;
+            }
+            Check("ghost of Gearframe's union equip queued, its target prompt answered", queued && answered >= 1 && type == Msg.SelectIdleCmd,
+                $"queued {queued}, {answered} target prompt(s), then prompt {type}");
+            bool flag = duel.LoadScriptText("check-union.lua", $"assert(Duel.GetFieldCard(0,LOCATION_MZONE,0):GetFlagEffect({Gearframe})==1)");
+            Check("its target function's once-per-turn flag registered", flag);
+            Check("the equip itself suppressed: Gearframe still in its monster zone", duel.QueryCount(0, Ocg.LocMZone) == 2,
+                $"our monster zones {duel.QueryCount(0, Ocg.LocMZone)}");
+        }
+
+        write(failures == 0 ? "all engine checks passed" : $"{failures} engine check(s) failed");
+        return failures;
+    }
+
+    /// <summary>Processes until the engine asks anything at all (chain windows included): (message type, player).</summary>
+    private static (byte Type, int Player) FirstAnyPrompt(OcgDuel duel)
+    {
+        for (int round = 0; round < 50; round++)
+        {
+            int status = duel.Process();
+            var buffer = duel.GetMessages();
+            int at = 0;
+            while (at + 4 <= buffer.Length)
+            {
+                int length = BitConverter.ToInt32(buffer, at);
+                if (length <= 0 || at + 4 + length > buffer.Length)
+                    break;
+                byte type = buffer[at + 4];
+                if (type is Msg.SelectIdleCmd or Msg.SelectBattleCmd or Msg.SelectChain or Msg.SelectCard or Msg.SelectEffectYn
+                    or Msg.SelectYesNo or Msg.SelectPlace or Msg.SelectPosition or Msg.SelectOption)
+                    return (type, buffer[at + 5]);
+                at += 4 + length;
+            }
+            if (status == OcgApi.StatusEnd)
+                break;
+        }
+        return (0, -1);
+    }
+
+    private static (byte Type, int Player, int Summonable) FirstPrompt(OcgDuel duel)
+    {
+        var (type, player, summonable, _) = FirstPromptWithPhases(duel);
+        return (type, player, summonable);
+    }
+
+    /// <summary>Processes until the engine asks something other than a chain window (chain windows are passed): (message
+    /// type, player, summonable count for an idle command, the phases announced on the way).</summary>
+    private static (byte Type, int Player, int Summonable, List<int> Phases) FirstPromptWithPhases(OcgDuel duel)
+    {
+        var phases = new List<int>();
+        for (int round = 0; round < 50; round++)
+        {
+            int status = duel.Process();
+            var buffer = duel.GetMessages();
+            int at = 0;
+            while (at + 4 <= buffer.Length)
+            {
+                int length = BitConverter.ToInt32(buffer, at);
+                if (length <= 0 || at + 4 + length > buffer.Length)
+                    break;
+                byte type = buffer[at + 4];
+                if (type == Msg.NewPhase)
+                    phases.Add(BitConverter.ToUInt16(buffer, at + 5));
+                if (type == Msg.SelectChain)
+                {
+                    duel.SetResponse(BitConverter.GetBytes(-1)); // don't chain
+                    break;
+                }
+                if (type is Msg.SelectIdleCmd or Msg.SelectBattleCmd or Msg.SelectChain or Msg.SelectCard or Msg.SelectEffectYn
+                    or Msg.SelectYesNo or Msg.SelectPlace or Msg.SelectPosition or Msg.SelectOption)
+                {
+                    int player = buffer[at + 5];
+                    int summonable = type == Msg.SelectIdleCmd ? BitConverter.ToInt32(buffer, at + 6) : 0;
+                    return (type, player, summonable, phases);
+                }
+                at += 4 + length;
+            }
+            if (status == OcgApi.StatusEnd)
+                break;
+        }
+        return (0, -1, 0, phases);
+    }
+}

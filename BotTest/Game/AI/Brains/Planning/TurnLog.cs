@@ -666,12 +666,13 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         /// <param name="checkBudgetMs">The rule gate's check (RuleGate): one run of this many ms, no stopping loop, no log of the replay.</param>
         private async Task<SearchOutcome?> TurnStartSearchAsync(DuelBotWrapper bot, BotState rootState, List<string> options, string brainKey, CancellationToken ct,
-            int? checkBudgetMs = null)
+            int? checkBudgetMs = null, bool onlyAtDecision = false)
         {
             if (!SearchHost.Available || _turnStart is not { BeforeDraw: true } start || start.Turn != _currentHeader.CurrentTurn || _ownTurnParity < 0 ||
                 _checkpoints.Count == 0 || _checkpoints[^1].Answer != null || !Mcts.SameKind(_checkpoints[^1].State, rootState))
             {
-                FlagReplayIssue(bot, $"search: REPLAY MISS: no turn-start replay for this {rootState} (no snapshot from before the draw, or this prompt isn't recorded); the brain answers");
+                if (!onlyAtDecision)
+                    FlagReplayIssue(bot, $"search: REPLAY MISS: no turn-start replay for this {rootState} (no snapshot from before the draw, or this prompt isn't recorded); the brain answers");
                 return null;
             }
             bool ours = start.Turn % 2 == _ownTurnParity;
@@ -680,14 +681,20 @@ namespace BotTest.Game.AI.Brains
             replay.Start.BlankNextDraw = !ours;
             var now = _checkpoints[^1].View;
             string rootKey = DecisionKey.Of(rootState, now, options);
-            if (checkBudgetMs == null)
+            string dealt = replay.DescribeStart();
+            // The board built at the decision itself (only the chain or attack in progress replayed); none reaches it: from the turn's start.
+            var found = await AtDecisionAsync(bot, rootState, options, rootKey, checkpoints, start.View, ours, quiet: checkBudgetMs != null);
+            if (found != null)
+                replay = found;
+            else if (onlyAtDecision)
+                return null;
+            else if (checkBudgetMs == null)
                 bot.LogNote($"search: from the turn's start: replaying {checkpoints.Count - 1} prompt(s) of ours this turn to this {rootState}, " +
                         $"lines to the end of {(ours ? "their next turn" : "our next turn (our draw a blank card)")}");
             // The turn's tree, reused while nothing new came out: the cards the replay deals are the same as when
             // the tree was built, so its earlier lines through this decision still hold; the search continues from
             // this decision's node. Something new (their card revealed, our deck's card seen): a fresh tree, as the
             // old lines played on other guesses.
-            string dealt = replay.DescribeStart();
             MctsTree tree;
             MctsNode root;
             // The tree's board keys do not distinguish attack-response windows on the same field.
@@ -752,7 +759,7 @@ namespace BotTest.Game.AI.Brains
             }
             if (misses > 0)
             {
-                string missNote = $"search: REPLAY MISS: {misses} line(s) didn't reach this {rootState} from the turn's start (first: {firstMiss})" +
+                string missNote = $"search: REPLAY MISS: {misses} line(s) didn't reach this {rootState} {(found != null ? "from the board built at it" : "from the turn's start")} (first: {firstMiss})" +
                                   (outcome is not { Root.Count: > 0 } ? "; no line reached it, the brain answers" : "");
                 string? saved = SaveReplayDump(bot, missNote, start, ours, checkpoints, rootState, rootKey, options);
                 FlagReplayIssue(bot, missNote + (saved != null ? $" [replay saved: {saved}]" : ""));
@@ -895,6 +902,15 @@ namespace BotTest.Game.AI.Brains
                     Deck = bot.DeckName ?? "", Log = log, Decision = decision, Note = note, Turn = turn, Ours = IsOwnTurn(_currentHeader),
                     RootState = rootState, RootKey = midChain.TargetKey, Options = options.ToList(), MidChain = midChain,
                 };
+                // The turn's checkpoints too (this window the last, unanswered): replay-check builds the board at the decision from them
+                // (TurnReplay.AtDecision), as for any searched decision.
+                if (_turnStart is { } start && start.Turn == turn && _checkpoints.Count > 0 && _checkpoints[^1].Answer == null)
+                {
+                    var full = ReplayDump.Make(dump.Deck, log, decision, note, start.View, dump.Ours, turn, _checkpoints.Select(c => c.ToReplay()).ToList(),
+                        !dump.Ours, rootState, midChain.TargetKey, options);
+                    dump.Start = full.Start;
+                    dump.Checkpoints = full.Checkpoints;
+                }
                 return ReplayDump.Save(Path.Combine(DuelLogOptions.Directory, "replays"),
                     $"{Path.GetFileNameWithoutExtension(log ?? "live")}_{decision:000}_midchain.json", dump);
             }

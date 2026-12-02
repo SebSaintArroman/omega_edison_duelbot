@@ -158,6 +158,7 @@ public sealed class MatchRunner
 
         int duelSeed = unchecked(options.Seed + number);
         using var host = new DuelHost(_cards, _scripts, first.List, second.List, duelSeed);
+        BotTest.Game.AI.Search.ReplayDump.RealChain = () => host.OpenChain.ToArray();
         var sync = new object();
         host.Event += line => { lock (sync) transcript.WriteLine(line); };
         host.Warning += line =>

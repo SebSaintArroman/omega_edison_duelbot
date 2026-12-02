@@ -106,6 +106,101 @@ internal sealed class OcgDuel : IDisposable
 
     public void Start() => OcgApi.OCG_StartDuel(_handle);
 
+    private static readonly Lazy<bool> MidTurnExports = new(() =>
+    {
+        try
+        {
+            Version(); // loads ocgcore
+            if (!NativeLibrary.TryLoad("ocgcore", typeof(OcgDuel).Assembly, null, out var lib))
+                return false;
+            return new[] { "OCG_StartDuelAt", "OCG_DuelMoveCardSilent", "OCG_DuelRemoveCardSilent", "OCG_DuelSetCardTurnState",
+                           "OCG_DuelAddCardBattle", "OCG_DuelGhostResolve" }.All(name => NativeLibrary.TryGetExport(lib, name, out _));
+        }
+        catch
+        {
+            return false;
+        }
+    });
+
+    /// <summary>The loaded ocgcore.dll is our modified engine (engine-patches/duelsim-mid-turn.patch): StartAt, the silent edits,
+    /// the turn state and ghost resolution are there. The shipped, unmodified DLL: false (calling them would throw).</summary>
+    public static bool SupportsMidTurn => MidTurnExports.Value;
+
+    /// <summary>Where in its phase a duel started with StartAt begins.</summary>
+    public enum PhaseEntry : byte
+    {
+        /// <summary>The phase is open: its start events already happened.</summary>
+        Open = 0,
+        /// <summary>At the phase's start: its start events (and the Draw Phase's draw) still to come.</summary>
+        Start = 1,
+        /// <summary>At the phase's end: its end-of-phase triggers and chain windows first (Gladiator Beasts at the end of the
+        /// Battle Phase).</summary>
+        End = 2,
+    }
+
+    /// <summary>Instead of Start: the duel begins inside turn <paramref name="turn"/> of <paramref name="turnPlayer"/>, in
+    /// <paramref name="phase"/> (Ocg.Phase*: any phase but the Damage Step) at <paramref name="entry"/>, with the board as
+    /// placed. <paramref name="phaseAfterBattle"/>: where an ending Battle Phase goes (Main Phase 2 or the End Phase). False
+    /// when unsupported.</summary>
+    public bool StartAt(int turnPlayer, int turn, uint phase, PhaseEntry entry = PhaseEntry.Open, int normalSummonsUsed = 0,
+        int battlePhasesDone = 0, uint phaseAfterBattle = Ocg.PhaseMain2) =>
+        OcgApi.OCG_StartDuelAt(_handle, (byte)turnPlayer, (uint)turn, phase, (byte)entry,
+            (uint)normalSummonsUsed, (uint)battlePhasesDone, phaseAfterBattle) != 0;
+
+    /// <summary>Moves a card with no game action (no event, trigger, message or shuffle). False when there is no such card
+    /// or the target zone is unusable.</summary>
+    public bool MoveSilently(int controller, uint location, uint sequence, int toController, uint toLocation, uint toSequence, uint toPosition) =>
+        OcgApi.OCG_DuelMoveCardSilent(_handle, (byte)controller, location, sequence, (byte)toController, toLocation, toSequence, toPosition) != 0;
+
+    /// <summary>A card's state from earlier in this turn: the turn it arrived where it is (Card.GetTurnID; 0 = unknown) and
+    /// its attack declarations. Statuses and flags are set from Lua (Card.SetStatus, Card.RegisterFlagEffect).</summary>
+    public bool SetCardTurnState(int controller, uint location, uint sequence, int arrivalTurn, int attacksDeclared = 0) =>
+        OcgApi.OCG_DuelSetCardTurnState(_handle, (byte)controller, location, sequence, (uint)arrivalTurn, (uint)attacksDeclared) != 0;
+
+    /// <summary>What a card's battles this turn were. Kind bits: 1 attack declared, 2 attacked, 4 battled (both sides).</summary>
+    [Flags]
+    public enum BattleKind : uint { Declared = 1, Attacked = 2, Battled = 4, All = 7 }
+
+    /// <summary>Records a battle of this turn: the card at (controller, location, sequence) against another card
+    /// (<paramref name="otherLocation"/> 0 = a direct attack).</summary>
+    public bool AddCardBattle(int controller, uint location, uint sequence, int otherController, uint otherLocation, uint otherSequence, BattleKind kind) =>
+        OcgApi.OCG_DuelAddCardBattle(_handle, (byte)controller, location, sequence, (byte)otherController, otherLocation, otherSequence, (uint)kind) != 0;
+
+    /// <summary>
+    /// Ghost resolution: the effect (by description, aux.Stringid code; 0 = the card's only effect with an operation) of the
+    /// card at (controller, location, sequence) resolves again for <paramref name="player"/> with every game action
+    /// suppressed (the board is already in its after-state), so what it registers (lingering effects, flags) lands on the
+    /// board. Targets are where they are now. Queued: runs at the next Process, before a following StartAt's turn.
+    /// </summary>
+    public bool GhostResolve(int controller, uint location, uint sequence, long description, int player,
+        IReadOnlyList<(int Controller, uint Location, uint Sequence)> targets, int targetParam = 0)
+    {
+        var flat = new uint[targets.Count * 3];
+        for (int i = 0; i < targets.Count; i++)
+        {
+            flat[i * 3] = (uint)targets[i].Controller;
+            flat[i * 3 + 1] = targets[i].Location;
+            flat[i * 3 + 2] = targets[i].Sequence;
+        }
+        return OcgApi.OCG_DuelGhostResolve(_handle, (byte)controller, location, sequence, (ulong)description, (byte)player,
+            flat, (uint)targets.Count, targetParam) != 0;
+    }
+
+    /// <summary>Takes a card out of the duel with no game action.</summary>
+    public bool RemoveSilently(int controller, uint location, uint sequence) =>
+        OcgApi.OCG_DuelRemoveCardSilent(_handle, (byte)controller, location, sequence) != 0;
+
+    /// <summary>An empty field with these cards made ahead (dealt by the next puzzle's Debug.AddCard), and the whole duel saved: Restore goes
+    /// back to it. Bytes saved, 0 = the engine can't.</summary>
+    public long PoolAndSave(uint[] codes, ulong flags)
+    {
+        OcgApi.OCG_DuelsimPool(_handle, codes, (uint)codes.Length, flags);
+        return (long)OcgApi.OCG_DuelsimSave(_handle);
+    }
+
+    /// <summary>Back to the saved duel, with a new random seed (nothing saved: only the seed).</summary>
+    public long Restore(ulong[] seed) => (long)OcgApi.OCG_DuelsimRestore(_handle, seed);
+
     public int Process() => OcgApi.OCG_DuelProcess(_handle);
 
     public byte[] GetMessages()

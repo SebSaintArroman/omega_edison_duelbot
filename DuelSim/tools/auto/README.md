@@ -11,7 +11,7 @@ Paste into any PowerShell window (it moves to the repo and allows the script for
 cd C:\Users\Seb\Documents\GitHub\omega_edison_duelbot; powershell -ExecutionPolicy Bypass -File .\Start-AutoLoop.ps1
 ```
 
-(add options at the end, e.g. `... .\Start-AutoLoop.ps1 -Cycles 3 -Stages 6 -Duels 2 -Parallel 3`; from Git Bash: `DuelSim/tools/auto/autoloop.sh 3 6 2 3`).
+(add options at the end, e.g. `... .\Start-AutoLoop.ps1 -Cycles 3 -Stages 6 -Duels 2 -Parallel 1`; from Git Bash: `DuelSim/tools/auto/autoloop.sh 3 6 2 1`).
 
 That's all. It handles:
 
@@ -23,7 +23,7 @@ That's all. It handles:
 3. **Permissions:** sessions run with `--permission-mode auto`. If the summary says sessions got stuck on blocked
    commands, run with `PERM_MODE=acceptEdits` (plus allow rules) or `PERM_MODE=bypassPermissions` (your risk), from Git Bash.
 
-Arguments, all optional: cycles (default 3), fix sessions per cycle (6), duels per pairing (2), pairings at a time (3).
+Arguments, all optional: cycles (default 3), fix sessions per cycle (6), duels per pairing (2), pairings at a time (1: keep it there, parallel duels starve each other's search and the bot plays worse than live).
 
 Optional settings (Git Bash), put in front of the command:
 
@@ -31,7 +31,16 @@ Optional settings (Git Bash), put in front of the command:
 2. `MODEL=...` model for the sessions (default: Claude Code's).
 3. `BUDGET_USD=...` spending cap per session.
 4. `SMALL=3` a cycle stops fixing when every cause group has fewer dumps than this.
-5. `RR_DIR=DuelSim/out/rr-...` reuse an existing round-robin folder for the first cycle instead of running a new one.
+5. `RR_DIR=DuelSim/out/rr-...` (or `-RrDir ...` in PowerShell) reuse an existing round-robin folder for the first cycle instead of running a new one.
+
+## Watching it
+
+1. The terminal shows what the loop is doing in plain English, plus a live line during round robins (pairings done,
+   and the duel and turn each one is on).
+2. The same lines go to `DuelSim/out/auto/autoloop.log`: duel results, check results, and each fix's plan (the problem,
+   why it happens, the change) written before the fix is tested. Nothing waits for you; it's there to follow along.
+   To watch it from another window: `Get-Content DuelSim\out\auto\autoloop.log -Wait -Tail 20`.
+3. The technical side (folders, exe paths, raw status lines) goes to `DuelSim/out/auto/details.log`.
 
 ## Stop
 

@@ -36,6 +36,17 @@ namespace BotTest.Game.AI.Search
         /// <summary>The engine turn the real turn is played on.</summary>
         public int RebuiltTurn => 1 + Start.SkipTurns;
 
+        /// <summary>
+        /// Built at a decision (AtDecision), not at the turn's start: the board is the view at checkpoint <see cref="StartedAt"/> of the turn
+        /// (Checkpoints are the turn's from there on, the root last), started inside the turn by the modified engine. Only those checkpoints
+        /// are replayed: the current chain, the attack or event that opened the root's window.
+        /// </summary>
+        public bool BuiltAtDecision => Start.MidTurnPhase != 0;
+        /// <summary>A board built at a decision: the index, in the turn's checkpoints, of the one it was built at; -1 otherwise.</summary>
+        public int StartedAt { get; private set; } = -1;
+        /// <summary>A board built at a decision: how many of the turn's checkpoints came before it.</summary>
+        public int TurnCheckpoints { get; private set; }
+
         public bool DeckBeforeGraveForReturn { get; }
 
         /// <summary>
@@ -179,13 +190,14 @@ namespace BotTest.Game.AI.Search
         /// Monsters they set that stayed unknown are plain set bodies in their hand. Our own draw is the card our hand really gained.
         /// </summary>
         public static TurnReplay Prepare(SearchView snapshot, bool ours, int realTurn, IReadOnlyList<ReplayCheckpoint> checkpoints,
-            IReadOnlyList<string>? rootOptions = null)
+            IReadOnlyList<string>? rootOptions = null, bool atDecision = false)
         {
             // Every id the real game showed is playable before dealing: a card is dealt under the id it showed (an Omega
             // pre-errata id plays its own script) only once it's registered. Registered after the deal, the same turn dealt
             // the official card or the Omega one depending on what earlier searches had seen (Rescue Cat, Prisma: 2026-11-30).
             SearchHost.Register(snapshot.AllKnownIds().Concat(checkpoints.SelectMany(c => c.View.AllKnownIds())));
-            var v = snapshot.AtTurnStart();
+            // (Built at a decision: the board as it is then, this turn's state and all; no draw of the turn to come.)
+            var v = atDecision ? snapshot.Clone() : snapshot.AtTurnStart();
             // Their deck as we guess it by the last checkpoint, when the guess changed during the turn (2026-12-01: a Blackwing list
             // guessed at the turn's start, Gladiator Beasts once Rescue Cat's recruits showed; Test Tiger then had no Gladiator Beast
             // in the line's deck to summon). Most of the two lists differing: the later read wins.
@@ -243,7 +255,7 @@ namespace BotTest.Game.AI.Search
             // so look past passes while our hand still has no newly identified card.
             int drawn = 0;
             ReplayCheckpoint? drawCheckpoint = null;
-            if (ours)
+            if (ours && !atDecision)
             {
                 for (int i = 0; i < checkpoints.Count; i++)
                 {
@@ -275,7 +287,7 @@ namespace BotTest.Game.AI.Search
                         break;
                 }
             }
-            if (ours && drawn == 0 && checkpoints.LastOrDefault() is { State: BotState.SelectChain, Phase: (int)DuelPhase.Draw } &&
+            if (ours && !atDecision && drawn == 0 && checkpoints.LastOrDefault() is { State: BotState.SelectChain, Phase: (int)DuelPhase.Draw } &&
                 rootOptions?.Any(option => SearchActions.DecisionOptionKey(option) == "chain:0@hand") == true &&
                 v.OwnDeck.Where(id => (SearchHost.Type(id) & (int)CardType.QuickPlay) != 0).Distinct().Take(2).ToList() is [var quickPlay])
             {
@@ -417,7 +429,7 @@ namespace BotTest.Game.AI.Search
             var setSpellZones = snapshot.EnemySpells.Where(s => s.Code <= 0).Select(s => s.Sequence).ToHashSet();
             int faceDownBefore = snapshot.EnemyMonsters.Count(m => m.Code <= 0 || !FaceUp(m.Position));
             int setSpellsBefore = snapshot.EnemySpells.Count(s => s.Code <= 0 || !FaceUp(s.Position));
-            int theirHandBefore = snapshot.EnemyHandCount + (ours ? 0 : 1); // their turn: their draw
+            int theirHandBefore = snapshot.EnemyHandCount + (ours || atDecision ? 0 : 1); // their turn: their draw (not at a decision: drawn already)
             var fromHand = new List<int>(); // their cards that came from the hand or a draw / search, in order
             var milled = new List<int>();   // their cards that went from the deck to the graveyard (Ryko's mill), in order
             int kingSearches = 0;
@@ -696,7 +708,7 @@ namespace BotTest.Game.AI.Search
             }
             if (milled.Count > 0)
             {
-                int afterDraw = ours ? 0 : 1;
+                int afterDraw = ours || atDecision ? 0 : 1;
                 if (later.Count < afterDraw)
                     later.Add(SearchView.InertCard);
                 // (Below the cards their draw effects drew first: stand-ins where those draws aren't known.)
@@ -717,6 +729,523 @@ namespace BotTest.Game.AI.Search
                 v.EnemyKnownHand.Add(SearchView.UnknownSetMonster);
             return new TurnReplay(v, ours, checkpoints);
         }
+
+        /// <summary>
+        /// The search's board built at a decision (2026-12-01, DuelSim/engine-patches/PLAN.md) instead of at the turn's start: the view at
+        /// checkpoint <paramref name="from"/> of the turn (<paramref name="turn"/>: every checkpoint so far, the root last) as it is, this
+        /// turn's state included, started inside the turn in that checkpoint's phase; only the checkpoints from there on are replayed. The
+        /// effects our earlier answers resolved this turn are ghost-resolved onto it (point 4). Needs the modified engine
+        /// (OcgDuel.SupportsMidTurn); <see cref="StartCandidates"/> says which checkpoints can be a start.
+        /// </summary>
+        public static TurnReplay AtDecision(IReadOnlyList<ReplayCheckpoint> turn, int from, bool ours, int realTurn, IReadOnlyList<string>? rootOptions = null,
+            SearchView? turnStart = null, AttackUndo undoAttack = AttackUndo.None, int undoSummon = 0)
+        {
+            var at = turn[from];
+            var board = at.View.Clone();
+            string? undone = null;
+            if (undoAttack != AttackUndo.None && (undone = UndoAttack(board, turnStart, undoAttack)) == null)
+                throw new InvalidOperationException("no attack in progress to undo");
+            if (undoSummon > 0 && (undone = UndoSummon(board, undoSummon)) == null)
+                throw new InvalidOperationException("no summon to undo");
+            var root = turn[^1].View;
+            // An attack under way on this board (declared before it, not at a battle command): replayed, so its attacker may attack again.
+            // (Omega keeps naming the last attacker to the end of the Battle Phase: a start after that attack ended misses, and the probe
+            // goes on to an earlier one.)
+            if (at.State != BotState.SelectBattleCmd && board.AttackInProgress is { } a)
+            {
+                var side = a.Player == 0 ? board.OwnMonsters : board.EnemyMonsters;
+                int i = side.FindIndex(m => m.Sequence == a.Attacker.Zone);
+                if (i >= 0)
+                    side[i] = side[i] with { Attacked = false };
+            }
+            // Our monsters the decision itself lets attack (a battle command offering their attack) can still attack, whatever the view's
+            // flag says (2026-12-01: a multi-attacker's extra attacks come from its summon, which a rebuild can't know).
+            if (turn[^1].State == BotState.SelectBattleCmd && rootOptions != null)
+            {
+                // (As many of a card as offered beyond its copies that haven't attacked: two Gearframes, one attacked, one attack offered.)
+                var offered = Count(rootOptions.Where(o => o.StartsWith("attack:", StringComparison.Ordinal)).Select(SearchActions.KeyCardId));
+                foreach (var m in board.OwnMonsters.Where(m => m is { Attacked: false, Code: > 0 }))
+                    offered[Canon(m.Code)] = offered.GetValueOrDefault(Canon(m.Code)) - 1;
+                for (int i = 0; i < board.OwnMonsters.Count; i++)
+                    if (board.OwnMonsters[i] is { Attacked: true, Code: > 0 } m && offered.GetValueOrDefault(Canon(m.Code)) > 0)
+                    {
+                        offered[Canon(m.Code)]--;
+                        board.OwnMonsters[i] = m with { Attacked = false };
+                    }
+            }
+            // Our Normal Summon / Set answered earlier this turn: used (the view's flag can lag: 2026-12-01, a Tribute Summon of Thestalos
+            // read as unused at the next Main Phase prompt).
+            if (ours && turn.Take(from).Any(cp => cp is { State: BotState.SelectIdleCmd, Answer.Key: var k } &&
+                    (k.StartsWith($"{(int)MainAction.Summon}:", StringComparison.Ordinal) || k.StartsWith($"{(int)MainAction.SetMonster}:", StringComparison.Ordinal))))
+                board.NormalSummonUsed = true;
+            if (rootOptions != null)
+                AllowOffered(board, from == turn.Count - 1 ? turn[^1].State : BotState.SelectChain, rootOptions, marks: from == turn.Count - 1);
+            var tail = turn.Skip(from).ToList();
+            // Our attack under way on this board: the battle command that declared it is replayed first (its attacker attacks again).
+            if (at.State != BotState.SelectBattleCmd && board.AttackInProgress is { Player: 0 } ours0)
+                for (int k = from - 1; k >= 0; k--)
+                    if (turn[k] is { State: BotState.SelectBattleCmd, Answer.Key: var attack } && attack.StartsWith("attack:", StringComparison.Ordinal))
+                    {
+                        if (SearchActions.KeyCardId(attack) == Canon(ours0.Attacker.Code))
+                            tail.Insert(0, turn[k]);
+                        break;
+                    }
+            var replay = Prepare(board, ours, realTurn, tail, rootOptions, atDecision: true);
+            var v = replay.Start;
+            v.MidTurnPhase = EnginePhase(at);
+            v.MidTurnPlayer = ours ? 0 : 1;
+            v.DrawsAtStart = 0;
+            // What the real turn did so far, as of the decision (the line's penalties and rules read it): the root's.
+            v.Record = root.Record;
+            v.ActivatedThisTurn.Clear();
+            v.ActivatedThisTurn.AddRange(root.ActivatedThisTurn);
+            v.LylaEffectUsed = root.LylaEffectUsed;
+            v.Ghosts.Clear();
+            v.Ghosts.AddRange(GhostLinks(turn, from));
+            // The once-per-turn effects our answers used this turn, on our cards still on the field: spent (the view's mask can lag, as the
+            // Normal Summon flag: 2026-12-01, Gearframe's union effect offered again in Main Phase 2).
+            foreach (var ghost in v.Ghosts.Where(g => g.Player == 0 && g.Description >= 16))
+                foreach (var side in new[] { v.OwnMonsters, v.OwnSpells })
+                {
+                    int slot = side.FindIndex(c => c.Code > 0 && Canon(c.Code) == ghost.Code);
+                    if (slot >= 0)
+                        side[slot] = side[slot] with { UsedEffectMask = side[slot].UsedEffectMask | 1 << (int)(ghost.Description & 15) };
+                }
+            // (Not the ones the decision offers: AllowOffered.)
+            if (from == turn.Count - 1 && rootOptions != null)
+                AllowOffered(v, turn[^1].State, rootOptions, marks: true);
+            // Their once-per-turn effects used earlier this turn, as far as the windows show.
+            foreach (int code in ours ? new HashSet<int>() : UsedIgnitions(turn, from))
+                foreach (var side in new[] { v.EnemyMonsters, v.EnemySpells })
+                    for (int i = 0; i < side.Count; i++)
+                        if (side[i].Code > 0 && Canon(side[i].Code) == code)
+                            side[i] = side[i] with { IgnitionUsed = true };
+            // Their spells/traps dealt into their hand that the replayed checkpoints show them activating: probed (CorrectHiddenCards).
+            var graveAtStart = Count(board.EnemyGrave);
+            foreach (int id in v.EnemyKnownHand.Distinct())
+                if (id > 0 && (SearchHost.Type(Canon(id)) & 0x6) != 0 && (SearchHost.Type(Canon(id)) & 0x1) == 0 &&
+                    tail.Any(cp => cp.View.EnemySpells.Any(s => s.Code > 0 && FaceUp(s.Position) && Canon(s.Code) == Canon(id)) ||
+                                   Count(cp.View.EnemyGrave).GetValueOrDefault(Canon(id)) > graveAtStart.GetValueOrDefault(Canon(id))))
+                    replay.TheirActivations.Add(id);
+            replay.StartedAt = from;
+            replay.TurnCheckpoints = turn.Count;
+            replay.UndoneAttack = undone;
+            replay.UndoneTargetZone = undone != null && undoSummon == 0 ? board.AttackInProgress?.Target?.Zone ?? -1 : -1;
+            replay.UndoneAttacker = undone != null && undoSummon == 0 ? board.AttackInProgress?.Attacker : null;
+            return replay;
+        }
+
+        /// <summary>A board built at a decision: their spells/traps in their hand at the start that the replayed checkpoints show them activating
+        /// (face-up in a spell/trap zone, or newly in their graveyard), by the id they were dealt as.</summary>
+        public List<int> TheirActivations { get; } = new();
+
+        /// <summary>Hidden cards corrected for this build (CorrectHiddenCards), for reports.</summary>
+        public List<string> Corrections { get; } = new();
+
+        private const int MaxCorrectionCandidates = 300;
+
+        /// <summary>
+        /// Point 3, hidden-card correction (2026-12-02): a card of theirs the replay must activate whose activation can't find what it needs
+        /// in the deck we dealt them (their Reinforcement of the Army with no Warrior in the guessed deck). An engine probe on the built board
+        /// runs the card's own activation check (its target function, chk 0); when it fails, candidate cards (their possible lists' main-deck
+        /// cards, the most played first) go into their deck one at a time until it passes, and the first that does is kept as a card known to
+        /// be in their deck. Generic: the card's own script decides what qualifies. Needs the modified engine (silent removal).
+        /// </summary>
+        public void CorrectHiddenCards(int seed)
+        {
+            if (!BuiltAtDecision || TheirActivations.Count == 0 || !DuelSim.Engine.OcgDuel.SupportsMidTurn)
+                return;
+            var pool = Brains.OpponentDeckPredictor.MainDeckPool().Where(SearchHost.Knows).Take(MaxCorrectionCandidates).ToList();
+            SearchHost.Register(pool);
+            using var engine = new PuzzleEngine(SearchHost.Cards, SearchHost.Scripts, seed);
+            foreach (int code in TheirActivations.Distinct())
+            {
+                var position = Start.Determinize(new Random(seed));
+                using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+                if (host == null)
+                {
+                    Corrections.Add($"{OmegaBotWrapper.Logging.CardNames.Get(code)}: probe board rejected ({error})");
+                    return;
+                }
+                int canon = Canon(code);
+                if (Environment.GetEnvironmentVariable("DUELSIM_PROBE_TRACE") == "1")
+                    Console.Error.WriteLine($"probe: {code} {OmegaBotWrapper.Logging.CardNames.Get(code)}");
+                // The engine's own activation check (Effect.IsActivatable: the effect set up as the activating one, then its condition, cost
+                // and target; the hand / turn-player rule neglected, since the duel hasn't started). Calling the target function raw crashed the
+                // engine (MST's IsExistingTarget reads the activating effect).
+                string passes = $"local tc=Duel.GetMatchingGroup(function(c) return c:GetCode()=={code} or c:IsCode({canon}) end,1,LOCATION_HAND,0,nil):GetFirst() " +
+                                "assert(tc) local te=tc:GetActivateEffect() assert(te and te:IsActivatable(1,true))";
+                // Passes as dealt: nothing to correct.
+                if (host.LuaCheck(passes))
+                    continue;
+                int found = 0;
+                foreach (int candidate in pool)
+                {
+                    host.AddDeckCard(1, candidate);
+                    if (host.LuaCheck(passes))
+                    {
+                        found = candidate;
+                        break;
+                    }
+                    if (!host.RemoveDeckTop(1))
+                        break;
+                }
+                if (found > 0)
+                {
+                    Start.EnemyDeckKnown.Add(found);
+                    Corrections.Add($"{OmegaBotWrapper.Logging.CardNames.Get(code)} needed {OmegaBotWrapper.Logging.CardNames.Get(found)} in their deck");
+                }
+                else
+                    Corrections.Add($"{OmegaBotWrapper.Logging.CardNames.Get(code)}: no card of their lists lets it activate");
+                engine.Discard(); // the probe's added cards aren't for the lines
+            }
+        }
+
+        /// <summary>A board built at a decision with its attack in progress undone (UndoAttack): what was undone, for reports; null otherwise.</summary>
+        public string? UndoneAttack { get; private set; }
+        /// <summary>The attacker of the undone attack (their attack: the guide declares it again first).</summary>
+        public SearchView.BattleCard? UndoneAttacker { get; private set; }
+        /// <summary>The zone of the undone attack's restored target, or -1.</summary>
+        public int UndoneTargetZone { get; private set; } = -1;
+
+        /// <summary>How an attack in progress is undone: its target restored (a monster that was on the field as the turn began), or as a
+        /// direct attack (only its damage back). Omega names no target once it has left, so either can be right: both are probed.</summary>
+        public enum AttackUndo { None, RestoreTarget, Direct }
+
+        /// <summary>
+        /// Their monsters a checkpoint's window may answer the summon of (their turn, a chain window, no attack in progress): face-up on their
+        /// side and not there as the turn began (2026-12-02: their Normal Summon's Torrential Tribute window, with no checkpoint of ours before
+        /// the summon). Each is a start variant: that summon undone (UndoSummon), the guide summons it again.
+        /// </summary>
+        public static List<int> SummonUndos(ReplayCheckpoint cp, SearchView? turnStart, bool ours)
+        {
+            if (ours || turnStart == null || cp.State != BotState.SelectChain || cp.View.AttackInProgress != null && IsBattle(cp.Phase))
+                return new();
+            var before = turnStart.EnemyMonsters.Where(m => m.Code > 0).Select(m => (Canon(m.Code), m.Sequence)).ToHashSet();
+            return cp.View.EnemyMonsters.Where(m => m.Code > 0 && FaceUp(m.Position) && !Token(Canon(m.Code)) && !before.Contains((Canon(m.Code), m.Sequence)))
+                .Select(m => m.Code).Distinct().ToList();
+        }
+
+        /// <summary>Their summon of this monster undone: back to their hand (an Extra Deck monster to their Extra Deck), their Normal Summon
+        /// free again. Null: no such monster.</summary>
+        private static string? UndoSummon(SearchView board, int code)
+        {
+            int at = board.EnemyMonsters.FindIndex(m => m.Code == code && FaceUp(m.Position));
+            if (at < 0)
+                return null;
+            board.EnemyMonsters.RemoveAt(at);
+            if (ExtraDeckMonster(Canon(code)))
+                board.EnemyKnownExtra.Add(code);
+            else
+            {
+                board.EnemyKnownHand.Add(code);
+                board.EnemyHandCount++;
+                board.EnemyNormalSummonUsed = false;
+            }
+            return $"summon of {OmegaBotWrapper.Logging.CardNames.Get(code)} undone";
+        }
+
+        /// <summary>The ways a checkpoint's attack in progress can be undone (AtDecision's undoAttack), the target restored first.</summary>
+        public static List<AttackUndo> AttackUndos(ReplayCheckpoint cp, SearchView? turnStart) =>
+            cp.State == BotState.SelectBattleCmd || cp.View.AttackInProgress == null ? new()
+                : new[] { AttackUndo.RestoreTarget, AttackUndo.Direct }.Where(u => UndoAttack(cp.View.Clone(), turnStart, u) != null).ToList();
+
+        /// <summary>
+        /// The attack in progress on this board undone, so the replay plays it out again (2026-12-02: their attack's damage, or the destruction
+        /// of our monster, already on the board at every checkpoint of ours, while the decision is a trigger of that battle: Gorz, Dupe Frog).
+        /// A defending monster that was on the field as the turn began, in the graveyard now and its zone empty, goes back to its zone (the
+        /// attack's target); the defender gets back the damage the attack dealt (the attacker's ATK when direct, the difference against a
+        /// restored attack-position monster). Null: nothing to undo.
+        /// </summary>
+        private static string? UndoAttack(SearchView board, SearchView? turnStart, AttackUndo how)
+        {
+            if (board.AttackInProgress is not { } attack)
+                return null;
+            var attackers = attack.Player == 0 ? board.OwnMonsters : board.EnemyMonsters;
+            var defenders = attack.Player == 0 ? board.EnemyMonsters : board.OwnMonsters;
+            var grave = attack.Player == 0 ? board.EnemyGrave : board.OwnGrave;
+            var attacker = attackers.FirstOrDefault(m => m.Sequence == attack.Attacker.Zone && m.Code > 0 && Canon(m.Code) == Canon(attack.Attacker.Code));
+            if (attacker == null)
+                return null;
+            int atk = attacker.Attack >= 0 ? attacker.Attack : SearchHost.Available ? SearchHost.Cards.Get(Canon(attacker.Code))?.Attack ?? 0 : 0;
+            ViewCard? restored = null;
+            if (how == AttackUndo.RestoreTarget && attack.Target == null && turnStart != null)
+                foreach (var m in attack.Player == 0 ? turnStart.EnemyMonsters : turnStart.OwnMonsters)
+                {
+                    if (m.Code <= 0 || defenders.Any(d => d.Sequence == m.Sequence))
+                        continue;
+                    int at = grave.FindLastIndex(id => Canon(id) == Canon(m.Code));
+                    if (at < 0)
+                        continue;
+                    grave.RemoveAt(at);
+                    restored = m with { Attacked = false, ThisTurn = false, Battled = false };
+                    defenders.Add(restored);
+                    board.AttackInProgress = attack with { Target = new SearchView.BattleCard(m.Code, m.Sequence) };
+                    break;
+                }
+            int damage = restored == null ? (attack.Target == null ? atk : 0)
+                : (restored.Position & 0x1) != 0 ? Math.Max(0, atk - (restored.Attack >= 0 ? restored.Attack : SearchHost.Cards.Get(Canon(restored.Code))?.Attack ?? 0)) : 0;
+            int defender = attack.Player == 0 ? 1 : 0;
+            board.LifePoints[defender] += damage;
+            if (restored == null && (damage == 0 || how == AttackUndo.RestoreTarget))
+                return null;
+            return $"attack of {OmegaBotWrapper.Logging.CardNames.Get(attack.Attacker.Code)} undone" +
+                   (restored != null ? $", {OmegaBotWrapper.Logging.CardNames.Get(restored.Code)} back in zone {restored.Sequence}" : "") +
+                   (damage > 0 ? $", {damage} damage back" : "");
+        }
+
+        /// <summary>
+        /// What the real decision offers is allowed on its built board (user, 2026-12-02: when the real game allows an option the simulation
+        /// doesn't, the simulation is adjusted): our marks that would rule out a position change, a Normal Summon or Set, or a field effect on
+        /// offer are cleared. (Attacks: above, by how many copies are offered.)
+        /// </summary>
+        private static void AllowOffered(SearchView board, BotState state, IReadOnlyList<string> offered, bool marks)
+        {
+            // A set card that can be activated wasn't set this turn; a field effect on offer isn't used.
+            foreach (string key in offered.Where(o => (o.StartsWith("chain:", StringComparison.Ordinal) || o.StartsWith("bact:", StringComparison.Ordinal)) &&
+                                                      (o.Contains("@0.4.") || o.Contains("@0.8."))))
+            {
+                int code = SearchActions.KeyCardId(key);
+                long desc = DescInKey.Match(key) is { Success: true } d && long.TryParse(d.Groups[1].Value, out long parsed) ? parsed : 0;
+                for (int i = 0; i < board.OwnSpells.Count; i++)
+                    if (board.OwnSpells[i].Code > 0 && Canon(board.OwnSpells[i].Code) == code && !FaceUp(board.OwnSpells[i].Position) && key.Contains($"@0.8.{board.OwnSpells[i].Sequence}"))
+                        board.OwnSpells[i] = board.OwnSpells[i] with { ThisTurn = false };
+                if (desc >= 16 && marks) // (an earlier start: the set cards only; the rest may change on the way)
+                    foreach (var side in new[] { board.OwnMonsters, board.OwnSpells })
+                        for (int i = 0; i < side.Count; i++)
+                            if (side[i].Code > 0 && Canon(side[i].Code) == code)
+                                side[i] = side[i] with { UsedEffectMask = side[i].UsedEffectMask & ~(1 << (int)(desc & 15)) };
+            }
+            if (state != BotState.SelectIdleCmd)
+                return;
+            string summon = $"{(int)MainAction.Summon}:", set = $"{(int)MainAction.SetMonster}:", repos = $"{(int)MainAction.Repos}:", activate = $"{(int)MainAction.Activate}:";
+            if (offered.Any(o => o.StartsWith(summon, StringComparison.Ordinal) || o.StartsWith(set, StringComparison.Ordinal)))
+                board.NormalSummonUsed = false;
+            // As many position changes of a card as offered beyond its copies nothing rules out.
+            var changes = Count(offered.Where(o => o.StartsWith(repos, StringComparison.Ordinal)).Select(SearchActions.KeyCardId));
+            static bool Free(ViewCard m) => m is { Attacked: false, ThisTurn: false, PositionLockEnds: 0 };
+            foreach (var m in board.OwnMonsters.Where(m => m.Code > 0 && Free(m)))
+                changes[Canon(m.Code)] = changes.GetValueOrDefault(Canon(m.Code)) - 1;
+            for (int i = 0; i < board.OwnMonsters.Count; i++)
+                if (board.OwnMonsters[i] is { Code: > 0 } m && !Free(m) && changes.GetValueOrDefault(Canon(m.Code)) > 0)
+                {
+                    changes[Canon(m.Code)]--;
+                    board.OwnMonsters[i] = m with { Attacked = false, ThisTurn = false, PositionLockEnds = 0 };
+                }
+            foreach (string key in offered.Where(o => o.StartsWith(activate, StringComparison.Ordinal) && (o.Contains("@0.4.") || o.Contains("@0.8."))))
+                if (DescInKey.Match(key) is { Success: true } m && long.TryParse(m.Groups[1].Value, out long desc) && desc >= 16)
+                    foreach (var side in new[] { board.OwnMonsters, board.OwnSpells })
+                        for (int i = 0; i < side.Count; i++)
+                            if (side[i].Code > 0 && Canon(side[i].Code) == SearchActions.KeyCardId(key))
+                                side[i] = side[i] with { UsedEffectMask = side[i].UsedEffectMask & ~(1 << (int)(desc & 15)) };
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex IgnitionOncePerTurnText = new(
+            @"once per turn(?!, (during either|when|if))[^.]{0,40}?(you can|:)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// Their cards whose once-per-turn effect was used before checkpoint <paramref name="before"/> of their turn. Omega doesn't show their
+        /// chain links: a chain window of ours in their Main Phase on an unchanged board was opened by an effect that shows nothing, and when one
+        /// face-up card of theirs alone has a once-per-turn effect it's that one (Gale's halving, its target chained to: 2026-12-02, used a
+        /// second time in the rebuilt turn).
+        /// </summary>
+        internal static HashSet<int> UsedIgnitions(IReadOnlyList<ReplayCheckpoint> turn, int before)
+        {
+            var used = new HashSet<int>();
+            for (int i = 1; i < before && i < turn.Count; i++)
+            {
+                if (turn[i] is not { State: BotState.SelectChain } window || turn[i - 1] is not { State: BotState.SelectChain, Answer.Key: "pass" } previous ||
+                    window.Phase != previous.Phase || window.Phase is not ((int)DuelPhase.Main1 or (int)DuelPhase.Main2) || !SearchHost.Available ||
+                    Key(BotState.SelectChain, window.View) != Key(BotState.SelectChain, previous.View))
+                    continue;
+                var could = window.View.EnemyMonsters.Concat(window.View.EnemySpells).Where(c => c.Code > 0 && FaceUp(c.Position)).Select(c => Canon(c.Code)).Distinct()
+                    .Where(code => SearchHost.Cards.Get(code)?.Text is { } text && IgnitionOncePerTurnText.IsMatch(text)).ToList();
+                if (could.Count == 1)
+                    used.Add(could[0]);
+            }
+            return used;
+        }
+
+        /// <summary>
+        /// The latest start whose lines reach the decision (StartCandidates; per start the board as it is, then its attack in progress undone,
+        /// then each summon of theirs undone), as live and replay-check both choose it. <paramref name="probe"/> plays a few lines and says how
+        /// many reached the decision and why the others didn't. Null: none (Tried says why).
+        /// </summary>
+        public static (TurnReplay? Replay, List<string> Tried, int Candidates) FindStart(IReadOnlyList<ReplayCheckpoint> turn, SearchView turnStart, bool ours, int realTurn,
+            IReadOnlyList<string>? options, bool blankNextDraw, int maxBack, Func<TurnReplay, ProbeResult> probe)
+        {
+            var tried = new List<string>();
+            var candidates = StartCandidates(turn, maxBack);
+            // A chain window no start reaches with its exact answers: again, its board adjusted to what the real game offers.
+            foreach (bool tolerant in turn[^1].State == BotState.SelectChain ? new[] { false, true } : new[] { false })
+            foreach (int from in candidates)
+            {
+                var variants = AttackUndos(turn[from], turnStart).Prepend(AttackUndo.None).Select(u => (Attack: u, Summon: 0))
+                    .Concat(SummonUndos(turn[from], turnStart, ours).Select(code => (Attack: AttackUndo.None, Summon: code)));
+                foreach (var (undo, summon) in variants)
+                {
+                    var replay = AtDecision(turn, from, ours, realTurn, options, turnStart, undo, summon);
+                    replay.Start.BlankNextDraw = blankNextDraw;
+                    replay.Tolerant = tolerant;
+                    replay.CorrectHiddenCards(from + 1);
+                    var (reached, why) = ProbeAndAdjust(replay, options, probe);
+                    if (reached > 0)
+                        return (replay, tried, candidates.Count);
+                    tried.Add($"checkpoint {from + 1}/{turn.Count} ({turn[from].State}, phase 0x{turn[from].Phase:x}" +
+                              $"{(undo != AttackUndo.None ? $", attack undone ({undo})" : "")}{(summon > 0 ? $", summon of {summon} undone" : "")}{(tolerant ? ", options adjusted" : "")}): {why}");
+                }
+            }
+            return (null, tried, candidates.Count);
+        }
+
+        /// <summary>A start's probe: the lines that reached the decision (why the others didn't), the moves it offered that the real game doesn't
+        /// (Extras) and those it lacks (Lacks).</summary>
+        public sealed record ProbeResult(int Reached, string Why, IReadOnlyCollection<string> Extras, IReadOnlyCollection<string> Lacks);
+
+        /// <summary>The decision counts as reached on its board whatever its chain answers, which are then adjusted (FindStart's second pass).</summary>
+        public bool Tolerant { get; private set; }
+
+        /// <summary>Plays the probe lines and adjusts the board to the real decision's moves, up to three times: what it lacks is allowed, what it
+        /// has beyond them is taken out. A chain window must end up with every real answer.</summary>
+        public static (int Reached, string Why) ProbeAndAdjust(TurnReplay replay, IReadOnlyList<string>? options, Func<TurnReplay, ProbeResult> probe)
+        {
+            var result = probe(replay);
+            for (int round = 0; round < 3 && result.Reached > 0 && options != null && result.Extras.Count + result.Lacks.Count > 0; round++)
+            {
+                int before = replay.Start.Forbidden.Count + replay.Start.Allowed.Count;
+                bool summonUsed = replay.Start.NormalSummonUsed;
+                replay.Forbid(result.Extras, options);
+                foreach (string key in result.Lacks)
+                    if ((key.StartsWith("chain:", StringComparison.Ordinal) || key.StartsWith("bact:", StringComparison.Ordinal) ||
+                         key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal)) && !replay.Start.Allowed.Contains(key))
+                    {
+                        replay.Start.Allowed.Add(key);
+                        replay.LetIn.Add(key);
+                    }
+                if (replay.Start.Forbidden.Count + replay.Start.Allowed.Count == before && replay.Start.NormalSummonUsed == summonUsed)
+                    break; // nothing more to adjust: extras are still never answers of the decision itself
+                result = probe(replay);
+            }
+            if (result.Reached > 0 && replay.Checkpoints[^1].State == BotState.SelectChain && result.Lacks.Count > 0)
+                return (0, $"the window lacks {string.Join(", ", result.Lacks)}");
+            return (result.Reached, result.Why);
+        }
+
+        /// <summary>What was made available on the rebuilt board because the real game offers it, for reports.</summary>
+        public List<string> LetIn { get; } = new();
+
+        /// <summary>What was taken off the rebuilt board because the real game doesn't offer it, for reports.</summary>
+        public List<string> TakenOut { get; } = new();
+
+        /// <summary>
+        /// Moves the rebuilt decision offers and the real one doesn't (user, 2026-12-02: fix the simulation without that being possible and plan
+        /// again): no Normal Summon or Set on offer at all while the board has one = it's used; any other is ruled out for the turn. (An
+        /// effect in the Battle Phase isn't: its moment may come later in it.)
+        /// </summary>
+        private void Forbid(IReadOnlyCollection<string> extras, IReadOnlyList<string> options)
+        {
+            static bool Summons(string key) => key.StartsWith($"{(int)MainAction.Summon}:", StringComparison.Ordinal) ||
+                                               key.StartsWith($"{(int)MainAction.SetMonster}:", StringComparison.Ordinal);
+            bool used = !options.Any(Summons) && Start.MidTurnPlayer == 0 && extras.Any(Summons) && Checkpoints[^1].State == BotState.SelectIdleCmd;
+            foreach (string key in extras)
+            {
+                string loose = SearchActions.LooseKey(key);
+                if (used && !Start.NormalSummonUsed && Summons(key))
+                {
+                    TakenOut.Add("the Normal Summon");
+                    continue;
+                }
+                if (key.StartsWith("bact:", StringComparison.Ordinal) || key.StartsWith("chain:", StringComparison.Ordinal) || key is "end" or "pass" || Start.Forbidden.Any(f => SearchActions.LooseKey(f) == loose))
+                    continue;
+                Start.Forbidden.Add(key);
+                TakenOut.Add(key);
+            }
+            if (used)
+                Start.NormalSummonUsed = true;
+        }
+
+        /// <summary>The checkpoints a board can be built at, latest first (the root itself first), at most <paramref name="max"/>: those in a phase
+        /// the engine can start in, with no chain open on the board (NotAStart).</summary>
+        public static List<int> StartCandidates(IReadOnlyList<ReplayCheckpoint> turn, int max = 8)
+        {
+            var found = new List<int>();
+            for (int j = turn.Count - 1; j >= 0 && found.Count < max; j--)
+                if (EnginePhase(turn[j]) != 0 && NotAStart(turn[j]) == null)
+                    found.Add(j);
+            return found;
+        }
+
+        /// <summary>Why a checkpoint's board can't be a start, or null: a chain is open on it (their link reported, or a Normal or Quick-Play
+        /// Spell, a Normal or Counter Trap face-up in a spell/trap zone: such a card is there only while it's on a chain).</summary>
+        public static string? NotAStart(ReplayCheckpoint cp)
+        {
+            if (cp.ChainCard > 0)
+                return $"their {OmegaBotWrapper.Logging.CardNames.Get(cp.ChainCard)} is on a chain";
+            foreach (var s in cp.View.OwnSpells.Concat(cp.View.EnemySpells))
+                if (s.Code > 0 && FaceUp(s.Position) && SearchHost.Type(Canon(s.Code)) is var type && (type & 0x6) != 0 && (type & 0x1) == 0 &&
+                    (type & (0x20000 | 0x40000 | 0x80000 | 0x1000000)) == 0)
+                    return $"{OmegaBotWrapper.Logging.CardNames.Get(s.Code)} is face-up on a chain";
+            return null;
+        }
+
+        /// <summary>The engine phase a checkpoint's board starts in (open): its own; Omega's Battle Phase (any step) as the Battle Step. 0: none.</summary>
+        public static uint EnginePhase(ReplayCheckpoint cp) => cp.Phase switch
+        {
+            (int)DuelPhase.Draw => 0x01,
+            (int)DuelPhase.Standby => 0x02,
+            (int)DuelPhase.Main1 => 0x04,
+            (int)DuelPhase.Main2 => 0x100,
+            (int)DuelPhase.End => 0x200,
+            _ when IsBattle(cp.Phase) || cp.Phase is (int)DuelPhase.Damage or (int)DuelPhase.DamageCal => 0x10,
+            _ => 0,
+        };
+
+        private static readonly System.Text.RegularExpressions.Regex DescInKey = new(@":(\d+)$");
+        private static readonly System.Text.RegularExpressions.Regex FieldPick = new(@"^(\d+)@\d+\.(4|8)\.\d+$");
+
+        /// <summary>
+        /// Our chain links that resolved before checkpoint <paramref name="before"/> (the answers that activated a card: a chain answer, a
+        /// Main Phase activation), each with its effect (the answer's description) and its targets (the field cards our picks right after
+        /// it took). Their links aren't known: Omega doesn't say which card a chain link of theirs is, nor its effect.
+        /// </summary>
+        public static List<GhostLink> GhostLinks(IReadOnlyList<ReplayCheckpoint> turn, int before)
+        {
+            var links = new List<GhostLink>();
+            for (int i = 0; i < before && i < turn.Count; i++)
+            {
+                if (turn[i].Answer is not { Key: var key } ||
+                    !(key.StartsWith("chain:", StringComparison.Ordinal) || key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal)))
+                    continue;
+                int code = SearchActions.KeyCardId(key);
+                if (code <= 0)
+                    continue;
+                long desc = DescInKey.Match(key) is { Success: true } m && long.TryParse(m.Groups[1].Value, out long d) ? d : 0;
+                var targets = new List<int>();
+                for (int k = i + 1; k < before; k++)
+                {
+                    if (turn[k].State is BotState.SelectPlace or BotState.SelectPosition or BotState.SelectDisfield)
+                        continue;
+                    if (turn[k].Answer is not { Key: var pick } || !pick.StartsWith("pick:", StringComparison.Ordinal))
+                        break;
+                    foreach (var part in pick[5..].Split('+'))
+                        if (FieldPick.Match(part) is { Success: true } p && int.TryParse(p.Groups[1].Value, out int target))
+                            targets.Add(Canon(target));
+                }
+                links.Add(new GhostLink(code, desc, targets, 0, $"{OmegaBotWrapper.Logging.CardNames.Get(code)} ({key})"));
+            }
+            return links;
+        }
+
+        /// <summary>Where the board was built, for reports: at the decision, or n checkpoints before it.</summary>
+        public string DescribeBuild() =>
+            !BuiltAtDecision ? DescribeStart()
+            : (StartedAt == TurnCheckpoints - 1 ? "built at the decision" : $"built {TurnCheckpoints - 1 - StartedAt} checkpoint(s) before the decision") +
+              $" (checkpoint {StartedAt + 1} of {TurnCheckpoints}, {Checkpoints[0].State} in phase 0x{Checkpoints[0].Phase:x}; engine phase 0x{Start.MidTurnPhase:x}" +
+              $"{(Start.Ghosts.Count > 0 ? $"; ghosts: {string.Join(", ", Start.Ghosts.Select(g => g.Label))}" : "")}" +
+              $"{(Corrections.Count > 0 ? $"; hidden cards: {string.Join(", ", Corrections)}" : "")}" +
+              $"{(TakenOut.Count > 0 ? $"; not possible in the real game, taken out: {string.Join(", ", TakenOut.Distinct())}" : "")}" +
+              $"{(LetIn.Count > 0 ? $"; possible in the real game, allowed: {string.Join(", ", LetIn.Distinct())}" : "")}" +
+              $"{(UndoneAttack != null ? $"; {UndoneAttack}" : "")})";
 
         /// <summary>One line: rebuild, replay to the last checkpoint. The engine duel is dropped after it (the line stops mid-turn).</summary>
         public ReplayRun Play(PuzzleEngine engine, Random rng)
@@ -814,8 +1343,29 @@ namespace BotTest.Game.AI.Search
                 var activeAttack = CurrentAttack(host);
                 if (activeAttack != null)
                     _lastAttack = activeAttack;
+                // Their declared attack whose target is already gone (destroyed by the battle, its triggers asking now): no target to name, but
+                // it's still that attack.
+                else if (host.Attacking && host.IsOpponentAttacking(0) && _declaredAttacker is { } declaredBy && _lastAttack?.Attacker != declaredBy)
+                    _lastAttack = new(1, declaredBy, null);
                 if (prompt.Player == 0)
                 {
+                    // Omega gives us more windows on one board than the engine does (2026-12-02: three windows in our attack, the root the
+                    // third; the engine gave fewer): when everything left before the root is a pass on the root's own board, a window that
+                    // is the root is the root.
+                    if (IsRoot != null && prompt.Data is SelectChainData && _next < checkpoints.Count - 1 &&
+                        checkpoints[^1] is { State: BotState.SelectChain, Answer: null } rootWindow)
+                    {
+                        string rootBoard = Key(BotState.SelectChain, rootWindow.View);
+                        bool samePasses = true;
+                        for (int i = _next; i < checkpoints.Count - 1 && samePasses; i++)
+                            samePasses = checkpoints[i] is { State: BotState.SelectChain, Answer.Key: "pass" } pass &&
+                                         _r.SameCheckpointBoard(Key(BotState.SelectChain, pass.View), rootBoard, rootWindow.Phase);
+                        if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
+                        {
+                            _next = checkpoints.Count - 1;
+                            return (null, true, null);
+                        }
+                    }
                     if (prompt.Data is IdleCmdData)
                     {
                         while (_next < checkpoints.Count - 1 &&
@@ -1202,11 +1752,13 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary> A chain window whose real chain had their card on it (ChainCard): the line's window must have
-        /// that card as its last link too.
+        /// that card as its last link too, or a link with the same targets: the card is a guess when the chain's real one is in their
+        /// graveyard (Vayu's effect, read as the Armageddon Knight just used).
         /// </summary>
         private static bool SameChainLink(ReplayCheckpoint cp, DuelHost host) =>
             cp.State != BotState.SelectChain || cp.ChainCard <= 0 ||
-            host.CurrentSearchChain(0) is { Player: 1 } link && Canon(link.CardId) == Canon(cp.ChainCard);
+            host.CurrentSearchChain(0) is { Player: 1 } link && (Canon(link.CardId) == Canon(cp.ChainCard) ||
+                cp.ChainTargets is { Count: > 0 } targets && link.TargetCardIds.Any(id => targets.Any(t => Canon(t) == Canon(id))));
 
         internal bool SameCheckpointBoard(string line, string real, int phase)
         {
@@ -1509,6 +2061,8 @@ namespace BotTest.Game.AI.Search
                         needs.Placed.Keys.All(needs.Grave.ContainsKey) && enemy.Hand == cp.View.EnemyHandCount;
                     if ((same || onlyMilled) && cp.State == BotState.SelectChain && (IsBattle(cp.Phase) ? IsBattle(host.Phase) : cp.Phase == host.Phase) &&
                         (options.FirstOrDefault(o => cp.ChainCard > 0 && FieldEffect(o) && Canon(SearchActions.KeyCardId(o.Key)) == Canon(cp.ChainCard))
+                         ?? (cp.ChainTargets is { Count: > 0 }
+                             ? options.FirstOrDefault(o => o.Key.StartsWith($"{(int)MainAction.Activate}:") && o.Key.Contains("@0.16.")) : null)
                          ?? options.FirstOrDefault(FieldEffect)) is { } effect)
                         return (SearchActions.Packet(effect.Response), null);
                     if (phaseKey == null && same)
@@ -1520,6 +2074,13 @@ namespace BotTest.Game.AI.Search
                 case BattleCmdData battle:
                 {
                     var options = SearchActions.Battle(battle);
+                    // The attack undone on the built board (UndoAttack): declared again first.
+                    if (UndoneAttacker is { } undoneBy && attacked.GetValueOrDefault(Canon(undoneBy.Code)) == 0 &&
+                        options.FirstOrDefault(o => o.Key.StartsWith("attack:") && Canon(SearchActions.KeyCardId(o.Key)) == Canon(undoneBy.Code)) is { } again)
+                    {
+                        attacked[Canon(undoneBy.Code)] = 1;
+                        return (SearchActions.Packet(again.Response), null);
+                    }
                     bool matched = Key(BotState.SelectChain, host) == Key(BotState.SelectChain, cp.View);
                     // (Not a header naming a face-down attacker: Book of Moon turned it face-down mid-attack, and Omega's header still names it.)
                     if ((matched || cp.State == BotState.SelectEffectYn && TheirSideAwaitsBattle(needs, enemy)) &&
@@ -1642,6 +2203,9 @@ namespace BotTest.Game.AI.Search
                     var cards = pick.SelectableCards ?? Array.Empty<DynamicCard>();
                     int index = observed.Target is { } target ? Array.FindIndex(cards, card =>
                         SameBattler(target, new(card.ID, card.CurrentCoordinates.Sequence), cp.View.OwnMonsters)) : -1;
+                    // The undone attack's target, by its zone (it can be face-down: they can't see which card it is).
+                    if (index < 0 && UndoneTargetZone >= 0 && UndoneAttacker is { } by && Canon(by.Code) == Canon(declared.Code))
+                        index = Array.FindIndex(cards, card => card.CurrentCoordinates.Sequence == UndoneTargetZone);
                     // A direct attack recorded, our monster still on the line's field but gone by the checkpoint: an earlier attack with no
                     // window of ours destroyed it (2026-11-30: one Samnite into Swap Frog, the other Samnite direct): this attack is that one.
                     if (index < 0 && observed.Target == null)
@@ -1807,7 +2371,11 @@ namespace BotTest.Game.AI.Search
                         Count(cp.View.EnemyMonsters.Where(m => m.Code > 0 && FaceUp(m.Position)).Select(m => m.Code)).GetValueOrDefault(leaving) &&
                         Count(cp.View.EnemyGrave.Concat(cp.View.EnemyBanished)).GetValueOrDefault(leaving) <=
                         Count(enemy.GraveCodes.Concat(host.BanishedCodes(1))).GetValueOrDefault(leaving);
-                    return (new[] { (byte)(TheirEffectOnUs(host, cp, needs) || OwnTrigger(host, cp) || earlierRevive || addsToHand || observedTrigger || banishesOurs || tagsOut ||
+                    // The board is already our next chain window's and that window hasn't come: something of theirs opens it, and activating
+                    // a trigger changes no board until it resolves (2026-12-02: Shura's trigger after its battle; our Dupe Frog was chain link 2).
+                    bool opensWindow = host.TurnPlayer == 1 && cp.State == BotState.SelectChain &&
+                        SameCheckpointBoard(Key(BotState.SelectChain, host), Key(BotState.SelectChain, cp.View), cp.Phase);
+                    return (new[] { (byte)(opensWindow || TheirEffectOnUs(host, cp, needs) || OwnTrigger(host, cp) || earlierRevive || addsToHand || observedTrigger || banishesOurs || tagsOut ||
                                            host.TurnPlayer == 0 && (needs.UpMonsters.Count > 0 || needs.SetMonsters > 0) ? 1 : 0) }, null);
                 }
                 // Their number for a mill cost (Card Trooper's 1-3): as many as the graveyard cards the checkpoint still needs.

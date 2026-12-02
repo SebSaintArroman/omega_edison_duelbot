@@ -21,7 +21,17 @@ internal sealed partial class DuelHost
     public const ulong PuzzleFlags = (Ocg.DuelModeEdison & ~Ocg.Duel1stTurnDraw) | 0x02 /* DUEL_ATTACK_FIRST_TURN */;
 
     private bool _searchStarted;
+    private static readonly StreamWriter? MessageLog = Environment.GetEnvironmentVariable("DUELSIM_MSGLOG") is { } log ? new StreamWriter(log) { AutoFlush = true } : null;
+    /// <summary>For a saved-board check: every engine message of every line, hashed (one thread).</summary>
+    public static readonly bool HashMessages = Environment.GetEnvironmentVariable("DUELSIM_RESEED") == "1";
+    public static long MessageHash = unchecked((long)14695981039346656037UL);
     private bool _ownsDuel = true;
+
+    /// <summary>Set before the first NextPrompt: the duel starts inside the turn, at the decision (MidTurnStart), instead of at turn 1.</summary>
+    internal MidTurnStart? MidTurn { get; set; }
+
+    /// <summary>Why the mid-turn start failed (the line can't be played), or null.</summary>
+    internal string? MidTurnFailure { get; private set; }
 
     private DuelHost(CardStore cards, OcgDuel duel, int seed)
     {
@@ -65,6 +75,24 @@ internal sealed class PuzzleEngine : IDisposable
     private OcgDuel? _duel;
     private int _uses;
     private string? _engineError;
+    private uint[]? _pool; // the pool the saved duel was made with
+    private static readonly bool FreshEveryLine = Environment.GetEnvironmentVariable("DUELSIM_FRESH") == "1";
+    private bool _failed; // a line failed since the duel was made: only a restore makes it usable again
+    public static long SavedBytes;
+    /// <summary>For a saved-board check: lines without a saved duel also get their own engine seed.</summary>
+    public static readonly bool ReseedLines = Environment.GetEnvironmentVariable("DUELSIM_RESEED") == "1";
+
+    /// <summary>After a line that went wrong: a saved duel is put back anyway, else the next Load builds a fresh one.</summary>
+    public void LineFailed()
+    {
+        if (_pool == null)
+            Discard();
+        else
+            _failed = true;
+    }
+
+    /// <summary>The first script error since the position was loaded, or null.</summary>
+    public string? EngineError => _engineError;
 
     public PuzzleEngine(CardStore cards, ScriptStore scripts, int seed)
     {
@@ -78,28 +106,52 @@ internal sealed class PuzzleEngine : IDisposable
     /// player 0 with no opening draw. Null (with the reason) when the engine rejects the script. The previous line's
     /// DuelHost must be done with: this reuses its engine duel.
     /// </summary>
-    public DuelHost? Load(string puzzle, out string? error)
+    public DuelHost? Load(string puzzle, out string? error, uint[]? pool = null, ulong poolFlags = 0)
     {
         error = null;
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         bool fresh = false;
-        if (_duel == null || _uses >= RebuildEvery)
+        if (_duel == null || _uses >= RebuildEvery || FreshEveryLine || _failed && pool == null)
         {
             _duel?.Dispose();
             var seeds = new ulong[4];
             for (int i = 0; i < 4; i++)
-                seeds[i] = (ulong)_rng.NextInt64();
+                seeds[i] = ReseedLines ? (ulong)i + 1 : (ulong)_rng.NextInt64();
             _duel = OcgDuel.Create(_cards, _scripts, seeds, DuelHost.PuzzleFlags, startingHand: 0);
             _duel.EngineLog += text => { if (text.StartsWith("[error]")) _engineError ??= text; };
             _uses = 0;
             WarmedFor = 0; // a fresh duel has no scripts loaded yet
+            _pool = null;
+            _failed = false;
             fresh = true;
         }
         _uses++;
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
         SearchTimings.Add(ref SearchTimings.Create, t1 - t0);
         _engineError = null;
-        if (!_duel.LoadScriptText("search-position.lua", (fresh ? RearmSetup : Rearm) + puzzle))
+        string rearm = fresh ? RearmSetup : Rearm;
+        if (pool != null && _pool != pool)
+        {
+            // From the last decision's saved duel, not from where its last line stopped.
+            if (_pool != null)
+                _duel.Restore(new ulong[] { 1, 2, 3, 4 });
+            // The decision's cards made ahead and the duel saved: each line starts from that copy.
+            _duel.LoadScriptText("search-rearm.lua", rearm);
+            SavedBytes = _duel.PoolAndSave(pool, poolFlags);
+            _pool = SavedBytes > 0 ? pool : null;
+        }
+        if (pool != null || ReseedLines)
+        {
+            var seeds = new ulong[4];
+            for (int i = 0; i < 4; i++)
+                seeds[i] = (ulong)_rng.NextInt64();
+            if (_duel.Restore(seeds) > 0)
+                _uses = 1; // nothing builds up in a duel that is put back every line
+            if (pool != null && _pool == pool)
+                rearm = "";
+        }
+        SearchTimings.Add(ref SearchTimings.Restore, System.Diagnostics.Stopwatch.GetTimestamp() - t1);
+        if (!_duel.LoadScriptText("search-position.lua", rearm + puzzle))
         {
             error = _engineError ?? "the engine rejected the position script";
             // Don't reuse a duel in an unknown state.
@@ -133,6 +185,7 @@ internal sealed class PuzzleEngine : IDisposable
     {
         _duel?.Dispose();
         _duel = null;
+        _pool = null;
         WarmedFor = 0;
     }
 
@@ -153,7 +206,25 @@ internal sealed partial class DuelHost
         if (!_searchStarted)
         {
             _searchStarted = true;
-            _duel.Start();
+            if (MidTurn is { } midTurn)
+            {
+                // The engine's MSG_NEW_TURN counts the turn on from here; a phase entered open isn't announced.
+                Turn = midTurn.Turn - 1;
+                Phase = (int)midTurn.Phase;
+                // Built at the decision: ghosts, card state, then into the turn (MidTurnStart). A start that failed leaves the duel unusable.
+                string? failed = null;
+                if (midTurn.QueueGhosts(_duel) > 0)
+                    failed = RunGhosts(midTurn, ct);
+                failed ??= midTurn.Begin(_duel);
+                if (failed != null)
+                {
+                    MidTurnFailure = failed;
+                    Finish(-1, "mid-turn start failed: " + failed, error: "mid-turn start");
+                    return null;
+                }
+            }
+            else
+                _duel.Start();
         }
         while (Result == null)
         {
@@ -163,6 +234,11 @@ internal sealed partial class DuelHost
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             int status = _duel.Process();
             var messages = _duel.GetSearchMessages();
+            if (MessageLog != null)
+                MessageLog.WriteLine(Convert.ToHexString(messages.Array!, messages.Offset, messages.Count));
+            if (HashMessages)
+                foreach (byte b in messages)
+                    MessageHash = unchecked((MessageHash ^ b) * 1099511628211L);
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
             var prompt = HandleMessages(messages.Array!, messages.Count);
             _searchEngineTicks += t1 - t0;
@@ -193,6 +269,53 @@ internal sealed partial class DuelHost
         return null;
     }
 
+    /// <summary>Probe (before the duel starts): runs a Lua check on the placed board; false when it errs or an assert fails.</summary>
+    internal bool LuaCheck(string lua) => _duel.LoadScriptText("probe.lua", lua);
+
+    /// <summary>Probe: a card added on top of a player's deck (the engine's own add, mid-duel too).</summary>
+    internal void AddDeckCard(int team, int code) => _duel.AddCard(team, code, Ocg.LocDeck);
+
+    /// <summary>Probe: the top card of a player's deck taken out of the duel with no game action (the modified engine).</summary>
+    internal bool RemoveDeckTop(int team)
+    {
+        uint count = _duel.QueryCount(team, Ocg.LocDeck);
+        return count > 0 && _duel.RemoveSilently(team, Ocg.LocDeck, count - 1);
+    }
+
+    /// <summary>Answers a ghost resolution's prompt (engine response), or null for the engine's first safe answer. A ghost's choices
+    /// only feed game actions it suppresses, mostly; set by the search to answer from the real game's record where it can.</summary>
+    internal Func<Prompt, byte[]?>? GhostAnswer { get; set; }
+
+    /// <summary>Prompts the ghost resolutions asked (each answered), for reports.</summary>
+    internal int GhostPrompts { get; private set; }
+
+    /// <summary>Runs the queued ghost resolutions to the end (nothing else is queued before the turn begins), answering what they ask.
+    /// Null, or why it couldn't.</summary>
+    private string? RunGhosts(MidTurnStart midTurn, CancellationToken ct)
+    {
+        for (int round = 0; round < 200; round++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int status = _duel.Process();
+            var messages = _duel.GetSearchMessages();
+            var prompt = HandleMessages(messages.Array!, messages.Count);
+            if (prompt != null)
+            {
+                // (Rejected: the next safe answer.)
+                var answer = prompt.Attempts > 0 ? prompt.Fallbacks.ElementAtOrDefault(prompt.Attempts)
+                    : prompt.Auto ?? GhostAnswer?.Invoke(prompt) ?? prompt.Fallbacks.FirstOrDefault();
+                if (answer == null)
+                    return $"a ghost resolution asked {prompt.State} with no answer ({string.Join(", ", midTurn.Ghosts.Select(g => g.Label))})";
+                GhostPrompts++;
+                Respond(prompt, answer);
+                continue;
+            }
+            if (status != OcgApi.StatusContinue)
+                return null;
+        }
+        return "the ghost resolutions didn't end (200 rounds)";
+    }
+
     private int _searchNormalSummonOrSetTurn = -1;
     internal bool SearchNormalSummonOrSetUsed => _searchNormalSummonOrSetTurn == Turn;
     // Per player (0 us, 1 them): the turn of their last Normal Summon or Set.
@@ -204,7 +327,8 @@ internal sealed partial class DuelHost
     /// <summary>The real game's record when the line starts mid-turn (a direct rebuild after their Normal Summon).</summary>
     internal void MarkNormalSummonUsed(int player)
     {
-        _normalSummonTurn[player] = Turn;
+        // (Before a mid-turn start begins: the turn it will start in.)
+        _normalSummonTurn[player] = !_searchStarted && MidTurn != null ? MidTurn.Turn : Turn;
         BoardChanged();
     }
 
@@ -592,7 +716,7 @@ internal sealed record SearchChainLink(int Player, int CardId, int[] TargetCardI
 /// <summary>Where search time goes (Stopwatch ticks, summed over all threads). For the search-bench command.</summary>
 internal static class SearchTimings
 {
-    public static long Create, Puzzle, Deal, GeneratePuzzle, ToRoot, Playout, Evaluate, Dispose, Lines, Prompts, Engine, Messages, Cards;
+    public static long Restore, Create, Puzzle, Deal, GeneratePuzzle, ToRoot, Playout, Evaluate, Dispose, Lines, Prompts, Engine, Messages, Cards;
     /// <summary>Stale-board checks that failed (DuelHost.CheckBoardVersion), and the first one's description. Read and cleared by the brain.</summary>
     public static long StaleBoards;
     public static string? FirstStaleBoard;
@@ -603,7 +727,7 @@ internal static class SearchTimings
 
     public static void Reset()
     {
-        Create = Puzzle = Deal = GeneratePuzzle = ToRoot = Playout = Evaluate = Dispose =
+        Restore = Create = Puzzle = Deal = GeneratePuzzle = ToRoot = Playout = Evaluate = Dispose =
             Lines = Prompts = Engine = Messages = Cards = PuzzleParse = PuzzleParseFailures = StaleBoards = 0;
         FirstStaleBoard = null;
     }
@@ -616,6 +740,7 @@ internal static class SearchTimings
                $"dispose {Ms(Dispose):0.00} ms; {(double)Prompts / Math.Max(1, Lines):0.0} prompts per line ({Lines} lines)\n" +
                $"  of which: engine resolving {Ms(Engine):0.00} ms, reading its messages into prompts {Ms(Messages):0.00} ms, " +
                $"our code (policy, tree) {Ms(ToRoot + Playout - Engine - Messages):0.00} ms; {(double)Cards / Math.Max(1, Lines):0} cards laid out per line" +
+               $"\n  restore the saved duel {Ms(Restore):0.00} ms (part of load), {PuzzleEngine.SavedBytes / 1048576.0:0.0} MB saved; message hash {DuelHost.MessageHash:x16}" +
                $"\n  stale-board checks failed: {StaleBoards}" + (FirstStaleBoard is { } stale ? $" (first: {stale})" : "") +
                (MeasurePuzzleParse ? $"\n  parse-only probe (encoding and compilation, body skipped): {Ms(PuzzleParse):0.00} ms per line, " +
                    $"{PuzzleParseFailures} probe failures; probe time is included in lines/s" : "");

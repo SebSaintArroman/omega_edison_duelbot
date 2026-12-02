@@ -28,6 +28,37 @@ internal static class OcgApi
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void OCG_StartDuel(IntPtr duel);
 
+    // DuelSim's engine additions (2026-12-01, DuelSim/engine-patches/duelsim-mid-turn.patch): a board built mid-turn,
+    // corrected without game actions.
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_DuelMoveCardSilent(IntPtr duel, byte con, uint loc, uint seq, byte toCon, uint toLoc, uint toSeq, uint toPos);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_DuelRemoveCardSilent(IntPtr duel, byte con, uint loc, uint seq);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_StartDuelAt(IntPtr duel, byte turnPlayer, uint turnCount, uint phase, byte entry,
+        uint normalSummonsUsed, uint battlePhasesDone, uint phaseAfterBattle);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_DuelSetCardTurnState(IntPtr duel, byte con, uint loc, uint seq, uint arrivalTurn, uint attacksDeclared);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_DuelAddCardBattle(IntPtr duel, byte con, uint loc, uint seq, byte otherCon, uint otherLoc, uint otherSeq, uint kind);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_DuelGhostResolve(IntPtr duel, byte con, uint loc, uint seq, ulong description, byte player,
+        uint[] targets, uint targetCount, int targetParam);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int OCG_DuelsimPool(IntPtr duel, uint[] codes, uint count, ulong flags);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ulong OCG_DuelsimSave(IntPtr duel);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ulong OCG_DuelsimRestore(IntPtr duel, ulong[] seed);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int OCG_DuelProcess(IntPtr duel);
 
@@ -144,6 +175,9 @@ internal static class Ocg
     public const uint TypeMonster = 0x1, TypeSpell = 0x2, TypeTrap = 0x4, TypeFusion = 0x40, TypeSynchro = 0x2000,
         TypeXyz = 0x800000, TypeToken = 0x4000, TypeLink = 0x4000000, TypePendulum = 0x1000000;
 
+    public const uint PhaseDraw = 0x01, PhaseStandby = 0x02, PhaseMain1 = 0x04, PhaseBattleStart = 0x08, PhaseBattleStep = 0x10,
+        PhaseDamage = 0x20, PhaseDamageCalc = 0x40, PhaseBattle = 0x80, PhaseMain2 = 0x100, PhaseEnd = 0x200;
+
     public const uint ReasonSpSummon = 0x800;
     public const uint StatusDisabled = 0x1;
     public const uint StatusSetTurn = 0x10;
@@ -170,7 +204,8 @@ internal static class Ocg
     /// <summary>
     /// No replay prompt: when their field changes during our attack (a monster revived by Call of the
     /// Haunted against a direct attack), the attack just ends and counts as made. Live Omega does this (CSV M8);
-    /// without the flag the core asked a yes/no the bot never gets live.
+    /// without the flag the core asked a yes/no the bot never gets live. (The core's own flag let the monster attack again or change position:
+    /// our engine counts the attack, processor.cpp.)
     /// </summary>
     public const ulong DuelStoreAttackReplays = 0x20000000;
 

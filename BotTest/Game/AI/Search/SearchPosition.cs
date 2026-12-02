@@ -53,6 +53,8 @@ namespace BotTest.Game.AI.Search
         public int PositionLockEndPhases;
         /// <summary>Ours: the effects (bit = description index, id*16+index) already used this turn (ViewCard.UsedEffectMask): their count limits start spent.</summary>
         public int UsedEffectMask;
+        /// <summary>Theirs: its once-per-turn ignition effect starts spent (ViewCard.IgnitionUsed).</summary>
+        public bool IgnitionUsed;
         /// <summary>A face-up Future Fusion's turn counter and picked Fusion Monster (ViewCard.FutureFusionCounter), for its rebuild hook.</summary>
         public int FutureFusionCounter = -1, FutureFusionCode;
     }
@@ -179,7 +181,21 @@ namespace BotTest.Game.AI.Search
         public int OnlyAttackerZone { get; set; } = -1;
 
         /// <summary>The engine turn the line's real turn is played on.</summary>
-        public int RebuiltTurn => 1 + SkipTurns;
+        public int RebuiltTurn => StartTurn > 0 ? StartTurn : 1 + SkipTurns;
+
+        /// <summary>Built at the decision (SearchView.MidTurnPhase): the engine phase the duel starts in (open), 0 = the old start.</summary>
+        public uint MidTurnPhase { get; set; }
+        public int MidTurnPlayer { get; set; }
+        /// <summary>A mid-turn start's engine turn (no turns skipped to reach it).</summary>
+        public int StartTurn { get; set; }
+        /// <summary>A mid-turn start: the turn player's Normal Summon is used (passed to the engine's StartAt).</summary>
+        public bool TurnPlayerNormalSummonUsed { get; set; }
+        public List<GhostLink> Ghosts { get; } = new();
+        /// <summary>SearchView.Forbidden.</summary>
+        public List<string> Forbidden { get; } = new();
+        /// <summary>SearchView.Allowed.</summary>
+        public List<string> Allowed { get; } = new();
+        private bool MidTurn => MidTurnPhase != 0;
 
         public PlacedCard Add(int code, int controller, uint location, int sequence, uint position, int? owner = null)
         {
@@ -292,7 +308,14 @@ namespace BotTest.Game.AI.Search
                 // count limit left, for the rebuilt turn only. Spent at the start of the rebuilt turn's Draw Phase:
                 // the engine recharges every count limit as a turn begins, so spending them while the position
                 // loads did nothing.
-                if (Cards[i].UsedEffectMask != 0 && Cards[i].Location is LocMZone or LocSZone)
+                if (Cards[i].IgnitionUsed && MidTurn && Cards[i].Location is LocMZone or LocSZone)
+                    lua.Append($"if {c} then for _,e in ipairs({{{c}:GetOwnEffects()}}) do if e:IsHasType(EFFECT_TYPE_IGNITION) and e:GetCountLimit()>0 then ")
+                        .Append($"e:UseCountLimit({Cards[i].Controller}) end end end\n");
+                // Built at the decision: no turn begins (StartAt enters inside it), so nothing recharges them: spent at once.
+                if (Cards[i].UsedEffectMask != 0 && Cards[i].Location is LocMZone or LocSZone && MidTurn)
+                    lua.Append($"if {c} then for _,e in ipairs({{{c}:GetOwnEffects()}}) do local d=e:GetDescription() ")
+                        .Append($"if d>=16 and (({Cards[i].UsedEffectMask}>>(d&15))&1)==1 and e:GetCountLimit()>0 then e:UseCountLimit({Cards[i].Controller}) end end end\n");
+                else if (Cards[i].UsedEffectMask != 0 && Cards[i].Location is LocMZone or LocSZone)
                     lua.Append($"if {c} then local tc={c} local g=Effect.GlobalEffect() g:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS) g:SetCode(EVENT_PHASE_START+PHASE_DRAW) ")
                         .Append("g:SetOperation(function() if Duel.GetTurnCount()~=_st_turn then return end ")
                         .Append("for _,e in ipairs({tc:GetOwnEffects()}) do local d=e:GetDescription() ")
@@ -393,12 +416,56 @@ namespace BotTest.Game.AI.Search
                     .Append("e:SetCode(").Append(code).Append(") e:SetTargetRange(1,0) e:SetReset(").Append(untilEnd).Append(untilCount)
                     .Append(") Duel.RegisterEffect(e,0) end\n");
             // Spend the ordinary Normal Summon without blocking effects that grant another one, such as Swap Frog.
-            if (NormalSummonUsed)
+            // (Built at the decision: the engine's StartAt takes the Normal Summons used instead.)
+            if (NormalSummonUsed && !MidTurn)
                 lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS) ")
                     .Append("e:SetCode(EVENT_PHASE_START+PHASE_DRAW) e:SetOperation(function(e) ")
                     .Append("if Duel.GetTurnCount()==_st_turn then Duel.IncreaseSummonedCount() e:Reset() end end) Duel.RegisterEffect(e,0) end\n");
             if (BattlePhaseDone)
                 PlayerBlock("EFFECT_CANNOT_BP");
+            foreach (string key in Forbidden)
+                Forbid(key);
+            // A move the real game doesn't offer (the rebuilt board did), out for the rest of the turn.
+            void Forbid(string key)
+            {
+                if (key == "battle" || key == "main2")
+                {
+                    PlayerBlock(key == "battle" ? "EFFECT_CANNOT_BP" : "EFFECT_CANNOT_M2");
+                    return;
+                }
+                int id = SearchActions.KeyCardId(key);
+                if (id <= 0)
+                    return;
+                id = SearchHost.CanonicalId(id) is > 0 and var official ? official : id;
+                void PlayerBan(string code, string target) =>
+                    lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) e:SetCode(").Append(code)
+                        .Append(") e:SetTargetRange(1,0) ").Append(target).Append(" e:SetReset(").Append(untilEnd).Append(untilCount).Append(") Duel.RegisterEffect(e,0) end\n");
+                void FieldBan(string code) =>
+                    lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetCode(").Append(code)
+                        .Append($") e:SetTargetRange(LOCATION_MZONE,0) e:SetTarget(function(e,c) return c:IsCode({id}) end) e:SetReset(").Append(untilEnd).Append(untilCount)
+                        .Append(") Duel.RegisterEffect(e,0) end\n");
+                string card = $"e:SetTarget(function(e,c) return c:IsCode({id}) end)";
+                if (key.StartsWith("attack:", StringComparison.Ordinal))
+                    FieldBan("EFFECT_CANNOT_ATTACK");
+                else if (key.StartsWith("0:", StringComparison.Ordinal))
+                    PlayerBan("EFFECT_CANNOT_SUMMON", card);
+                else if (key.StartsWith("1:", StringComparison.Ordinal))
+                    PlayerBan("EFFECT_CANNOT_SPECIAL_SUMMON", $"e:SetTarget(function(e,c,sump,sumtype,sumpos,tp,se) return c:IsCode({id}) and se and se:GetCode()==EFFECT_SPSUMMON_PROC end)");
+                else if (key.StartsWith("2:", StringComparison.Ordinal))
+                    FieldBan("EFFECT_CANNOT_CHANGE_POSITION");
+                else if (key.StartsWith("3:", StringComparison.Ordinal))
+                    PlayerBan("EFFECT_CANNOT_MSET", card);
+                else if (key.StartsWith("4:", StringComparison.Ordinal))
+                    PlayerBan("EFFECT_CANNOT_SSET", card);
+                else if (key.StartsWith("5:", StringComparison.Ordinal))
+                {
+                    string where = key.Contains("@hand") ? "LOCATION_HAND" : key.Contains(".16.") ? "LOCATION_GRAVE" : key.Contains(".4.") ? "LOCATION_MZONE"
+                        : key.Contains(".8.") ? "LOCATION_SZONE" : "LOCATION_ALL";
+                    string last = key[(key.LastIndexOf(':') + 1)..];
+                    string which = long.TryParse(last, out long desc) && desc >= 16 ? $" and (re:GetDescription()&0xf)=={desc & 15}" : "";
+                    PlayerBan("EFFECT_CANNOT_ACTIVATE", $"e:SetValue(function(e,re,tp) return re:GetHandler():IsCode({id}) and re:GetHandler():IsLocation({where}){which} end)");
+                }
+            }
             // Ours, this turn: a monster summoned, flipped, repositioned or that attacked can't change position
             // again; a trap or quick-play spell set this turn can't be activated until next turn. Effects, not card
             // statuses: the engine clears statuses at the rebuilt turn's Draw Phase.
@@ -433,13 +500,58 @@ namespace BotTest.Game.AI.Search
             }
             // Current ATK / DEF changed by effects that resolved before the rebuild. The difference to what the
             // rebuilt card shows now (its equips and continuous effects are already in that) is added back: a boost
-            // ends with the turn, a drop stays.
+            // ends with the turn, a drop stays. (Built at the decision: after the ghost resolutions, AfterGhostsLua.)
+            if (!MidTurn)
+                AppendStatFixes(lua, untilEnd + untilCount, i => $"c[{i + 1}]");
+            return lua.ToString();
+        }
+
+        /// <summary>
+        /// Built at the decision: the Lua run after the ghost resolutions (MidTurnStart.AfterGhostsLua). What the board shows that the
+        /// rebuilt cards and the ghosts didn't bring back (the fallback of point 4): the current ATK / DEF difference, a boost until the
+        /// End Phase, a drop for good. Cards are found by their zone (each monster is placed at its own).
+        /// </summary>
+        public string AfterGhostsLua()
+        {
+            var lua = new StringBuilder(512);
+            AppendStatFixes(lua, "RESET_PHASE+PHASE_END,1", i => $"Duel.GetFieldCard({Cards[i].Controller},LOCATION_MZONE,{Cards[i].Sequence})");
+            foreach (string key in Allowed)
+                Allow(lua, key);
+            return lua.ToString();
+        }
+
+        // An effect of ours the real decision offers and the rebuilt board didn't: its uses this turn given back (a ghost spends them too), and
+        // its condition taken as met in this phase (it's met in the real game, by something the board doesn't show).
+        private static void Allow(StringBuilder lua, string key)
+        {
+            int id = SearchActions.KeyCardId(key);
+            if (id <= 0)
+                return;
+            id = SearchHost.CanonicalId(id) is > 0 and var official ? official : id;
+            string where = key.Contains("@hand") ? "LOCATION_HAND" : key.Contains(".16.") ? "LOCATION_GRAVE" : key.Contains(".32.") ? "LOCATION_REMOVED"
+                : key.Contains(".4.") ? "LOCATION_MZONE" : key.Contains(".8.") ? "LOCATION_SZONE" : "LOCATION_DECK|LOCATION_EXTRA";
+            string last = key[(key.LastIndexOf(':') + 1)..];
+            string which = long.TryParse(last, out long desc) && desc >= 16 ? $"e:GetDescription()>0 and (e:GetDescription()&0xf)=={desc & 15}" : "e:IsHasType(EFFECT_TYPE_ACTIVATE)";
+            lua.Append($"for tc in aux.Next(Duel.GetMatchingGroup(function(c) return c:IsCode({id}) end,0,{where},0,nil)) do for _,e in ipairs({{tc:GetOwnEffects()}}) do ")
+                .Append($"if {which} and e:IsHasType(EFFECT_TYPE_ACTIONS) then local l,m=e:GetCountLimit() ")
+                .Append("if m>0 and l==0 then e:SetCountLimit(m) elseif m>0 and not e:CheckCountLimit(0) then e:RestoreCountLimit(0) end ")
+                .Append("local old,ph=e:GetCondition(),nil e:SetCondition(function(...) local now=Duel.GetTurnCount()*0x10000+Duel.GetCurrentPhase() ph=ph or now ")
+                .Append("return ph==now or old==nil or old(...) end) end end end\n");
+        }
+
+        private void AppendStatFixes(StringBuilder lua, string boostReset, Func<int, string> cardAt)
+        {
             for (int i = 0; i < Cards.Count; i++)
             {
                 var card = Cards[i];
                 if (card.Location != LocMZone || card.Attack < 0 && card.Defense < 0)
                     continue;
-                string c = $"c[{i + 1}]";
+                string c = cardAt(i);
+                if (!c.StartsWith("c[", StringComparison.Ordinal))
+                {
+                    lua.Append("do local tc=").Append(c).Append('\n');
+                    c = "tc";
+                }
                 foreach (var (value, get, code) in new[] { (card.Attack, "GetAttack", "EFFECT_UPDATE_ATTACK"), (card.Defense, "GetDefense", "EFFECT_UPDATE_DEFENSE") })
                     if (value >= 0)
                         // A field effect on its field id (it ends when the card leaves the zone): the card's own
@@ -447,10 +559,102 @@ namespace BotTest.Game.AI.Search
                         lua.Append($"if {c} and {c}:IsFaceup() and {c}:IsType(TYPE_MONSTER) then local d={value}-{c}:{get}() if d~=0 then ")
                             .Append($"local fid={c}:GetFieldID() local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetCode({code}) e:SetValue(d) ")
                             .Append("e:SetTargetRange(LOCATION_MZONE,LOCATION_MZONE) e:SetTarget(function(e,tc) return tc:GetFieldID()==fid end) ")
-                            .Append($"if d>0 then e:SetReset({untilEnd}{untilCount}) end ")
+                            .Append($"if d>0 then e:SetReset({boostReset}) end ")
                             .Append("Duel.RegisterEffect(e,0) end end\n");
+                if (c == "tc")
+                    lua.Append("end\n");
             }
-            return lua.ToString();
+        }
+
+        /// <summary>
+        /// Built at the decision: how the duel starts (MidTurnStart) once this position's puzzle is loaded. Each card's this-turn state
+        /// (arrived this turn: its turn id; attacked: its declaration and the attack), the ghost resolutions (each effect found where its
+        /// card is now, its targets likewise), the turn's Normal Summon and Battle Phase so far. Null for the old start.
+        /// </summary>
+        public DuelSim.Engine.MidTurnStart? BuildMidTurnStart()
+        {
+            if (!MidTurn)
+                return null;
+            int turn = RebuiltTurn;
+            var start = new DuelSim.Engine.MidTurnStart
+            {
+                TurnPlayer = MidTurnPlayer, Turn = turn, Phase = MidTurnPhase,
+                NormalSummonsUsed = TurnPlayerNormalSummonUsed ? 1 : 0,
+                BattlePhasesDone = BattlePhaseDone || MidTurnPhase >= 0x08 ? 1 : 0,
+                AfterGhostsLua = AfterGhostsLua(),
+            };
+            // Where each placed card is in the engine: field cards at their zone; piles in the order they were added (each goes on
+            // the end of its list). The deck isn't needed (no turn state there).
+            var coordinates = new (int Controller, uint Location, uint Sequence)[Cards.Count];
+            var pileCounts = new Dictionary<(int, uint), uint>();
+            for (int i = 0; i < Cards.Count; i++)
+            {
+                var card = Cards[i];
+                if (card.Location is LocMZone or LocSZone)
+                    coordinates[i] = (card.Controller, card.Location, (uint)card.Sequence);
+                else
+                {
+                    var key = (card.Controller, card.Location);
+                    uint seq = pileCounts.GetValueOrDefault(key);
+                    pileCounts[key] = seq + 1;
+                    coordinates[i] = (card.Controller, card.Location, seq);
+                }
+            }
+            for (int i = 0; i < Cards.Count; i++)
+            {
+                var card = Cards[i];
+                if (card.Location == LocDeck || card.Location == LocHand)
+                    continue;
+                var (con, loc, seq) = coordinates[i];
+                if (card.ThisTurn || card.Attacked)
+                    start.CardStates.Add(new(con, loc, seq, card.ThisTurn ? turn : 0, card.Attacked ? 1 : 0));
+                if (card.Attacked && loc == LocMZone)
+                    // The attack it made (its target isn't recorded: as a direct one).
+                    start.Battles.Add(new(con, loc, seq, 0, 0, 0, DuelSim.Engine.OcgDuel.BattleKind.Declared | DuelSim.Engine.OcgDuel.BattleKind.Attacked));
+            }
+            // Ghost resolutions: the card where it is now (the field first, then the graveyard's latest copy, then banished), each copy
+            // used once; its targets on the field by card.
+            var used = new HashSet<int>();
+            static int Official(int code) => SearchHost.CanonicalId(code) is > 0 and var id ? id : code;
+            int Find(int code, int player, bool fieldOnly)
+            {
+                foreach (uint loc in fieldOnly ? new[] { LocMZone, LocSZone } : new[] { LocMZone, LocSZone, LocGrave, LocRemoved, LocHand })
+                    for (int i = Cards.Count - 1; i >= 0; i--)
+                        if (!used.Contains(i) && Cards[i].Location == loc && (player < 0 || Cards[i].Controller == player) &&
+                            Official(Cards[i].Code) == Official(code))
+                            return i;
+                return -1;
+            }
+            foreach (var ghost in Ghosts)
+            {
+                int at = Find(ghost.Code, ghost.Player, false);
+                if (at >= 0)
+                    used.Add(at);
+                var targets = new List<(int, uint, uint)>();
+                foreach (int target in ghost.Targets)
+                {
+                    int t = Find(target, -1, true);
+                    if (t >= 0)
+                        targets.Add(coordinates[t]);
+                }
+                // Not on the board any more (back in the hand or the deck): a stand-in copy resolves it and is taken out again (Location 0).
+                var (con, loc, seq) = at >= 0 ? coordinates[at] : (ghost.Player, 0u, 0u);
+                int shown = at >= 0 ? Cards[at].Code : Official(ghost.Code);
+                // The answer's description, then the same effect index under the card's ids (an Omega id plays the official script, or
+                // its own), then its only effect with an operation.
+                // The engine's numbers are id * 2^20 + index (aux.Stringid); the answers' are Omega's id * 16 + index.
+                long index = ghost.Description & 15;
+                var descriptions = new List<long> { ghost.Description };
+                if (ghost.Description >= 16)
+                    foreach (int id in new[] { shown, ghost.Code, Official(shown) })
+                    {
+                        descriptions.Add(((long)id << 20) + index);
+                        descriptions.Add(id * 16L + index);
+                    }
+                descriptions.Add(0);
+                start.Ghosts.Add(new(con, loc, seq, descriptions.Distinct().ToList(), ghost.Player, targets, ghost.Label) { StandInCode = shown });
+            }
+            return start;
         }
     }
 }

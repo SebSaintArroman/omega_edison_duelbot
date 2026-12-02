@@ -1,0 +1,1173 @@
+diff --git a/duel.cpp b/duel.cpp
+index fe27d2e..635dc4f 100644
+--- a/duel.cpp
++++ b/duel.cpp
+@@ -49,6 +49,8 @@ void duel::clear() {
+ 		lua->unregister_effect(peffect);
+ 		delete peffect;
+ 	}
++	duelsim_pool.clear();
++	duelsim_pooled = false;
+ 	delete game_field;
+ 	cards.clear();
+ 	groups.clear();
+diff --git a/duel.h b/duel.h
+index 883948e..0db1986 100644
+--- a/duel.h
++++ b/duel.h
+@@ -72,6 +72,11 @@ public:
+ 
+ 	std::unordered_map<uint32_t, card_data> data_cache;
+ 
++	// DuelSim: cards made ahead (their initial_effect already run), dealt by Debug.AddCard before it makes new ones.
++	std::unordered_map<uint32_t, std::vector<card*>> duelsim_pool;
++	bool duelsim_pooled{ false }; // the next Debug.ReloadFieldBegin keeps the (empty) field and its pool
++	void reseed(const uint64_t seed[4]) { random = RNG::Xoshiro256StarStar(std::array<uint64_t, 4>{ { seed[0], seed[1], seed[2], seed[3] } }); }
++
+ 	enum class SCRIPT_LOAD_STATUS : uint8_t {
+ 		NOT_LOADED,
+ 		LOAD_SUCCEDED,
+@@ -109,7 +114,12 @@ public:
+ 	int32_t get_next_integer(int32_t l, int32_t h);
+ 	duel_message* new_message(uint8_t message);
+ 	const card_data& read_card(uint32_t code);
++	// DuelSim: a ghost's cost / target is running. It reads the event it answered (an attack, a link of theirs) that is over now: an error
++	// there isn't one of the board's (the recorded targets replace what it would have picked).
++	bool duelsim_ghost_choosing{ false };
+ 	inline void handle_message(const char* message, OCG_LogTypes type) {
++		if(duelsim_ghost_choosing && type == OCG_LOG_TYPE_ERROR)
++			type = OCG_LOG_TYPE_FOR_DEBUG;
+ 		handle_message_callback(handle_message_payload, message, type);
+ 	}
+ 	inline int read_script(const char* name) {
+diff --git a/duelsim_arena.cpp b/duelsim_arena.cpp
+new file mode 100644
+index 0000000..2b8d9ab
+--- /dev/null
++++ b/duelsim_arena.cpp
+@@ -0,0 +1,199 @@
++#include "duelsim_arena.h"
++#include <atomic>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <new>
++#define WIN32_LEAN_AND_MEAN
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++
++namespace duelsim {
++thread_local arena* current = nullptr;
++
++namespace {
++constexpr size_t SLOT_BITS = 27; // 128 MB of address space per duel (reserved, committed as needed)
++constexpr size_t SLOT = size_t{ 1 } << SLOT_BITS;
++constexpr size_t SLOTS = 512;
++constexpr size_t COMMIT = size_t{ 1 } << 20;
++constexpr size_t PAGE = 4096;
++constexpr size_t SMALL = 1024, SMALL_CLASSES = SMALL / 16, BIG_CLASSES = 17; // 2 KB .. 128 MB
++uint8_t* region = nullptr;
++std::mutex region_lock;
++struct slot_state { bool used; bool mapped; uint8_t* saved; size_t saved_size; };
++slot_state slots[SLOTS];
++
++void reserve_region() {
++	// Each slot is its own reservation (write watch is per allocation), inside one address range.
++	if(region)
++		return;
++	auto* probe = static_cast<uint8_t*>(VirtualAlloc(nullptr, SLOT * (SLOTS + 1), MEM_RESERVE, PAGE_READWRITE));
++	if(!probe)
++		return;
++	auto base = (reinterpret_cast<uintptr_t>(probe) + SLOT - 1) & ~(SLOT - 1);
++	region = reinterpret_cast<uint8_t*>(base);
++}
++}
++
++struct arena {
++	size_t top;       // next free byte
++	size_t committed;
++	void* small[SMALL_CLASSES + 1];
++	void* big[BIG_CLASSES];
++};
++
++static size_t big_class(size_t n) {
++	size_t c = 0;
++	while((size_t{ 2048 } << c) < n)
++		++c;
++	return c;
++}
++static void* bump(arena* a, size_t n) {
++	if(a->top + n > a->committed) {
++		size_t want = (a->top + n + COMMIT - 1) & ~(COMMIT - 1);
++		if(want > SLOT || !VirtualAlloc(reinterpret_cast<uint8_t*>(a) + a->committed, want - a->committed, MEM_COMMIT, PAGE_READWRITE))
++			return nullptr;
++		a->committed = want;
++	}
++	void* p = reinterpret_cast<uint8_t*>(a) + a->top;
++	a->top += n;
++	return p;
++}
++static void* get(arena* a, size_t n) {
++	if(n <= SMALL) {
++		size_t c = (n + 15) / 16;
++		if(void* p = a->small[c]) {
++			a->small[c] = *static_cast<void**>(p);
++			return p;
++		}
++		return bump(a, c * 16);
++	}
++	size_t c = big_class(n);
++	if(c >= BIG_CLASSES)
++		return nullptr;
++	if(void* p = a->big[c]) {
++		a->big[c] = *static_cast<void**>(p);
++		return p;
++	}
++	return bump(a, size_t{ 2048 } << c);
++}
++static void give(arena* a, void* p, size_t n) {
++	void*& list = n <= SMALL ? a->small[(n + 15) / 16] : a->big[big_class(n)];
++	*static_cast<void**>(p) = list;
++	list = p;
++}
++
++arena* arena_of(const void* p) {
++	auto at = reinterpret_cast<uintptr_t>(p), from = reinterpret_cast<uintptr_t>(region);
++	if(!region || at < from || at >= from + SLOT * SLOTS)
++		return nullptr;
++	return reinterpret_cast<arena*>(at & ~(SLOT - 1));
++}
++static slot_state& state_of(arena* a) {
++	return slots[(reinterpret_cast<uint8_t*>(a) - region) >> SLOT_BITS];
++}
++arena* arena_create() {
++	std::lock_guard<std::mutex> guard(region_lock);
++	reserve_region();
++	if(!region)
++		return nullptr;
++	for(size_t i = 0; i < SLOTS; ++i) {
++		if(slots[i].used)
++			continue;
++		auto* base = region + i * SLOT;
++		if(!VirtualAlloc(base, COMMIT, MEM_COMMIT, PAGE_READWRITE))
++			return nullptr;
++		auto* a = reinterpret_cast<arena*>(base);
++		std::memset(a, 0, sizeof(arena));
++		a->top = (sizeof(arena) + 63) & ~size_t{ 63 };
++		a->committed = COMMIT;
++		slots[i].used = true;
++		return a;
++	}
++	return nullptr;
++}
++void arena_destroy(arena* a) {
++	std::lock_guard<std::mutex> guard(region_lock);
++	auto& s = state_of(a);
++	VirtualFree(a, SLOT, MEM_DECOMMIT);
++	std::free(s.saved);
++	s = {};
++}
++bool arena_save(arena* a) {
++	auto& s = state_of(a);
++	size_t size = a->top;
++	auto* copy = static_cast<uint8_t*>(std::realloc(s.saved, size));
++	if(!copy)
++		return false;
++	s.saved = copy;
++	s.saved_size = size;
++	std::memcpy(copy, a, size);
++	return true;
++}
++size_t arena_restore(arena* a, bool) {
++	auto& s = state_of(a);
++	if(!s.saved)
++		return 0;
++	size_t committed = a->committed; // memory committed since stays committed
++	std::memcpy(a, s.saved, s.saved_size);
++	a->committed = committed;
++	return s.saved_size;
++}
++size_t arena_saved_size(arena* a) { return state_of(a).saved_size; }
++
++void* lua_allocate(void* ud, void* ptr, size_t osize, size_t nsize) {
++	auto* a = static_cast<arena*>(ud);
++	if(nsize == 0) {
++		if(ptr)
++			give(a, ptr, osize);
++		return nullptr;
++	}
++	if(!ptr)
++		return get(a, nsize);
++	if(osize <= SMALL && nsize <= SMALL ? (osize + 15) / 16 == (nsize + 15) / 16 : osize > SMALL && nsize > SMALL && big_class(osize) == big_class(nsize))
++		return ptr;
++	void* p = get(a, nsize);
++	if(!p)
++		return nullptr;
++	std::memcpy(p, ptr, osize < nsize ? osize : nsize);
++	give(a, ptr, osize);
++	return p;
++}
++// C++: a 16-byte header holds the size.
++static void* cpp_new(size_t n) {
++	if(!current)
++		return std::malloc(n ? n : 1);
++	auto* p = static_cast<size_t*>(get(current, n + 16));
++	if(!p)
++		return nullptr;
++	*p = n + 16;
++	return p + 2;
++}
++static void cpp_delete(void* q) {
++	if(!q)
++		return;
++	if(auto* a = arena_of(q)) {
++		auto* p = static_cast<size_t*>(q) - 2;
++		give(a, p, *p);
++	} else
++		std::free(q);
++}
++}
++
++void* operator new(size_t n) {
++	if(void* p = duelsim::cpp_new(n))
++		return p;
++	throw std::bad_alloc();
++}
++void* operator new[](size_t n) { return operator new(n); }
++void* operator new(size_t n, const std::nothrow_t&) noexcept { return duelsim::cpp_new(n); }
++void* operator new[](size_t n, const std::nothrow_t&) noexcept { return duelsim::cpp_new(n); }
++void operator delete(void* p) noexcept { duelsim::cpp_delete(p); }
++void operator delete[](void* p) noexcept { duelsim::cpp_delete(p); }
++void operator delete(void* p, size_t) noexcept { duelsim::cpp_delete(p); }
++void operator delete[](void* p, size_t) noexcept { duelsim::cpp_delete(p); }
++void operator delete(void* p, const std::nothrow_t&) noexcept { duelsim::cpp_delete(p); }
++void operator delete[](void* p, const std::nothrow_t&) noexcept { duelsim::cpp_delete(p); }
+diff --git a/duelsim_arena.h b/duelsim_arena.h
+new file mode 100644
+index 0000000..9d1c049
+--- /dev/null
++++ b/duelsim_arena.h
+@@ -0,0 +1,24 @@
++// DuelSim (2026-12-02): everything a duel allocates (C++ and Lua) lives in one block of memory, so a built duel can be saved and
++// restored by copying that block.
++#ifndef DUELSIM_ARENA_H
++#define DUELSIM_ARENA_H
++#include <cstddef>
++namespace duelsim {
++struct arena;
++arena* arena_create();
++void arena_destroy(arena* a);
++arena* arena_of(const void* p);
++bool arena_save(arena* a);
++// Copies the saved block back: only the pages written since when the system can tell, else (or full) all of it. Bytes copied, 0 = nothing saved.
++size_t arena_restore(arena* a, bool full);
++size_t arena_saved_size(arena* a);
++void* lua_allocate(void* ud, void* ptr, size_t osize, size_t nsize);
++extern thread_local arena* current;
++struct scope {
++	arena* before;
++	explicit scope(const void* duel) : before(current) { current = arena_of(duel); }
++	explicit scope(arena* a) : before(current) { current = a; }
++	~scope() { current = before; }
++};
++}
++#endif
+diff --git a/field.h b/field.h
+index a790eab..708aa5c 100644
+--- a/field.h
++++ b/field.h
+@@ -14,6 +14,7 @@
+ #include <set>
+ #include <unordered_map>
+ #include <unordered_set>
++#include <type_traits> //std::is_same_v
+ #include <utility> //std::forward
+ #include <vector>
+ #include "bit.h"
+@@ -273,6 +274,10 @@ struct processor {
+ 	card_set battle_destroy_rep;
+ 	card_set fusion_materials;
+ 	card_set operated_set;
++	// DuelSim ghost resolution (2026-12-01): while on, game actions are suppressed (see field::emplace_process) and report
++	// duelsim_ghost_value as their result (the action functions set it: cards affected, amount).
++	bool duelsim_ghost{ false };
++	int32_t duelsim_ghost_value{ 1 };
+ 	card_set discarded_set;
+ 	card_set destroy_canceled;
+ 	card_set delayed_enable_set;
+@@ -556,8 +561,29 @@ public:
+ 	int32_t is_able_to_enter_bp();
+ 
+ 	struct Step { uint16_t step; };
++	// The game actions a ghost resolution suppresses: the board is already in its after-state.
++	template<typename T>
++	static constexpr bool duelsim_is_action = std::is_same_v<T, Processors::Destroy> || std::is_same_v<T, Processors::Release> ||
++		std::is_same_v<T, Processors::SendTo> || std::is_same_v<T, Processors::MoveToField> || std::is_same_v<T, Processors::ChangePos> ||
++		std::is_same_v<T, Processors::SpSummon> || std::is_same_v<T, Processors::SpSummonStep> || std::is_same_v<T, Processors::Draw> ||
++		std::is_same_v<T, Processors::Damage> || std::is_same_v<T, Processors::Recover> || std::is_same_v<T, Processors::Equip> ||
++		std::is_same_v<T, Processors::GetControl> || std::is_same_v<T, Processors::SwapControl> || std::is_same_v<T, Processors::PayLPCost> ||
++		std::is_same_v<T, Processors::RemoveCounter> || std::is_same_v<T, Processors::RemoveOverlay> || std::is_same_v<T, Processors::XyzOverlay> ||
++		std::is_same_v<T, Processors::DiscardHand> || std::is_same_v<T, Processors::DiscardDeck> || std::is_same_v<T, Processors::SortDeck> ||
++		std::is_same_v<T, Processors::SummonRule> || std::is_same_v<T, Processors::SpSummonRule> || std::is_same_v<T, Processors::SpSummonRuleGroup> ||
++		std::is_same_v<T, Processors::FlipSummon> || std::is_same_v<T, Processors::MonsterSet> || std::is_same_v<T, Processors::SpellSet> ||
++		std::is_same_v<T, Processors::SpellSetGroup> || std::is_same_v<T, Processors::AttackDisable> || std::is_same_v<T, Processors::ControlAdjust> ||
++		std::is_same_v<T, Processors::SelfDestroyUnique> || std::is_same_v<T, Processors::SelfDestroy> || std::is_same_v<T, Processors::SelfToGrave> ||
++		std::is_same_v<T, Processors::TrapMonsterAdjust>;
+ 	template<typename T, typename... Args>
+ 	constexpr inline void emplace_process(Step step, Args&&... args) {
++		if constexpr(duelsim_is_action<T>) {
++			if(core.duelsim_ghost) {
++				Processors::emplace_variant<Processors::DuelsimGhost>(core.subunits, uint16_t{ 0 }, uint8_t{ 2 }, core.duelsim_ghost_value);
++				core.duelsim_ghost_value = 1;
++				return;
++			}
++		}
+ 		Processors::emplace_variant<T>(core.subunits, step.step, std::forward<Args>(args)...);
+ 	}
+ 	template<typename T, typename... Args>
+@@ -602,6 +628,7 @@ public:
+ 	bool process(Processors::Adjust& arg);
+ 	bool process(Processors::Startup& arg);
+ 	bool process(Processors::RefreshRelay& arg);
++	bool process(Processors::DuelsimGhost& arg);
+ 
+ 	//operations
+ 	int32_t negate_chain(uint8_t chaincount);
+diff --git a/interpreter.cpp b/interpreter.cpp
+index ffe92f5..cb8e28b 100644
+--- a/interpreter.cpp
++++ b/interpreter.cpp
+@@ -7,6 +7,7 @@
+ #include <cstring> //std::memcpy
+ #include <utility> //std::exchange
+ #include <vector>
++#include "duelsim_arena.h"
+ #include "duel.h"
+ #include "card.h"
+ #include "effect.h"
+@@ -29,7 +30,7 @@ void ocgcore_lua_api_check(void* state, const char* error_message) {
+ }
+ 
+ interpreter::interpreter(duel* pd, const OCG_DuelOptions& options): coroutines(256), deleted(pd) {
+-	lua_state = luaL_newstate();
++	lua_state = duelsim::current ? lua_newstate(duelsim::lua_allocate, duelsim::current) : luaL_newstate();
+ 	current_state = lua_state;
+ 	pduel = pd;
+ 	no_action = 0;
+diff --git a/libdebug.cpp b/libdebug.cpp
+index 34e962c..51685c4 100644
+--- a/libdebug.cpp
++++ b/libdebug.cpp
+@@ -4,8 +4,10 @@
+  *
+  * SPDX-License-Identifier: AGPL-3.0-or-later
+  */
++#include <algorithm>
+ #include "card.h"
+ #include "duel.h"
++#include "effect.h"
+ #include "field.h"
+ #include "scriptlib.h"
+ 
+@@ -44,7 +46,20 @@ LUA_STATIC_FUNCTION(AddCard) {
+ 		return 0;
+ 	auto& field = pduel->game_field;
+ 	if(field->is_location_useable(playerid, location, sequence)) {
+-		card* pcard = pduel->new_card(code);
++		card* pcard = nullptr;
++		if(auto pooled = pduel->duelsim_pool.find(code); pooled != pduel->duelsim_pool.end() && !pooled->second.empty()) {
++			pcard = pooled->second.back();
++			pooled->second.pop_back();
++			// Numbered as if made now: cards and effects are ordered by these.
++			std::vector<effect*> own;
++			for(auto& entry : pcard->indexer)
++				own.push_back(entry.first);
++			std::sort(own.begin(), own.end(), [](effect* a, effect* b) { return a->id < b->id; });
++			for(auto* peffect : own)
++				peffect->id = peffect->initial_id = field->infos.field_id++;
++			pcard->cardid = field->infos.card_id++;
++		} else
++			pcard = pduel->new_card(code);
+ 		pcard->owner = owner;
+ 		if(location == LOCATION_EXTRA && (position == 0 || (pcard->data.type & TYPE_PENDULUM) == 0))
+ 			position = POS_FACEDOWN_DEFENSE;
+@@ -164,7 +179,10 @@ LUA_STATIC_FUNCTION(ReloadFieldBegin) {
+ 	auto flag = lua_get<uint64_t>(L, 1);
+ 	auto rule = lua_get<uint8_t, 3>(L, 2);
+ 	bool build = lua_get<bool, false>(L, 3);
+-	pduel->clear();
++	if(pduel->duelsim_pooled)
++		pduel->duelsim_pooled = false;
++	else
++		pduel->clear();
+ #define CHECK(MR) case MR : { flag |= DUEL_MODE_MR##MR; break; }
+ 	if(rule && !build) {
+ 		switch (rule) {
+diff --git a/ocgapi.cpp b/ocgapi.cpp
+index 6f7907b..07ff450 100644
+--- a/ocgapi.cpp
++++ b/ocgapi.cpp
+@@ -7,6 +7,7 @@
+ #include <cstring> //std::memcpy
+ #include <new> //std::nothrow
+ #include <vector>
++#include "duelsim_arena.h"
+ #include "ocgapi.h"
+ #include "interpreter.h"
+ #include "duel.h"
+@@ -40,6 +41,8 @@ OCGAPI int OCG_CreateDuel(OCG_Duel* out_ocg_duel, const OCG_DuelOptions* options
+ 		options.cardReaderDone = [](void* /*payload*/, OCG_CardData* /*data*/) {};
+ 		options.payload4 = nullptr;
+ 	}
++	auto* own_arena = duelsim::arena_create();
++	duelsim::scope in_arena(own_arena);
+ 	auto* duelPtr = new (std::nothrow) duel(options);
+ 	if(duelPtr == nullptr)
+ 		return OCG_DUEL_CREATION_NOT_CREATED;
+@@ -48,11 +51,16 @@ OCGAPI int OCG_CreateDuel(OCG_Duel* out_ocg_duel, const OCG_DuelOptions* options
+ }
+ 
+ OCGAPI void OCG_DestroyDuel(OCG_Duel ocg_duel) {
++	if(auto* own_arena = duelsim::arena_of(ocg_duel)) {
++		duelsim::arena_destroy(own_arena); // everything the duel allocated
++		return;
++	}
+ 	if(ocg_duel)
+ 		delete static_cast<duel*>(ocg_duel);
+ }
+ 
+ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	auto& game_field = *(pduel->game_field);
+ 	const auto& info = *info_ptr;
+@@ -97,11 +105,348 @@ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr)
+ }
+ 
+ OCGAPI void OCG_StartDuel(OCG_Duel ocg_duel) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	pduel->game_field->emplace_process<Processors::Startup>();
+ }
+ 
++/*** DUELSIM ADDITIONS (2026-12-01) ***/
++// The card at (con, loc, seq), any zone; nullptr when there is none.
++static card* duelsim_find_card(field& game_field, uint8_t con, uint32_t loc, uint32_t seq) {
++	if(con > 1)
++		return nullptr;
++	auto& p = game_field.player[con];
++	auto at = [seq](const auto& list) -> card* { return seq < list.size() ? list[seq] : nullptr; };
++	switch(loc) {
++	case LOCATION_MZONE:
++	case LOCATION_SZONE:
++		return game_field.get_field_card(con, loc, seq);
++	case LOCATION_DECK:
++		return at(p.list_main);
++	case LOCATION_HAND:
++		return at(p.list_hand);
++	case LOCATION_GRAVE:
++		return at(p.list_grave);
++	case LOCATION_REMOVED:
++		return at(p.list_remove);
++	case LOCATION_EXTRA:
++		return at(p.list_extra);
++	}
++	return nullptr;
++}
++
++// Out of its zone with no event: field effects off, and the temporary effects that end when a card leaves the
++// field dropped when it was on the field. No shuffle is flagged (the caller's deck order stays as it is).
++static void duelsim_take_out(field& game_field, card* pcard) {
++	const bool was_on_field = (pcard->current.location & LOCATION_ONFIELD) != 0;
++	const bool shuffle_disabled = game_field.core.shuffle_check_disabled;
++	const bool deck_check[2] = { game_field.core.shuffle_deck_check[0], game_field.core.shuffle_deck_check[1] };
++	game_field.core.shuffle_check_disabled = true;
++	game_field.remove_card(pcard);
++	game_field.core.shuffle_check_disabled = shuffle_disabled;
++	game_field.core.shuffle_deck_check[0] = deck_check[0];
++	game_field.core.shuffle_deck_check[1] = deck_check[1];
++	game_field.core.just_sent_cards.erase(pcard);
++	if(was_on_field)
++		pcard->reset(RESET_LEAVE, RESET_EVENT);
++}
++
++OCGAPI int OCG_DuelMoveCardSilent(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq,
++                                  uint8_t to_con, uint32_t to_loc, uint32_t to_seq, uint32_t to_pos) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	auto& game_field = *(pduel->game_field);
++	card* pcard = duelsim_find_card(game_field, con, loc, seq);
++	if(pcard == nullptr || to_con > 1 || bit::popcnt(to_loc) != 1)
++		return 0;
++	const bool to_field = (to_loc & LOCATION_ONFIELD) != 0;
++	if(to_field && !(con == to_con && loc == to_loc && seq == to_seq) && !game_field.is_location_useable(to_con, to_loc, to_seq))
++		return 0;
++	duelsim_take_out(game_field, pcard);
++	const bool shuffle_disabled = game_field.core.shuffle_check_disabled;
++	game_field.core.shuffle_check_disabled = true;
++	game_field.add_card(to_con, pcard, static_cast<uint8_t>(to_loc), static_cast<uint8_t>(to_seq));
++	game_field.core.shuffle_check_disabled = shuffle_disabled;
++	if(pcard->current.location == 0)
++		return 0;
++	pcard->current.position = to_pos;
++	if(!to_field || (to_pos & POS_FACEUP))
++		pcard->enable_field_effect(true);
++	else
++		pcard->enable_field_effect(false);
++	if(to_loc == LOCATION_MZONE)
++		pcard->set_status(STATUS_PROC_COMPLETE, TRUE);
++	game_field.adjust_instant();
++	return 1;
++}
++
++OCGAPI int OCG_DuelRemoveCardSilent(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	auto& game_field = *(pduel->game_field);
++	card* pcard = duelsim_find_card(game_field, con, loc, seq);
++	if(pcard == nullptr)
++		return 0;
++	duelsim_take_out(game_field, pcard);
++	pcard->enable_field_effect(false);
++	game_field.adjust_instant();
++	return 1;
++}
++
++OCGAPI int OCG_DuelSetCardTurnState(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint32_t arrival_turn,
++                                    uint32_t attacks_declared) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	card* pcard = duelsim_find_card(*(pduel->game_field), con, loc, seq);
++	if(pcard == nullptr)
++		return 0;
++	pcard->turnid = static_cast<uint16_t>(arrival_turn);
++	pcard->attack_announce_count = attacks_declared;
++	pcard->announce_count = attacks_declared;
++	return 1;
++}
++
++OCGAPI int OCG_DuelAddCardBattle(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint8_t other_con,
++                                 uint32_t other_loc, uint32_t other_seq, uint32_t kind) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	auto& game_field = *(pduel->game_field);
++	card* pcard = duelsim_find_card(game_field, con, loc, seq);
++	if(pcard == nullptr)
++		return 0;
++	card* other = nullptr;
++	if(other_loc != 0) {
++		other = duelsim_find_card(game_field, other_con, other_loc, other_seq);
++		if(other == nullptr)
++			return 0;
++	}
++	if(kind & 1)
++		pcard->announced_cards.addcard(other);
++	if(kind & 2) {
++		++pcard->attacked_count;
++		pcard->attacked_cards.addcard(other);
++		++game_field.core.battled_count[game_field.infos.turn_player];
++	}
++	if(kind & 4) {
++		pcard->battled_cards.addcard(other);
++		if(other)
++			other->battled_cards.addcard(pcard);
++	}
++	return 1;
++}
++
++OCGAPI int OCG_DuelGhostResolve(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint64_t description,
++                                uint8_t player, const uint32_t* targets, uint32_t target_count, int32_t target_param) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	auto& game_field = *(pduel->game_field);
++	card* pcard = duelsim_find_card(game_field, con, loc, seq);
++	if(pcard == nullptr || player > 1)
++		return 0;
++	effect* found = nullptr;
++	for(effect* peffect : pduel->effects) {
++		if(peffect->owner != pcard || !peffect->operation)
++			continue;
++		if(description != 0 && peffect->description != description)
++			continue;
++		if(found != nullptr && description == 0) {
++			// Several effects with an operation: a Spell/Trap's activation is the one an answer without a number means.
++			const bool was = (found->type & EFFECT_TYPE_ACTIVATE) != 0, is = (peffect->type & EFFECT_TYPE_ACTIVATE) != 0;
++			if(was == is)
++				return 0;
++			if(was)
++				continue;
++		}
++		found = peffect;
++		if(description != 0)
++			break;
++	}
++	if(found == nullptr)
++		return 0;
++	card_set target_set;
++	for(uint32_t i = 0; i < target_count; ++i) {
++		card* target = duelsim_find_card(game_field, static_cast<uint8_t>(targets[i * 3]), targets[i * 3 + 1], targets[i * 3 + 2]);
++		if(target == nullptr)
++			return 0;
++		target_set.insert(target);
++	}
++	group* target_group = nullptr;
++	if(!target_set.empty()) {
++		target_group = pduel->new_group(target_set);
++		target_group->is_readonly = 1;
++	}
++	// The whole activation again, actions suppressed: its cost and target (what they register stays: a union's once-per-turn flag is
++	// set in its target function), the recorded targets put back in place of what the target function picked, then the operation.
++	game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 0 }, target_param, found, player, target_group);
++	if(found->cost)
++		game_field.emplace_process<Processors::ExecuteCost>(found, player);
++	if(found->target) {
++		game_field.emplace_process<Processors::ExecuteTarget>(found, player);
++		game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 3 }, 0, nullptr, player, target_group);
++	}
++	game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 4 });
++	game_field.emplace_process<Processors::ExecuteOperation>(found, player);
++	game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 1 });
++	return 1;
++}
++
++OCGAPI int OCG_StartDuelAt(OCG_Duel ocg_duel, uint8_t turn_player, uint32_t turn_count, uint32_t phase,
++                           uint8_t entry, uint32_t normal_summons_used, uint32_t battle_phases_done, uint32_t phase_after_battle) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	auto& game_field = *(pduel->game_field);
++	auto& core = game_field.core;
++	if(turn_player > 1 || turn_count < 1)
++		return 0;
++	auto& infos = game_field.infos;
++	infos.turn_id = static_cast<int16_t>(turn_count);
++	// Each player's own turn count: the turn player has had the odd or the even turns, the other one the rest.
++	infos.turn_id_by_player[turn_player] = static_cast<int16_t>((turn_count + 1) / 2);
++	infos.turn_id_by_player[1 - turn_player] = static_cast<int16_t>(turn_count / 2);
++	infos.turn_player = turn_player;
++	core.summon_count[turn_player] = normal_summons_used;
++	core.battle_phase_count[turn_player] = battle_phases_done;
++	core.shuffle_hand_check[0] = core.shuffle_hand_check[1] = false;
++	core.shuffle_deck_check[0] = core.shuffle_deck_check[1] = false;
++	core.phase_action = false;
++	auto clear_new_chains = [&core]() {
++		core.new_fchain.clear();
++		core.new_ochain.clear();
++		core.quick_f_chain.clear();
++		core.delayed_quick_tmp.clear();
++	};
++	auto new_phase_message = [pduel, &infos]() {
++		auto message = pduel->new_message(MSG_NEW_PHASE);
++		message->write<uint16_t>(infos.phase);
++	};
++	// What a turn step does when the phase begins (the engine's own, from field::process(Processors::Turn&)),
++	// for the phases whose beginning step also reads the previous step's answer.
++	auto begin_phase = [&](uint16_t new_phase, bool announce) {
++		infos.phase = new_phase;
++		clear_new_chains();
++		if(announce)  // Main Phase 2 is announced later, by its open step (15), as in the engine's own turn.
++			new_phase_message();
++		game_field.raise_event(nullptr, EVENT_PHASE_START + new_phase, nullptr, 0, 0, turn_player, 0);
++		game_field.process_instant_event();
++		game_field.adjust_all();
++	};
++	{
++		auto message = pduel->new_message(MSG_NEW_TURN);
++		message->write<uint8_t>(turn_player);
++	}
++	// Placed cards were checked for negation before their equips / targets were set (Cyber Phoenix negating an equip on it): again.
++	for(auto& p : game_field.player) {
++		for(card* pcard : p.list_mzone)
++			if(pcard)
++				game_field.add_to_disable_check_list(pcard);
++		for(card* pcard : p.list_szone)
++			if(pcard)
++				game_field.add_to_disable_check_list(pcard);
++	}
++	game_field.adjust_instant();
++	// Processors::Turn steps: 1 Draw Phase start, 2 before the draw, 3 the draw, 5 Standby start, 7 Main 1 start,
++	// 9 Main 1 open, 10 Battle start, 12 Battle Step, 13 Main 2 start, 15 Main 2 open, 16 End start, 18 End open.
++	// entry 0 "open": the phase's start events have already happened, its next chain window or prompt comes first.
++	// entry 1 "start": the phase's start events (and the Draw Phase's draw) are still to come.
++	// entry 2 "end": the phase is ending: its end-of-phase triggers and chain windows (Processors::PhaseEvent) come first.
++	// For the Draw, Standby and End Phases, open and end are the same window (PhaseEvent is where the phase is open).
++	uint16_t step;
++	if(entry > 2)
++		return 0;
++	const bool start = entry == 1;
++	const bool end = entry == 2;
++	switch(phase) {
++	case PHASE_DRAW:
++		if(start) {
++			core.hand_adjusted = false;
++			infos.phase = PHASE_DRAW;
++			game_field.raise_event(nullptr, EVENT_PHASE_START + PHASE_DRAW, nullptr, 0, 0, turn_player, 0);
++			game_field.process_instant_event();
++			game_field.adjust_all();
++			step = 2;
++		} else {
++			infos.phase = PHASE_DRAW;
++			new_phase_message();
++			game_field.emplace_process<Processors::PhaseEvent>(PHASE_DRAW);
++			step = 5;
++		}
++		break;
++	case PHASE_STANDBY:
++		if(start) {
++			step = 5;
++		} else {
++			infos.phase = PHASE_STANDBY;
++			new_phase_message();
++			game_field.emplace_process<Processors::PhaseEvent>(PHASE_STANDBY);
++			step = 7;
++		}
++		break;
++	case PHASE_MAIN1:
++		infos.phase = PHASE_MAIN1;
++		step = start ? 7 : 9;
++		break;
++	case PHASE_BATTLE_START:
++	case PHASE_BATTLE_STEP:
++	case PHASE_BATTLE:
++		if(end && phase == PHASE_BATTLE_START) {
++			// The start step's end: its chain windows (Processors::Turn step 11), then the Battle Step.
++			if(core.battle_phase_count[turn_player] == 0)
++				core.battle_phase_count[turn_player] = 1;
++			infos.phase = PHASE_BATTLE_START;
++			step = 11;
++		} else if(end) {
++			// The Battle Phase's end (end-of-Battle-Phase triggers: Gladiator Beasts...): Processors::BattleCommand's
++			// "normal end of battle step" (41), which hands the next phase to the turn's step 13.
++			if(core.battle_phase_count[turn_player] == 0)
++				core.battle_phase_count[turn_player] = 1;
++			infos.phase = PHASE_BATTLE_STEP;
++			game_field.emplace_process<Processors::BattleCommand>(field::Step{ 41 });
++			if(auto* battle = Processors::get_opt_variant<Processors::BattleCommand>(core.subunits.back()))
++				battle->phase_to_change_to = phase_after_battle == PHASE_END ? 3 : 2;
++			step = 13;
++		} else if(start) {
++			++core.battle_phase_count[turn_player];
++			begin_phase(PHASE_BATTLE_START, true);
++			step = 11;
++		} else {
++			if(core.battle_phase_count[turn_player] == 0)
++				core.battle_phase_count[turn_player] = 1;
++			infos.phase = PHASE_BATTLE_STEP;
++			new_phase_message();
++			core.chain_attack = false;
++			step = 12;
++		}
++		break;
++	case PHASE_MAIN2:
++		if(start) {
++			core.skip_m2 = false;
++			begin_phase(PHASE_MAIN2, false);
++			step = 14;
++		} else {
++			infos.phase = PHASE_MAIN2;
++			step = 15;
++		}
++		break;
++	case PHASE_END:
++		if(start) {
++			step = 16;
++		} else {
++			infos.phase = PHASE_END;
++			new_phase_message();
++			clear_new_chains();
++			game_field.emplace_process<Processors::PhaseEvent>(PHASE_END);
++			step = 19;
++		}
++		break;
++	default:
++		return 0;
++	}
++	game_field.emplace_process<Processors::Turn>(field::Step{ step }, turn_player);
++	return 1;
++}
++
+ OCGAPI int OCG_DuelProcess(OCG_Duel ocg_duel) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	pduel->buff.clear();
+ 	auto flag = OCG_DUEL_STATUS_END;
+@@ -113,6 +458,7 @@ OCGAPI int OCG_DuelProcess(OCG_Duel ocg_duel) {
+ }
+ 
+ OCGAPI void* OCG_DuelGetMessage(OCG_Duel ocg_duel, uint32_t* length) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	pduel->generate_buffer();
+ 	if(length)
+@@ -121,16 +467,19 @@ OCGAPI void* OCG_DuelGetMessage(OCG_Duel ocg_duel, uint32_t* length) {
+ }
+ 
+ OCGAPI void OCG_DuelSetResponse(OCG_Duel ocg_duel, const void* buffer, uint32_t length) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	pduel->set_response(buffer, length);
+ }
+ 
+ OCGAPI int OCG_LoadScript(OCG_Duel ocg_duel, const char* buffer, uint32_t length, const char* name) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	return pduel->lua->load_script(buffer, length, name);
+ }
+ 
+ OCGAPI uint32_t OCG_DuelQueryCount(OCG_Duel ocg_duel, uint8_t team, uint32_t loc) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	if(team > 1)
+ 		return 0;
+@@ -171,6 +520,7 @@ ForceInline void insert_value(std::vector<uint8_t>& vec, T2 val) {
+ }
+ 
+ OCGAPI void* OCG_DuelQuery(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryInfo* info_ptr) {
++	duelsim::scope in_arena(ocg_duel);
+ 	const auto& info = *info_ptr;
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	if(bit::popcnt(info.loc & ~LOCATION_OVERLAY) != 1)
+@@ -198,6 +548,7 @@ OCGAPI void* OCG_DuelQuery(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryI
+ }
+ 
+ OCGAPI void* OCG_DuelQueryLocation(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryInfo* info_ptr) {
++	duelsim::scope in_arena(ocg_duel);
+ 	const auto& info = *info_ptr;
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	auto& buffer = pduel->query_buffer;
+@@ -241,6 +592,7 @@ OCGAPI void* OCG_DuelQueryLocation(OCG_Duel ocg_duel, uint32_t* length, const OC
+ }
+ 
+ OCGAPI void* OCG_DuelQueryField(OCG_Duel ocg_duel, uint32_t* length) {
++	duelsim::scope in_arena(ocg_duel);
+ 	auto* pduel = static_cast<duel*>(ocg_duel);
+ 	auto& query = pduel->query_buffer;
+ 	query.clear();
+@@ -292,3 +644,33 @@ OCGAPI void* OCG_DuelQueryField(OCG_Duel ocg_duel, uint32_t* length) {
+ 		*length = static_cast<uint32_t>(query.size());
+ 	return query.data();
+ }
++
++/*** DUELSIM ADDITIONS (2026-12-02): save / restore ***/
++OCGAPI int OCG_DuelsimPool(OCG_Duel ocg_duel, const uint32_t* codes, uint32_t count, uint64_t flags) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	pduel->clear();
++	pduel->game_field->core.duel_options = flags;
++	for(uint32_t i = 0; i < count; ++i)
++		pduel->duelsim_pool[codes[i]].push_back(pduel->new_card(codes[i]));
++	pduel->duelsim_pooled = true;
++	return 1;
++}
++OCGAPI uint64_t OCG_DuelsimSave(OCG_Duel ocg_duel) {
++	auto* own_arena = duelsim::arena_of(ocg_duel);
++	if(!own_arena)
++		return 0;
++	duelsim::scope in_arena(own_arena);
++	auto* L = static_cast<duel*>(ocg_duel)->lua->lua_state;
++	lua_gc(L, LUA_GCCOLLECT);
++	lua_gc(L, LUA_GCSETPAUSE, 1000); // a line's garbage goes with the restore: no collecting unless it grows tenfold
++	return duelsim::arena_save(own_arena) ? duelsim::arena_saved_size(own_arena) : 0;
++}
++OCGAPI uint64_t OCG_DuelsimRestore(OCG_Duel ocg_duel, const uint64_t* seed) {
++	auto* own_arena = duelsim::arena_of(ocg_duel);
++	if(!own_arena)
++		return 0;
++	size_t copied = duelsim::arena_restore(own_arena, false);
++	static_cast<duel*>(ocg_duel)->reseed(seed); // else every line would have the same luck (without a saved duel: only this)
++	return copied;
++}
+diff --git a/ocgapi.h b/ocgapi.h
+index 661de40..05d7a86 100644
+--- a/ocgapi.h
++++ b/ocgapi.h
+@@ -34,6 +34,52 @@ OCGAPI void OCG_DestroyDuel(OCG_Duel ocg_duel);
+ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr);
+ OCGAPI void OCG_StartDuel(OCG_Duel ocg_duel);
+ 
++/*** DUELSIM ADDITIONS (2026-12-01): a board built mid-turn, corrected without game actions ***/
++/* Moves the card at (con, loc, seq) to (to_con, to_loc, to_seq) in to_pos, silently: no event, no trigger, no
++   message, no shuffle. For deck/hand/grave/banished/extra, to_seq is ignored except deck 0 = top, 1 = bottom.
++   Returns 1 when moved, 0 when there is no such card or the target zone is unusable. */
++OCGAPI int OCG_DuelMoveCardSilent(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq,
++                                  uint8_t to_con, uint32_t to_loc, uint32_t to_seq, uint32_t to_pos);
++/* Takes the card at (con, loc, seq) out of the duel silently (it is left out of every zone). Returns 1 / 0. */
++OCGAPI int OCG_DuelRemoveCardSilent(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq);
++/* Instead of OCG_StartDuel: starts the duel inside turn turn_count of turn_player, in phase (PHASE_DRAW, _STANDBY,
++   _MAIN1, _BATTLE_START, _BATTLE_STEP or _BATTLE, _MAIN2, _END), with the board as placed by OCG_DuelNewCard / a puzzle
++   (no opening draws). entry: 0 = the phase is open (its start events already happened), 1 = at the phase's start (its
++   start events, and for the Draw Phase the draw, still to come), 2 = at the phase's end (its end-of-phase triggers and
++   chain windows first; for the Battle Phase, phase_after_battle says where the turn goes next: PHASE_MAIN2 or
++   PHASE_END). normal_summons_used / battle_phases_done: this turn's counts so far. Returns 1, or 0 when unsupported. */
++OCGAPI int OCG_StartDuelAt(OCG_Duel ocg_duel, uint8_t turn_player, uint32_t turn_count, uint32_t phase,
++                           uint8_t entry, uint32_t normal_summons_used, uint32_t battle_phases_done, uint32_t phase_after_battle);
++
++/* A card's state from earlier in this turn, which no game action may set (statuses and flags are set from Lua:
++   Card.SetStatus, Card.RegisterFlagEffect). arrival_turn: the turn it arrived where it is (Card.GetTurnID; 0 = unknown).
++   attacks_declared: its attack declarations this turn. Returns 1 / 0 (no such card). */
++OCGAPI int OCG_DuelSetCardTurnState(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint32_t arrival_turn,
++                                    uint32_t attacks_declared);
++/* Records that the card at (con, loc, seq) declared an attack on / attacked / battled the card at (other_con, other_loc,
++   other_seq) this turn (other_loc 0 = a direct attack). kind: 1 attack declared, 2 attacked (the attack went ahead),
++   4 battled (both sides record it), any sum. Returns 1 / 0. */
++OCGAPI int OCG_DuelAddCardBattle(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint8_t other_con,
++                                 uint32_t other_loc, uint32_t other_seq, uint32_t kind);
++
++/* Save / restore (2026-12-02). Pool: an empty field and these cards made ahead (initial_effect run), dealt by Debug.AddCard in the next
++   puzzle. Save: the whole duel as it is (bytes saved, 0 = unavailable). Restore: back to it, with a new random seed (bytes copied). Only
++   between API calls, never from a callback. */
++OCGAPI int OCG_DuelsimPool(OCG_Duel ocg_duel, const uint32_t* codes, uint32_t count, uint64_t flags);
++OCGAPI uint64_t OCG_DuelsimSave(OCG_Duel ocg_duel);
++OCGAPI uint64_t OCG_DuelsimRestore(OCG_Duel ocg_duel, const uint64_t* seed);
++
++/* Ghost resolution: the effect of the card at (con, loc, seq) whose description is `description` (aux.Stringid code;
++   0 = its only effect with an operation) resolves again for `player`, with game actions suppressed (no card moves, no
++   summons, draws, damage, LP or control changes: the board is already in its after-state; each suppressed action
++   reports success to the script). What the operation registers (lingering effects, flags) stays, with its resets.
++   targets: target_count triples (con, loc, seq) of its targets where they are now. target_param: the link's target
++   parameter. Queued: it runs at the next OCG_DuelProcess, in call order, before a following OCG_StartDuelAt's turn.
++   Prompts the operation asks come out as usual and are answered as usual. Returns 1, or 0 (no such card / effect /
++   target). */
++OCGAPI int OCG_DuelGhostResolve(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint64_t description,
++                                uint8_t player, const uint32_t* targets, uint32_t target_count, int32_t target_param);
++
+ /*** DUEL PROCESSING AND QUERYING ***/
+ OCGAPI int OCG_DuelProcess(OCG_Duel ocg_duel);
+ OCGAPI void* OCG_DuelGetMessage(OCG_Duel ocg_duel, uint32_t* length);
+diff --git a/operations.cpp b/operations.cpp
+index 7554513..8b64eb8 100644
+--- a/operations.cpp
++++ b/operations.cpp
+@@ -127,6 +127,7 @@ void field::xyz_overlay(card* target, card* material, bool send_materials_to_gra
+ 	xyz_overlay(target, card_set{ material }, send_materials_to_grave);
+ }
+ void field::get_control(card_set targets, effect* reason_effect, uint8_t chose_player, uint8_t playerid, uint16_t reset_phase, uint8_t reset_count, uint32_t zone) {
++	if(core.duelsim_ghost) { core.operated_set = targets; core.duelsim_ghost_value = static_cast<int32_t>(targets.size()); } // DuelSim ghost resolution
+ 	group* ng = pduel->new_group(std::move(targets));
+ 	ng->is_readonly = TRUE;
+ 	emplace_process<Processors::GetControl>(reason_effect, chose_player, ng, playerid, reset_phase, reset_count, zone);
+@@ -145,12 +146,15 @@ void field::swap_control(effect* reason_effect, uint32_t reason_player, card* pc
+ 	swap_control(reason_effect, reason_player, card_set{ pcard1 }, card_set{ pcard2 }, reset_phase, reset_count);
+ }
+ void field::equip(uint8_t equip_player, card* equip_card, card* target, bool faceup, bool is_step) {
++	if(core.duelsim_ghost) { core.operated_set = card_set{}; core.duelsim_ghost_value = static_cast<int32_t>(1); } // DuelSim ghost resolution
+ 	emplace_process<Processors::Equip>(equip_player, equip_card, target, faceup, is_step);
+ }
+ void field::draw(effect* reason_effect, uint32_t reason, uint8_t reason_player, uint8_t playerid, uint16_t count) {
++	if(core.duelsim_ghost) { core.operated_set = card_set{}; core.duelsim_ghost_value = static_cast<int32_t>(count); } // DuelSim ghost resolution
+ 	emplace_process<Processors::Draw>(reason_effect, reason, reason_player, playerid, count);
+ }
+ void field::damage(effect* reason_effect, uint32_t reason, uint8_t reason_player, card* reason_card, uint8_t playerid, uint32_t amount, bool is_step) {
++	if(core.duelsim_ghost) { core.operated_set = card_set{}; core.duelsim_ghost_value = static_cast<int32_t>(amount); } // DuelSim ghost resolution
+ 	if(reason & REASON_BATTLE)
+ 		reason_effect = nullptr;
+ 	else
+@@ -158,6 +162,7 @@ void field::damage(effect* reason_effect, uint32_t reason, uint8_t reason_player
+ 	emplace_process<Processors::Damage>(reason_effect, reason, reason_player, reason_card, playerid, amount, is_step);
+ }
+ void field::recover(effect* reason_effect, uint32_t reason, uint32_t reason_player, uint32_t playerid, uint32_t amount, bool is_step) {
++	if(core.duelsim_ghost) { core.operated_set = card_set{}; core.duelsim_ghost_value = static_cast<int32_t>(amount); } // DuelSim ghost resolution
+ 	emplace_process<Processors::Recover>(reason_effect, reason, reason_player, playerid, amount, is_step);
+ }
+ void field::summon(uint8_t sumplayer, card* target, effect* proc, bool ignore_count, uint8_t min_tribute, uint32_t zone) {
+@@ -173,6 +178,7 @@ void field::special_summon_rule_group(uint8_t sumplayer, uint32_t summon_type) {
+ 	emplace_process<Processors::SpSummonRuleGroup>(sumplayer, summon_type);
+ }
+ void field::special_summon(card_set target, uint32_t sumtype, uint8_t sumplayer, uint8_t playerid, bool nocheck, bool nolimit, uint8_t positions, uint32_t zone) {
++	if(core.duelsim_ghost) { core.operated_set = target; core.duelsim_ghost_value = static_cast<int32_t>(target.size()); } // DuelSim ghost resolution
+ 	if((positions & POS_FACEDOWN) && is_player_affected_by_effect(sumplayer, EFFECT_DEVINE_LIGHT))
+ 		positions = (positions & POS_FACEUP) | ((positions & POS_FACEDOWN) >> 1);
+ 	effect_set eset;
+@@ -211,6 +217,7 @@ void field::special_summon(card_set target, uint32_t sumtype, uint8_t sumplayer,
+ 	emplace_process<Processors::SpSummon>(core.reason_effect, core.reason_player, pgroup, zone);
+ }
+ void field::special_summon_step(card* target, uint32_t sumtype, uint8_t sumplayer, uint8_t playerid, bool nocheck, bool nolimit, uint8_t positions, uint32_t zone) {
++	if(core.duelsim_ghost) { core.operated_set = card_set{ target }; core.duelsim_ghost_value = static_cast<int32_t>(1); } // DuelSim ghost resolution
+ 	if((positions & POS_FACEDOWN) && is_player_affected_by_effect(sumplayer, EFFECT_DEVINE_LIGHT))
+ 		positions = (positions & POS_FACEUP) | ((positions & POS_FACEDOWN) >> 1);
+ 	if((positions & POS_FACEUP) && check_unique_onfield(target, playerid, LOCATION_MZONE))
+@@ -252,6 +259,7 @@ void field::special_summon_complete(effect* reason_effect, uint8_t reason_player
+ 	emplace_process<Processors::SpSummon>(Step{ 1 }, reason_effect, reason_player, ng, 0);
+ }
+ void field::destroy(card_set targets, effect* reason_effect, uint32_t reason, uint8_t reason_player, uint8_t playerid, uint16_t destination, uint32_t sequence) {
++	if(core.duelsim_ghost) { core.operated_set = targets; core.duelsim_ghost_value = static_cast<int32_t>(targets.size()); } // DuelSim ghost resolution
+ 	const auto destroy_canceled_end = core.destroy_canceled.cend();
+ 	for(auto cit = targets.begin(); cit != targets.end();) {
+ 		card* pcard = *cit;
+@@ -287,6 +295,7 @@ void field::destroy(card* target, effect* reason_effect, uint32_t reason, uint8_
+ 	destroy(card_set{ target }, reason_effect, reason, reason_player, playerid, destination, sequence);
+ }
+ void field::release(card_set targets, effect* reason_effect, uint32_t reason, uint8_t reason_player) {
++	if(core.duelsim_ghost) { core.operated_set = targets; core.duelsim_ghost_value = static_cast<int32_t>(targets.size()); } // DuelSim ghost resolution
+ 	for(auto& pcard : targets) {
+ 		pcard->temp.reason = pcard->current.reason;
+ 		pcard->temp.reason_effect = pcard->current.reason_effect;
+@@ -306,6 +315,7 @@ void field::release(card* target, effect* reason_effect, uint32_t reason, uint8_
+ // set current.reason, sendto_param
+ // send-to in scripts: here->PROCESSOR_SENDTO, step 0
+ void field::send_to(card_set targets, effect* reason_effect, uint32_t reason, uint8_t reason_player, uint8_t playerid, uint16_t destination, uint32_t sequence, uint8_t position, bool ignore) {
++	if(core.duelsim_ghost) { core.operated_set = targets; core.duelsim_ghost_value = static_cast<int32_t>(targets.size()); } // DuelSim ghost resolution
+ 	if(destination & LOCATION_ONFIELD)
+ 		return;
+ 	for(auto& pcard : targets) {
+@@ -369,6 +379,7 @@ void field::move_to_field(card* target, uint8_t move_player, uint8_t playerid, u
+ 	emplace_process<Processors::MoveToField>(target, enable, ret, pzone, zone, rule, reason, confirm);
+ }
+ void field::change_position(card_set targets, effect* reason_effect, uint8_t reason_player, uint8_t au, uint8_t ad, uint8_t du, uint8_t dd, uint32_t flag, bool enable) {
++	if(core.duelsim_ghost) { core.operated_set = targets; core.duelsim_ghost_value = static_cast<int32_t>(targets.size()); } // DuelSim ghost resolution
+ 	group* ng = pduel->new_group(std::move(targets));
+ 	ng->is_readonly = TRUE;
+ 	for(auto& pcard : ng->container) {
+diff --git a/processor.cpp b/processor.cpp
+index 57b32f5..b726eca 100644
+--- a/processor.cpp
++++ b/processor.cpp
+@@ -2213,7 +2213,9 @@ bool field::process(Processors::BattleCommand& arg) {
+ 		return FALSE;
+ 	}
+ 	case 13: {
+-		if(core.attacker->fieldid_r == core.pre_field[0] && (!(is_flag(DUEL_STORE_ATTACK_REPLAYS) && !core.chain_attack) || core.attacker->is_status(STATUS_ATTACK_CANCELED))) {
++		// DuelSim (2026-12-02): an attack that ends in a replay counts as made, with DUEL_STORE_ATTACK_REPLAYS too (here that flag only takes the
++		// replay prompt away, as Omega): no second attack, no position change.
++		if(core.attacker->fieldid_r == core.pre_field[0]) {
+ 			++core.attacker->announce_count;
+ 			core.attacker->announced_cards.addcard(core.attack_target);
+ 			attack_all_target_check();
+@@ -5219,6 +5221,103 @@ bool field::process(Processors::SelectFusion& arg) {
+ 	return TRUE;
+ }
+ 
++// DuelSim ghost resolution (2026-12-01): see Processors::DuelsimGhost and OCG_DuelGhostResolve.
++bool field::process(Processors::DuelsimGhost& arg) {
++	switch(arg.mode) {
++	case 0: {
++		// The ghost chain link: what the operation reads (Duel.GetChainInfo, Duel.GetFirstTarget, its event parameters).
++		effect* peffect = arg.triggering_effect;
++		card* handler = peffect->get_handler();
++		auto& link = core.current_chain.emplace_back();
++		link.chain_count = static_cast<uint8_t>(core.current_chain.size());
++		link.triggering_effect = peffect;
++		link.triggering_player = arg.player;
++		link.triggering_controler = handler->current.controler;
++		link.triggering_location = handler->current.location;
++		link.triggering_sequence = handler->current.sequence;
++		link.triggering_position = handler->current.position;
++		link.set_triggering_state(handler);
++		link.target_player = arg.player;
++		link.target_param = arg.value;
++		link.disable_player = PLAYER_NONE;
++		link.disable_reason = nullptr;
++		link.replace_op = 0;
++		link.flag = 0;
++		link.chain_id = static_cast<uint16_t>(infos.field_id++);
++		link.event_id = infos.event_id;
++		link.applied_chain_counters = nullptr;
++		// (With a target function the recorded targets go in after it ran: mode 3.)
++		link.target_cards = peffect->target ? nullptr : arg.targets;
++		link.evt.trigger_card = handler;
++		link.evt.event_cards = nullptr;
++		link.evt.reason_effect = nullptr;
++		link.evt.event_code = peffect->code;
++		link.evt.event_value = 0;
++		link.evt.reason = 0;
++		link.evt.event_player = arg.player;
++		link.evt.reason_player = arg.player;
++		link.evt.global_id = 0;
++		// One solving event for each of cost, target and operation (each Execute* takes one).
++		core.sub_solving_event.push_back(link.evt);
++		if(peffect->cost)
++			core.sub_solving_event.push_back(link.evt);
++		if(peffect->target)
++			core.sub_solving_event.push_back(link.evt);
++		// Its once-per-turn use spent, as activating it did.
++		peffect->dec_count(arg.player);
++		// Related to the link, as activating and targeting make them (Card.IsRelateToEffect).
++		handler->create_relation(link);
++		if(link.target_cards)
++			for(card* target : link.target_cards->container)
++				target->create_relation(link);
++		core.duelsim_ghost = true;
++		core.duelsim_ghost_value = 1;
++		pduel->duelsim_ghost_choosing = true;
++		return TRUE;
++	}
++	case 4:
++		// Cost and target done: from here a script error means something isn't recreated.
++		pduel->duelsim_ghost_choosing = false;
++		return TRUE;
++	case 1: {
++		core.duelsim_ghost = false;
++		pduel->duelsim_ghost_choosing = false;
++		core.duelsim_ghost_value = 1;
++		if(!core.current_chain.empty()) {
++			auto& link = core.current_chain.back();
++			link.triggering_effect->get_handler()->release_relation(link);
++			if(link.target_cards) {
++				for(card* target : link.target_cards->container)
++					target->release_relation(link);
++				pduel->delete_group(link.target_cards);
++			}
++			core.current_chain.pop_back();
++		}
++		// What the effect registered "for this chain only" ends with the ghost link, as at a chain's end.
++		if(core.current_chain.empty())
++			reset_chain();
++		return TRUE;
++	}
++	case 3: {
++		// After the target function: the recorded targets, when there are any, in place of what it picked.
++		if(arg.targets && !core.current_chain.empty()) {
++			auto& link = core.current_chain.back();
++			if(link.target_cards && link.target_cards != arg.targets) {
++				for(card* picked : link.target_cards->container)
++					picked->release_relation(link);
++				pduel->delete_group(link.target_cards);
++			}
++			link.target_cards = arg.targets;
++			for(card* target : arg.targets->container)
++				target->create_relation(link);
++		}
++		return TRUE;
++	}
++	default:
++		returns.set<int32_t>(0, arg.value);
++		return TRUE;
++	}
++}
+ bool field::process(Processors::RefreshRelay& arg) {
+ 	auto step = arg.step;
+ 	switch(step) {
+diff --git a/processor_unit.h b/processor_unit.h
+index 8411893..45074b2 100644
+--- a/processor_unit.h
++++ b/processor_unit.h
+@@ -741,6 +741,18 @@ struct RefreshRelay : public Process<false> {
+ 	RefreshRelay(uint16_t step_) :
+ 		Process(step_) {}
+ };
++// DuelSim (2026-12-01): ghost resolution. mode 0: a ghost chain link starts (its effect's operation runs next, with
++// game actions suppressed); mode 1: it ends; mode 2: a suppressed action's result, left for the operation to read.
++struct DuelsimGhost : public Process<false> {
++	uint8_t mode;
++	uint8_t player;
++	int32_t value;
++	effect* triggering_effect;
++	group* targets;
++	DuelsimGhost(uint16_t step_, uint8_t mode_, int32_t value_ = 0, effect* triggering_effect_ = nullptr,
++	             uint8_t player_ = 0, group* targets_ = nullptr) :
++		Process(step_), mode(mode_), player(player_), value(value_), triggering_effect(triggering_effect_), targets(targets_) {}
++};
+ 
+ using processors = std::variant<Adjust, Turn, RefreshLoc, Startup,
+ 	SelectBattleCmd, SelectIdleCmd, SelectEffectYesNo, SelectYesNo,
+@@ -758,7 +770,7 @@ using processors = std::variant<Adjust, Turn, RefreshLoc, Startup,
+ 	PayLPCost, RemoveCounter, AttackDisable, AnnounceRace, AnnounceAttribute,
+ 	AnnounceCard, AnnounceNumber, TossCoin, TossDice, RockPaperScissors,
+ 	SelectFusion, DiscardHand, DiscardDeck, SortDeck, RemoveOverlay, XyzOverlay,
+-	RefreshRelay>;
++	RefreshRelay, DuelsimGhost>;
+ 
+ /*
+ * Hack to make the code compile with gcc in debug mode by having

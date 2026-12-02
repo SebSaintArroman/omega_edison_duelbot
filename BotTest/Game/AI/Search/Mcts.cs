@@ -235,6 +235,78 @@ namespace BotTest.Game.AI.Search
         /// <summary>Its parent's visits when it was created: Available over the parent's visits since then is how often its answer was on offer.</summary>
         public int ParentVisitsAtCreation;
         public double Mean => Visits == 0 ? 0 : Total / Visits;
+        /// <summary>Lines that answered this node's own kind of prompt (not the ones that went on in a "@" sub-node), and per child the lines that
+        /// entered it from here (a transposition's Visits also count its other parents'). Under this node's lock.</summary>
+        public int OwnArrivals;
+        public Dictionary<string, int>? EdgeLines;
+        /// <summary>The parent's OwnArrivals when this node was created (Available over the arrivals since = how often its answer is on offer).</summary>
+        public int ParentArrivalsAtCreation;
+        /// <summary>This node's score (Backed), refreshed as each line backs up.</summary>
+        public double Value;
+        public bool HasValue;
+        public double Score => HasValue ? Value : Mean;
+
+        internal void NoteEdge(string key)
+        {
+            EdgeLines ??= new();
+            EdgeLines[key] = EdgeLines.GetValueOrDefault(key) + 1;
+        }
+
+        /// <summary>Our answers here with lines enough to judge, best first by the score less its luck (one standard error; a thin answer's
+        /// spread is filled in from all the lines here), each with how often it's on offer. Under this node's lock.</summary>
+        internal List<(string Key, MctsNode Node, double Score, double Sure, double Share)> RankedAnswers()
+        {
+            double spread = Visits < 2 ? 0.0625 : Math.Max(0.0004, SumSq / Visits - Mean * Mean);
+            var list = new List<(string, MctsNode, double, double, double)>();
+            foreach (var (key, c) in Children)
+            {
+                if (key.StartsWith('@') || c.Visits < Mcts.ThinLines)
+                    continue;
+                double own = Math.Max(0, c.SumSq / c.Visits - c.Mean * c.Mean);
+                double err = Math.Sqrt((own * c.Visits + spread * Mcts.ThinLines) / (c.Visits + Mcts.ThinLines) / c.Visits);
+                double share = Math.Min(1, c.Available / (double)Math.Max(1, OwnArrivals - c.ParentArrivalsAtCreation));
+                list.Add((key, c, c.Score, c.Score - Mcts.UnexploredErrors * err, share));
+            }
+            list.Sort((a, b) => b.Item4.CompareTo(a.Item4));
+            return list;
+        }
+
+        /// <summary>What a line through here reaches, each of our decisions played at its best (the same answer whatever the hidden cards are,
+        /// as far as it's on offer: an answer a draw brings counts for as often as it's there), everything unknown averaged
+        /// (their answers and whether they have one at all, by how the lines met them). Under this node's lock.</summary>
+        internal double Backed()
+        {
+            if (Children.Count == 0 || Visits == 0)
+                return Mean;
+            double kindLines = 0, kindSum = 0, sum = 0, lines = 0;
+            foreach (var (key, c) in Children)
+            {
+                int n = EdgeLines?.GetValueOrDefault(key) ?? 0;
+                if (n == 0)
+                    continue;
+                if (key.StartsWith('@')) { kindLines += n; kindSum += n * c.Score; }
+                else { lines += n; sum += n * c.Score; }
+            }
+            double value = lines > 0 ? sum / lines : Mean;
+            if (ChildPlayer == 0 && lines > 0)
+            {
+                double left = 1, best = 0, floor = sum / lines;
+                foreach (var a in RankedAnswers())
+                {
+                    if (left < 0.02)
+                        break;
+                    double v = a.Score;
+                    if (v <= floor)
+                        continue;
+                    best += left * a.Share * v;
+                    left *= 1 - a.Share;
+                }
+                value = best + left * floor;
+            }
+            if (kindLines > 0)
+                value = (value * lines + kindSum) / (lines + kindLines);
+            return double.IsNaN(value) ? Mean : Math.Clamp(value, 0, 1);
+        }
 
         /// <summary> Forgets the line counts and scores of this node and everything below it, keeping the moves,
         /// the brain's priors and holds. A kept node's lines were played from an earlier decision: their values
@@ -255,6 +327,7 @@ namespace BotTest.Game.AI.Search
                 {
                     (node.Visits, node.Total, node.SumSq, node.Available, node.ParentVisitsAtCreation) = (0, 0, 0, 0, 0);
                     (node.CachedScore, node.ScoreCachedAt) = (0, -1);
+                    (node.OwnArrivals, node.EdgeLines, node.ParentArrivalsAtCreation, node.Value, node.HasValue) = (0, null, 0, 0, false);
                     (node.ScoredLines, node.LostLines, node.ScoreParts, node.SharedPosition) = (0, 0, null, false);
                     foreach (var child in node.Children.Values)
                         stack.Push(child);
@@ -271,12 +344,9 @@ namespace BotTest.Game.AI.Search
         public double StdErr => Visits < 2 ? 1 : Math.Sqrt(Math.Max(0, SumSq / Visits - Mean * Mean) / Visits);
 
         /// <summary>
-        /// What a line through this node reaches when we play it well: at our own decisions, the best
-        /// well-explored answer's value (at least <paramref name="minVisits"/> lines behind it), recursively; at
-        /// theirs and where nothing is explored enough, the plain average. The plain average punished every move
-        /// with choices after it.
+        /// What a line through this node reaches: each of our decisions at its best answer, everything unknown averaged (Backed).
         /// </summary>
-        public double LineValue(int minVisits) => LineValue(minVisits, new(), null);
+        public double LineValue() => LineValue(null);
 
         /// <summary>
         /// While none of our follow-up choices here has its LineValueVisits yet (so the score is still the plain average over all of them,
@@ -294,48 +364,21 @@ namespace BotTest.Game.AI.Search
             }
         }
 
-        // Memoised: transpositions make the tree a graph (two orders of the same play share a subtree), so an
-        // unmemoised walk revisits shared subtrees once per path, which blew up on a board with four set cards. A
-        // node met again while its own value is being worked out answers its mean.
-        internal List<KeyValuePair<string, MctsNode>> ScoringChildren(int minVisits)
+        internal double LineValue(Dictionary<MctsNode, KeyValuePair<string, MctsNode>>? source)
         {
+            if (source != null && !source.ContainsKey(this))
+            {
+                MctsNode? next = null;
+                lock (Lock)
+                    if (ChildPlayer == 0 && RankedAnswers().FirstOrDefault(a => a.Share >= 0.5) is { Node: not null } top)
+                    {
+                        source[this] = new(top.Key, top.Node);
+                        next = top.Node;
+                    }
+                next?.LineValue(source);
+            }
             lock (Lock)
-            {
-                if (ChildPlayer != 0)
-                    return new();
-                var available = Children.Where(kv =>
-                    kv.Value.Available >= Mcts.LineValueAvailableShare * Math.Max(1, Visits - kv.Value.ParentVisitsAtCreation)).ToList();
-                var explored = available.Where(kv => kv.Value.Visits >= minVisits).ToList();
-                return explored.Count > 0 ? explored : available.Where(kv => kv.Value.Visits >= Mcts.UnexploredMinVisits).ToList();
-            }
-        }
-
-        internal double LineValue(int minVisits, Dictionary<MctsNode, double> memo, Dictionary<MctsNode, KeyValuePair<string, MctsNode>>? source)
-        {
-            if (memo.TryGetValue(this, out double known))
-                return known;
-            double best = memo[this] = Mean;
-            var tried = ScoringChildren(minVisits);
-            bool explored = tried.Any(kv => kv.Value.Visits >= minVisits);
-            KeyValuePair<string, MctsNode>? choice = null;
-            foreach (var child in tried)
-            {
-                double value = child.Value.LineValue(minVisits, memo, source) - Mcts.UnexploredErrors * child.Value.StdErr;
-                if (!explored && !(value >= 0 && value <= 1))
-                    continue;
-                if (value > best)
-                    choice = child;
-                best = Math.Max(best, value);
-            }
-            if (best < 0 || best > 1 || double.IsNaN(best))
-            {
-                Interlocked.Increment(ref Mcts.DamagedNodes);
-                best = Mean;
-                choice = null;
-            }
-            if (choice is { } selected && source != null)
-                source[this] = selected;
-            return memo[this] = best;
+                return Score;
         }
     }
 
@@ -503,6 +546,11 @@ namespace BotTest.Game.AI.Search
         /// replays the turn as it really went (TurnReplay.Cursor) to the decision, the last checkpoint, which is the root (its key: RootKey).
         /// </summary>
         public TurnReplay? FromTurnStart { get; init; }
+
+        /// <summary>The real turn before the line's start isn't played in the line: a search from the decision (no replay), or one whose board
+        /// is built at a decision (TurnReplay.BuiltAtDecision: only the checkpoints after it are replayed). What the real turn did so far
+        /// (Normal Summon, activations, Lyla) then comes from the view.</summary>
+        private bool TurnNotReplayed => FromTurnStart is not { } replay || replay.BuiltAtDecision;
 
         /// <summary>The root decision's key (DecisionKey with its options) for a search from the turn's start.</summary>
         public string? RootKey { get; init; }
@@ -698,7 +746,9 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         public IReadOnlyCollection<string>? UsedEffects { get; init; }
 
+        // (Not one the real decision offers.)
         private bool EffectUsed(int cardId, long description) =>
+            !(LiveRootKeys?.Any(key => key.EndsWith($":{description}", StringComparison.Ordinal) && SearchHost.Is(cardId, SearchActions.KeyCardId(key))) == true) &&
             UsedEffects != null && UsedEffects.Contains($"{(SearchHost.CanonicalId(cardId) is > 0 and var official ? official : cardId)}:{description}");
 
         /// <summary>Lines whose replay didn't reach the chain window (for the log: each one is a bug to find), and the first reason.</summary>
@@ -845,6 +895,64 @@ namespace BotTest.Game.AI.Search
         // ---------------------------------------------------------------- the search
 
         private int _maxDepth;
+        /// <summary>A test of a finished search: lines on fresh deals that follow its plan from this root answer (our best answer at every decision
+        /// the tree knows) and change nothing in the tree. Their answers: the tree's own mix of them, or the quick policy's.</summary>
+        internal string? FrozenRoot;
+        internal bool FrozenQuickReplies;
+        internal readonly List<double> FrozenScores = new();
+
+        private (MctsNode Child, string Key, bool IsNew, double Loss)? Choose(MctsNode node, List<Option> options, Random rng, Prompt prompt, MctsPolicy.LineState line, DuelHost host)
+        {
+            if (FrozenRoot == null)
+                return Select(node, options, rng, prompt.Player, prompt.State);
+            lock (node.Lock)
+            {
+                bool On(string k) => options.Any(o => o.Key == k) && node.Children.ContainsKey(k);
+                string? key = null;
+                if (node == _start)
+                    key = On(FrozenRoot) ? FrozenRoot : null;
+                else if (prompt.Player == 0)
+                {
+                    key = node.RankedAnswers().Where(a => On(a.Key)).Select(a => a.Key).FirstOrDefault();
+                }
+                else if (FrozenQuickReplies)
+                    key = MatchKey(options, MctsPolicy.Answer(prompt, rng, line, host), prompt.State) is { } q && On(q) ? q : null;
+                else
+                {
+                    var known = node.Children.Where(kv => On(kv.Key)).Select(kv => (kv.Key, N: node.EdgeLines?.GetValueOrDefault(kv.Key) ?? 0)).ToList();
+                    int total = known.Sum(k => k.N);
+                    int r = total > 0 ? rng.Next(total) : -1;
+                    foreach (var k in known)
+                        if (r >= 0 && (r -= k.N) < 0)
+                        {
+                            key = k.Key;
+                            break;
+                        }
+                }
+                return key == null ? null : (node.Children[key], key, false, 0);
+            }
+        }
+
+        /// <summary>Replays the finished search's plan for one root answer on fresh deals; the average and its standard error (0-1).</summary>
+        internal (double Mean, double Err, int Lines) Verify(string rootKey, int lines, int seed, bool quickReplies)
+        {
+            (FrozenRoot, FrozenQuickReplies) = (rootKey, quickReplies);
+            FrozenScores.Clear();
+            using var stateScope = StateTuning.Use(State);
+            var rng = new Random(seed);
+            var engine = EnginePool.TryTake(out var pooled) ? pooled : new PuzzleEngine(SearchHost.Cards, SearchHost.Scripts, rng.Next());
+            using var giveBack = new PoolReturn(engine);
+            var brain = _brainFactory?.Invoke();
+            var progress = new LineProgress();
+            for (int i = 0; i < lines; i++)
+                Iterate(rng, engine, brain, progress, CancellationToken.None);
+            FrozenRoot = null;
+            int n = FrozenScores.Count;
+            if (n == 0)
+                return (double.NaN, 0, 0);
+            double mean = FrozenScores.Average();
+            return (mean, Math.Sqrt(FrozenScores.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, n - 1) / n), n);
+        }
 
         /// <summary>Searches until the budget (or MaxIterations, or cancellation), then reports the root's answers.</summary>
         public SearchOutcome Run(int seed, CancellationToken ct = default, ThreadPriority priority = ThreadPriority.Normal)
@@ -947,10 +1055,8 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Brain holds that only exist for the Battle Phase: a line that never enters it doesn't pay them.</summary>
 
-        /// <summary>A follow-up answer counts for a move's value only when it was on offer at least this share of the times lines reached
-        /// that decision: an answer that depends on chance (a draw, a random effect) isn't ours to pick, so it counts through the average.</summary>
-        [Tunable("A follow-up answer counts for a move's value only when it was on offer at least this share of the times lines reached that decision (an answer that depends on a lucky draw isn't ours to pick).", Section = "Search")]
-        public static readonly Tuned<double> LineValueAvailableShare = new(0.9);
+        [Tunable("Lines one of our answers needs before the search reads a decision through it (MctsNode.RankedAnswers); also how many lines of the decision's own spread a thin answer's error is filled in with.")]
+        public static readonly Tuned<int> ThinLines = new(4);
 
         /// <summary>This search's line totals per root key, averaged.</summary>
         private Dictionary<string, RootDetail> Details()
@@ -1044,7 +1150,7 @@ namespace BotTest.Game.AI.Search
             List<(string Key, string Label, MctsNode Node)> MoveSnapshot(MctsNode parent) =>
                 parent.Children.Where(kv => IsMove(kv.Key)).Select(kv => (kv.Key, parent.LabelOf(kv.Key, kv.Value), kv.Value)).ToList();
             static List<RootStat> ScoreMoves(List<(string Key, string Label, MctsNode Node)> moves) =>
-                moves.Select(m => new RootStat(m.Key, m.Label, m.Node.Visits, m.Node.LineValue(LineValueVisits),
+                moves.Select(m => new RootStat(m.Key, m.Label, m.Node.Visits, m.Node.LineValue(),
                     m.Node.Mean, m.Node.StdErr, m.Node.UnexploredBest(LineValueVisits)))
                     .OrderByDescending(s => s.Visits).ThenByDescending(s => s.Mean).ToList();
             List<(string Key, string Label, MctsNode Node)> rootMoves;
@@ -1146,9 +1252,8 @@ namespace BotTest.Game.AI.Search
 
         private List<ScoredContinuation> ScoredContinuations(RootStat move, MctsNode root)
         {
-            var values = new Dictionary<MctsNode, double>();
             var sources = new Dictionary<MctsNode, KeyValuePair<string, MctsNode>>();
-            double Value(MctsNode node) => node.LineValue(LineValueVisits, values, sources);
+            double Value(MctsNode node) => node.LineValue(sources);
             Value(root);
             var branches = new List<(MctsNode Parent, KeyValuePair<string, MctsNode> Child, double Value, string Label)>();
 
@@ -1157,26 +1262,21 @@ namespace BotTest.Game.AI.Search
                 var steps = new List<LineStepStat> { new($"[{State}] {move.Label}", true, false, root.Visits, score, root.StdErr) };
                 var visited = new HashSet<MctsNode> { root };
                 var node = root;
-                double upstreamDiscount = 0;
                 while (true)
                 {
                     var choice = node == split ? alternative : sources.GetValueOrDefault(node);
                     if (split == null)
                     {
-                        foreach (var child in node.ScoringChildren(LineValueVisits))
-                        {
-                            if (child.Key == choice.Key || !IsMove(child.Key))
-                                continue;
-                            double candidate = Value(child.Value) - UnexploredErrors * child.Value.StdErr - upstreamDiscount;
-                            if (candidate >= 0 && candidate <= 1)
-                                branches.Add((node, child, candidate, node.LabelOf(child.Key, child.Value)));
-                        }
+                        List<(string Key, MctsNode Node, double Score, double Sure, double Share)> ranked;
+                        lock (node.Lock)
+                            ranked = node.ChildPlayer == 0 ? node.RankedAnswers() : new();
+                        foreach (var child in ranked)
+                            if (child.Key != choice.Key)
+                                branches.Add((node, new(child.Key, child.Node), child.Score, node.LabelOf(child.Key, child.Node)));
                     }
                     if (choice.Value == null || !visited.Add(choice.Value))
                         break;
-                    double discount = UnexploredErrors * choice.Value.StdErr;
-                    double nextValue = Value(choice.Value) - discount;
-                    upstreamDiscount += discount;
+                    double nextValue = Value(choice.Value);
                     if (IsMove(choice.Key))
                         steps.Add(new($"[{State}] {node.LabelOf(choice.Key, choice.Value)}", true, false,
                             choice.Value.Visits, nextValue, choice.Value.StdErr));
@@ -1194,7 +1294,8 @@ namespace BotTest.Game.AI.Search
                             p.Key != BoardEvaluator.LethalPart).Sum(p => p.Value);
                         if (Math.Abs(sampledScore - rawParts) >= 0.005)
                             parts["Rollout averaging and terminal outcomes"] = sampledScore - rawParts;
-                        if (upstreamDiscount > 0)
+                        // The score plays our later decisions at their best; the parts are the averages of every line tried there.
+                        if (Math.Abs(BoardEvaluator.CardUnits(score) - sampledScore) >= 0.005)
                             parts["Search confidence adjustment"] = BoardEvaluator.CardUnits(score) - sampledScore;
                     }
                     return new(score, node.StdErr, node.ScoredLines, (double)node.LostLines / Math.Max(1, node.ScoredLines + node.LostLines),
@@ -1216,7 +1317,7 @@ namespace BotTest.Game.AI.Search
 
         private void AttachBrain(SearchBrain? brain, DuelHost host)
         {
-            bool startsAtDecision = FromTurnStart == null;
+            bool startsAtDecision = TurnNotReplayed;
             brain?.Attach(host, Math.Max(0, _view.RealTurn - (1 + _view.SkipTurns)), RootTurn,
                 startsAtDecision && _view.NormalSummonUsed, startsAtDecision ? _view.ActivatedThisTurn : Array.Empty<int>(), _evaluator);
             // A line rebuilt at the decision (not replayed from the turn's start): the real turn's Normal Summons so far.
@@ -1224,6 +1325,27 @@ namespace BotTest.Game.AI.Search
                 host.MarkNormalSummonUsed(0);
             if (startsAtDecision && _view.EnemyNormalSummonUsed)
                 host.MarkNormalSummonUsed(1);
+        }
+
+        /// <summary>Each line starts from the decision's saved duel (PuzzleEngine.Load) instead of making every card again: our modified engine.</summary>
+        internal static bool SavedBoards = OcgDuel.SupportsMidTurn;
+        private uint[]? _poolCards;
+        private readonly object _poolLock = new();
+
+        /// <summary>The cards this decision's lines deal, as many copies as any of some sample deals has (a card not among them is made in the line).</summary>
+        private uint[] Pool()
+        {
+            lock (_poolLock)
+            {
+                if (_poolCards != null)
+                    return _poolCards;
+                var most = new SortedDictionary<int, int>();
+                var rng = new Random(1);
+                for (int i = 0; i < 24; i++)
+                    foreach (var g in _view.Determinize(rng).Cards.GroupBy(c => c.Code))
+                        most[g.Key] = Math.Max(most.GetValueOrDefault(g.Key), g.Count());
+                return _poolCards = most.Where(kv => kv.Key > 0).SelectMany(kv => Enumerable.Repeat((uint)kv.Key, kv.Value)).ToArray();
+            }
         }
 
         /// <summary>One iteration. Returns a failure note, or null when it scored a line.</summary>
@@ -1242,15 +1364,24 @@ namespace BotTest.Game.AI.Search
                 FromTurnStart?.DeckBeforeGraveForReturn == true); // 0x02: attacks on the first turn
             SearchTimings.Add(ref SearchTimings.Deal, dealt - start);
             SearchTimings.Add(ref SearchTimings.GeneratePuzzle, Stopwatch.GetTimestamp() - dealt);
-            var host = engine.Load(lua, out var error);
+            var host = engine.Load(lua, out var error, SavedBoards ? Pool() : null, DuelHost.PuzzleFlags);
             if (host == null)
                 return $"position: {error}";
+            // Built at the decision: the duel starts inside the turn (the modified engine), not at turn 1.
+            host.MidTurn = position.BuildMidTurnStart();
             try
             {
                 AttachBrain(brain, host);
                 var failure = Play(rng, host, position, brain, progress, ct);
+                if (CollectReplayMisses && host.MidTurn is { } built)
+                {
+                    foreach (string problem in built.Problems)
+                        BuildProblems.AddOrUpdate(problem, 1, (_, n) => n + 1);
+                    if (engine.EngineError is { } scriptError)
+                        BuildProblems.AddOrUpdate("script error: " + scriptError, 1, (_, n) => n + 1);
+                }
                 if (failure != null)
-                    engine.Discard(); // a line that went wrong: start the next one on a fresh duel
+                    engine.LineFailed(); // a line that went wrong: start the next one on a fresh duel
                 return failure;
             }
             finally
@@ -1261,6 +1392,18 @@ namespace BotTest.Game.AI.Search
                 SearchTimings.Add(ref SearchTimings.Dispose, Stopwatch.GetTimestamp() - disposing);
                 SearchTimings.Add(ref SearchTimings.Lines, 1);
             }
+        }
+
+        /// <summary>What a board built at the decision couldn't set up (a ghost with no card or effect, a script error), by line count: replay-check.</summary>
+        public ConcurrentDictionary<string, int> BuildProblems { get; } = new();
+
+        /// <summary>The chain (player and card per link) each replayed line had at the decision, by line count: replay-check.</summary>
+        public ConcurrentDictionary<string, int> RootChains { get; } = new();
+
+        private void NoteRootChain(DuelHost host)
+        {
+            if (CollectReplayMisses)
+                RootChains.AddOrUpdate(string.Join(";", host.OpenChain.Select(l => $"{l.Player}:{OmegaBotWrapper.Logging.CardNames.GetWithId(l.Code)}")), 1, (_, n) => n + 1);
         }
 
         private readonly ConcurrentQueue<string> _traces = new();
@@ -1351,6 +1494,7 @@ namespace BotTest.Game.AI.Search
             penalty += tally.Start;
             Cost("Brain rules our turn already broke", tally.Start);
             tally.Charged = Cost;
+            tally.GorzIsEarly = () => host.TurnPlayer == 1 && host.BattlingCards(0).Opponent is { } attacker && SearchMoveRules.GorzWaits(host, attacker);
             Action<string>? note = trace != null ? trace.Add : null;
             void NoteOurMainMove(Prompt p, byte[] packet, List<Option>? knownOptions = null)
             {
@@ -1361,7 +1505,7 @@ namespace BotTest.Game.AI.Search
                 if (rootReached && p.Player == 0 && host.Turn == SearchTurn)
                 {
                     if (p.Data is IdleCmdData && !host.SearchNormalSummonOrSetUsed &&
-                        !(FromTurnStart == null && SearchTurn == RootTurn && _view.NormalSummonUsed) &&
+                        !(TurnNotReplayed && SearchTurn == RootTurn && _view.NormalSummonUsed) &&
                         knownOptions?.Any(option => option.Packet.Length >= 2 &&
                             BitConverter.ToUInt16(option.Packet, 0) is (ushort)MainAction.Summon or (ushort)MainAction.SetMonster) == true &&
                         host.CountIn(1, SearchPosition.LocMZone) == 0)
@@ -1374,6 +1518,8 @@ namespace BotTest.Game.AI.Search
                             _evaluator.BackrowDoomRule?.Invoke(false, (DuelPhase)host.Phase, host.Summary(0)) == true, host.Phase,
                         () => host.CountIn(0, SearchPosition.LocMZone) + host.CountIn(0, SearchPosition.LocSZone),
                         () => host.Summary(0).HandCodes, note);
+                else if (rootReached && p.Player == 0 && host.TurnPlayer != 0 && p.Data is SelectEffectYnData asked && packet is [1, ..])
+                    penalty += tally.OnGorz(asked.EffectCard.ID, note);
                 if (rootReached && p.Player == 0 && p.Data is SelectCardData destroyPick)
                     penalty += tally.OnOurPick(destroyPick, packet, note);
             }
@@ -1415,11 +1561,11 @@ namespace BotTest.Game.AI.Search
             bool lylaEffectUsed = false; // as our turn ended: Lyla's Main Phase destroy used in it (the line's, or the real turn's before a direct rebuild)
             bool LylaEffectUsedInOurTurn() =>
                 host.ActivatedInMainPhase(0, SearchTurn).Any(code => SearchHost.Is(code, LylaLightswornSorceress) || SearchHost.Is(code, LylaLightswornSorceressPreErrata)) ||
-                FromTurnStart == null && _view.LylaEffectUsed;
+                TurnNotReplayed && _view.LylaEffectUsed;
             List<int>? lastOwnCodes = null;
             // Our activations in our turn: the line's (the engine's record), and before a direct rebuild the real turn's (the view's).
             IReadOnlyCollection<int> ActivatedInOurTurn() =>
-                host.ActivatedInTurn(0, SearchTurn).Concat(FromTurnStart == null ? _view.ActivatedThisTurn : Enumerable.Empty<int>()).ToHashSet();
+                host.ActivatedInTurn(0, SearchTurn).Concat(TurnNotReplayed ? _view.ActivatedThisTurn : Enumerable.Empty<int>()).ToHashSet();
             double mirrorRead = 1; // the line's own Mirror Force read (BoardEvaluator.MirrorReadResidual)
             void NoteMirror()
             {
@@ -1570,7 +1716,9 @@ namespace BotTest.Game.AI.Search
                             // DuelSim replay-check --trace: the missed line's play-by-play.
                             if (trace != null && CollectReplayMisses && MissTraces.Count < 2)
                                 MissTraces.Add(string.Join(Environment.NewLine, trace));
-                            return ReplayMiss($"from the turn's start, checkpoint {cursor.Next + 1}: {miss}");
+                            return ReplayMiss(FromTurnStart!.BuiltAtDecision
+                                ? $"built at checkpoint {FromTurnStart.StartedAt + 1}, at checkpoint {FromTurnStart.StartedAt + cursor.Next + 1}: {miss}"
+                                : $"from the turn's start, checkpoint {cursor.Next + 1}: {miss}");
                         }
                         if (!reachedRoot)
                         {
@@ -1580,6 +1728,7 @@ namespace BotTest.Game.AI.Search
                         if (prompt.Data is BattleCmdData recordedBattle)
                             prompt.Data = RecordedBattleOptions(recordedBattle);
                         rootReached = true;
+                        NoteRootChain(host);
                         if (prompt.Data is SelectChainData attackChain && host.Attacking && !host.InDamageStep &&
                             FromTurnStart is { } replayAtAttack && replayAtAttack.Checkpoints[^1].View.AttackInProgress != null)
                             attackResponse = (host.AttackDeclarations, host.ChainLinksStarted,
@@ -1817,7 +1966,7 @@ namespace BotTest.Game.AI.Search
                             is { Count: > 0 } rawOptions &&
                         (node == _start && _rootState == BotState.SelectChain && prompt.Data is IdleCmdData && !chainWindowPassed
                             ? ChainWindowFromIdle(rawOptions, LiveRootKeys ?? RootOptionKeys())
-                            : node == _start && LiveRootKeys != null ? AsLiveKeys(rawOptions, LiveRootKeys) : rawOptions) is var options &&
+                            : node == _start && LiveRootKeys != null ? OnlyLive(AsLiveKeys(rawOptions, LiveRootKeys), LiveRootKeys, prompt.State) : rawOptions) is var options &&
                         (node != _start || NoteOffered(node, prompt, LiveRootKeys)) &&
                         (node != _start || !ours || NoteRuleAllowed(options, prompt, host, rng)) &&
                         (options.Count > 1 || ours && (prompt.Data is IdleCmdData ||
@@ -1834,12 +1983,19 @@ namespace BotTest.Game.AI.Search
                             {
                                 string kindKey = $"@{prompt.State}/{prompt.Player}";
                                 if (!node.Children.TryGetValue(kindKey, out kindNode))
-                                    node.Children[kindKey] = kindNode = new MctsNode { Label = $"({prompt.State})", Available = 1 };
+                                {
+                                    kindNode = new MctsNode { Label = $"({prompt.State})", Available = 1 };
+                                    if (FrozenRoot == null)
+                                        node.Children[kindKey] = kindNode;
+                                }
+                                if (FrozenRoot == null)
+                                    node.NoteEdge(kindKey);
                             }
                         if (kindNode != null)
                         {
-                            lock (kindNode.Lock)
-                                kindNode.Visits++;
+                            if (FrozenRoot == null)
+                                lock (kindNode.Lock)
+                                    kindNode.Visits++;
                             path.Add(new PathStep(kindNode, 0));
                             node = kindNode;
                         }
@@ -1852,6 +2008,9 @@ namespace BotTest.Game.AI.Search
                             // only one move, for example ending the turn after the last set.
                             var legalKeys = prompt.Data is IdleCmdData idle
                                 ? SearchActions.IdleOptionKeys(idle)
+                                // (The battle command's too, not the rule-filtered moves: without "end" or an attack the rules hold back, the
+                                // real decision never matched.)
+                                : prompt.Data is BattleCmdData battleCommand ? SearchActions.Battle(battleCommand).Select(o => o.Key)
                                 : options.Select(o => o.Key);
                             string decision = DecisionKey.Of(prompt.State, host.Summary(0), host.Summary(1), legalKeys);
                             // A transposition: this board and these answers were reached by another order of moves
@@ -1863,7 +2022,10 @@ namespace BotTest.Game.AI.Search
                             string strictPosition = decision + "#" + host.Fingerprint() + "#" + (setWindowChosen ? "set" : "") + (PlanDone() ? "plan" : "") + (positionWindowPhase == host.Turn * 0x10000 + host.Phase ? "pos" : "");
                             // Only a node at the same depth (the same number of steps into the line): the same board can't be reached
                             // with a different number of moves, and a merge with one further down would make a loop in the tree.
-                            if (_tree.FindPosition(strictPosition) is { } same && same != node && same != _start && node != _start && path.Count > 0 &&
+                            if (FrozenRoot != null)
+                            {
+                            }
+                            else if (_tree.FindPosition(strictPosition) is { } same && same != node && same != _start && node != _start && path.Count > 0 &&
                                 path[^1].Node == node && lastKey != null && same.Depth == path.Count && same.Origin == _start && !path.Any(s => s.Node == same))
                             {
                                 var parent = path.Count >= 2 ? path[^2].Node : _start;
@@ -1884,6 +2046,9 @@ namespace BotTest.Game.AI.Search
                                             same.Visits += node.Visits;
                                             same.Total += node.Total;
                                             same.SumSq += node.SumSq;
+                                            same.OwnArrivals += node.OwnArrivals;
+                                            foreach (var (edge, edgeLines) in node.EdgeLines ?? new())
+                                                (same.EdgeLines ??= new())[edge] = same.EdgeLines.GetValueOrDefault(edge) + edgeLines;
                                             same.AddScoreParts(node.ScoreParts, node.ScoredLines, node.LostLines);
                                             same.SharedPosition = true;
                                             (node.ScoredLines, node.LostLines, node.ScoreParts) = (0, 0, null);
@@ -1912,7 +2077,7 @@ namespace BotTest.Game.AI.Search
                         }
                         // From the turn's start, our other decisions (chain windows, picks, yes/no, positions) are
                         // filed too: the next real prompt of the turn continues the search from its node.
-                        else if (ours && FromTurnStart != null)
+                        else if (ours && FromTurnStart != null && FrozenRoot == null)
                         {
                             node.Origin ??= _start;
                             var legalKeys = prompt.Data is SelectChainData chain
@@ -1949,7 +2114,13 @@ namespace BotTest.Game.AI.Search
                                 }
                         }
                         var idleNode = node;
-                        var (child, key, isNew, loss) = Select(node, treeOptions, rng, prompt.Player, prompt.State);
+                        if (Choose(node, treeOptions, rng, prompt, line, host) is not { } chosenAnswer)
+                        {
+                            inTree = false; // a frozen line past what the tree knows: the rollout plays on
+                            heldPrompt = prompt;
+                            continue;
+                        }
+                        var (child, key, isNew, loss) = chosenAnswer;
                         lastKey = key;
                         path.Add(new PathStep(child, loss));
                         depth++;
@@ -1996,7 +2167,7 @@ namespace BotTest.Game.AI.Search
                             }
                             lock (child.Lock)
                                 child.Holds ??= planHolds;
-                            var (planChild, planKey, planNew, planLoss) = Select(child, plans, rng, 0, prompt.State);
+                            var (planChild, planKey, planNew, planLoss) = Choose(child, plans, rng, prompt, line, host) ?? (new MctsNode(), plans[0].Key, true, 0);
                             lastKey = planKey;
                             path.Add(new PathStep(planChild, planLoss));
                             depth++;
@@ -2312,6 +2483,11 @@ namespace BotTest.Game.AI.Search
                         d.Penalty + penalty);
                 }
             }
+            if (FrozenRoot != null)
+            {
+                FrozenScores.Add(value);
+                return null;
+            }
             if (trace != null && rootKey == _settings.TraceRoot && _traces.Count < _settings.TraceLines)
                 _traces.Enqueue(string.Join("\n", trace) + $"\n  => position score {BoardEvaluator.Cu(value)} card units" + (penalty > 0 ? $" (suggestions cost {penalty:0.0})" : ""));
             SearchTimings.Add(ref SearchTimings.Evaluate, Stopwatch.GetTimestamp() - scoring);
@@ -2328,6 +2504,9 @@ namespace BotTest.Game.AI.Search
                     step.Node.SumSq += value * value;
                     step.Node.AddScoreParts(lostRollout ? null : parts, lostRollout || parts == null ? 0 : 1, lostRollout ? 1 : 0);
                 }
+            for (int i = path.Count - 1; i >= 0; i--)
+                lock (path[i].Node.Lock)
+                    (path[i].Node.Value, path[i].Node.HasValue) = (path[i].Node.Backed(), true);
             if (depth > _maxDepth)
                 _maxDepth = depth;
             return null;
@@ -2356,6 +2535,7 @@ namespace BotTest.Game.AI.Search
                 foreach (var option in options)
                     if (node.Children.TryGetValue(option.Key, out var existing))
                         existing.Available++;
+                node.OwnArrivals++;
 
                 bool picks = state is BotState.SelectCard or BotState.SelectTribute or BotState.SelectUnselectCard;
                 bool ourMain = player == 0 && state is BotState.SelectIdleCmd or BotState.SelectBattleCmd;
@@ -2376,9 +2556,10 @@ namespace BotTest.Game.AI.Search
                         var pool = free.Count > 0 ? free : unexpanded;
                         pick = pool[rng.Next(pool.Count)];
                     }
-                    var fresh = new MctsNode { Label = pick.Label, Available = 1, Visits = 1, Total = loss, ParentVisitsAtCreation = node.Visits };
+                    var fresh = new MctsNode { Label = pick.Label, Available = 1, Visits = 1, Total = loss, ParentVisitsAtCreation = node.Visits, ParentArrivalsAtCreation = node.OwnArrivals - 1 };
                     (node.ChildLabels ??= new Dictionary<string, string>())[pick.Key] = pick.Label;
                     node.Children[pick.Key] = fresh;
+                    node.NoteEdge(pick.Key);
                     return (fresh, pick.Key, true, loss);
                 }
 
@@ -2401,13 +2582,24 @@ namespace BotTest.Game.AI.Search
                     node.Children.TryGetValue(node.PriorKey, out var priorChild) && priorChild.Visits < LineValueVisits &&
                     options.FirstOrDefault(o => o.Key == node.PriorKey) is { } priorOption)
                     best = priorOption;
+                // Lines shared by rank, not by how far ahead the leader is: a thin answer is scored on play not worked out yet, so its early score
+                // says little (Dupe Frog: 227 of 4,000 lines, yet the better move once both had 4,000).
+                if (best == null && player == 0 && node == _start)
+                {
+                    int rank = 0;
+                    double least = double.PositiveInfinity;
+                    foreach (var option in options.Where(o => node.Children.ContainsKey(o.Key) && settledRoots?.Contains(o.Key) != true)
+                                 .OrderByDescending(o => rootScores != null && rootScores.TryGetValue(o.Key, out double ranked) ? ranked : node.Children[o.Key].Score).ToList())
+                        if ((node.EdgeLines?.GetValueOrDefault(option.Key) ?? 0) * (double)++rank is var due && due < least)
+                            (best, least) = (option, due);
+                }
                 if (best == null)
                 {
                     foreach (var option in options)
                     {
                         if (!node.Children.TryGetValue(option.Key, out var child) || settledRoots?.Contains(option.Key) == true)
                             continue;
-                        double mean = player == 0 ? rootScores != null && rootScores.TryGetValue(option.Key, out double score0) ? score0 : child.Mean : 1 - child.Mean;
+                        double mean = player == 0 ? rootScores != null && rootScores.TryGetValue(option.Key, out double score0) ? score0 : child.Score : 1 - child.Score;
                         double score = mean + _settings.Exploration * Math.Sqrt(Math.Log(Math.Max(1, child.Available)) / Math.Max(1, child.Visits));
                         if (player == 0 && option.Key == node.PriorKey)
                             score += _settings.PriorBonus / Math.Sqrt(1 + child.Visits);
@@ -2420,6 +2612,7 @@ namespace BotTest.Game.AI.Search
                 }
                 chosenKey = best!.Key;
                 chosen = node.Children[chosenKey];
+                node.NoteEdge(chosenKey);
             }
             lock (chosen.Lock)
             {
@@ -2452,7 +2645,7 @@ namespace BotTest.Game.AI.Search
                     (visits, cachedAt) = (child.Visits, child.ScoreCachedAt);
                 if (cachedAt < 0 || visits >= cachedAt + Math.Max(ScoreRefreshLines, cachedAt / 10))
                 {
-                    double value = child.LineValue(LineValueVisits);
+                    double value = child.LineValue();
                     lock (child.Lock)
                         (child.CachedScore, child.ScoreCachedAt) = (value, visits);
                 }
@@ -2638,6 +2831,21 @@ namespace BotTest.Game.AI.Search
         /// at once counts as Omega's one-card-at-a-time pick of it (SelectUnselectCard), with the same cards on offer ("cancel" aside).
         /// </summary>
         /// <summary>The root's answers (after the root key's last '#').</summary>
+        /// <summary>Moves the rebuilt decision offered and the real one doesn't.</summary>
+        public ConcurrentDictionary<string, byte> RootExtras { get; } = new();
+        /// <summary>Moves the real decision offers and the rebuilt one didn't.</summary>
+        public ConcurrentDictionary<string, byte> RootLacks { get; } = new();
+
+        /// <summary>The root's moves without those the real decision doesn't have (all of them kept when none would be left).</summary>
+        private static List<Option> OnlyLive(List<Option> options, IReadOnlyCollection<string> live, BotState state)
+        {
+            if (state is not (BotState.SelectIdleCmd or BotState.SelectBattleCmd or BotState.SelectChain))
+                return options;
+            var real = live.Select(SearchActions.DecisionOptionKey).ToHashSet();
+            var kept = options.Where(o => real.Contains(SearchActions.DecisionOptionKey(o.Key))).ToList();
+            return kept.Count == 0 ? options : kept;
+        }
+
         private IReadOnlyCollection<string> RootOptionKeys() =>
             RootKey is { } key && key.LastIndexOf('#') is var hash and >= 0 ? key[(hash + 1)..].Split(';', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
 
@@ -2687,6 +2895,23 @@ namespace BotTest.Game.AI.Search
             // (A card pick Omega makes cancelable where the engine asked a yes / no first (Ryko's optional destroy): the same pick without
             // its cancel; 2026-11-30.)
             bool pick = p.State is BotState.SelectUnselectCard or BotState.SelectCard;
+            // Our main or battle decision on the real board, with moves on offer the real game doesn't have: still the decision. They're taken out
+            // (never a root answer, AsLiveKeys; and off the board for the turn, TurnReplay.Forbid).
+            // Moves it lacks are noted too, for the board to allow them (Adjust). A chain window only once no start reaches it exactly (Tolerant):
+            // two windows on one board differ in nothing else.
+            if (mine != key && (p.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd || p.State == BotState.SelectChain && FromTurnStart is { Tolerant: true }) &&
+                LiveRootKeys != null && mine.LastIndexOf('#') is var cut and >= 0 &&
+                key.LastIndexOf('#') == cut && string.CompareOrdinal(mine, 0, key, 0, cut) == 0)
+            {
+                var lineOptions = ReplayOptionKeys(p, h, rng).ToList();
+                var real = LiveRootKeys.Select(SearchActions.DecisionOptionKey).ToHashSet();
+                var has = lineOptions.Select(SearchActions.DecisionOptionKey).ToHashSet();
+                foreach (string extra in lineOptions.Where(o => !real.Contains(SearchActions.DecisionOptionKey(o))))
+                    RootExtras.TryAdd(extra, 0);
+                foreach (string lacks in LiveRootKeys.Where(o => !has.Contains(SearchActions.DecisionOptionKey(o))))
+                    RootLacks.TryAdd(lacks, 0);
+                return true;
+            }
             return sumForPick ? WithoutCancel(mine) == WithoutCancel(key)
                 : mine == key || WithoutGraveOrder(mine) == WithoutGraveOrder(key) || pick && WithoutCancel(mine) == WithoutCancel(key);
         }
@@ -2725,7 +2950,9 @@ namespace BotTest.Game.AI.Search
             battle.AttackableCards = (battle.AttackableCards ?? Array.Empty<DynamicCard>()).Where(card =>
             {
                 var copies = field.Where(monster => SearchHost.Is(monster.Code, card.ID)).ToList();
-                return copies.Count == 0 || !copies.All(monster => monster.Attacked);
+                // (An attack the real decision offers stands whatever the mark says: a monster with several attacks, Chimeratech Overdragon.)
+                return copies.Count == 0 || !copies.All(monster => monster.Attacked) ||
+                       LiveRootKeys?.Any(key => key.StartsWith("attack:", StringComparison.Ordinal) && SearchHost.Is(card.ID, SearchActions.KeyCardId(key))) == true;
             }).ToArray();
             return battle;
         }
@@ -2770,7 +2997,11 @@ namespace BotTest.Game.AI.Search
             var tried = node.Children.Where(kv => IsMove(kv.Key) && kv.Value.Visits >= MinPlanVisits).ToList();
             if (tried.Count == 0)
                 return null;
-            return ours ? tried.OrderByDescending(kv => kv.Value.Mean).First() : tried.OrderByDescending(kv => kv.Value.Visits).First();
+            if (ours)
+                foreach (var answer in node.RankedAnswers())
+                    if (tried.Any(kv => kv.Key == answer.Key))
+                        return new KeyValuePair<string, MctsNode>(answer.Key, answer.Node);
+            return ours ? tried.OrderByDescending(kv => kv.Value.Score).First() : tried.OrderByDescending(kv => kv.Value.Visits).First();
         }
 
         // Our steps below each root answer, up to our next main / battle decision.
@@ -2965,6 +3196,7 @@ namespace BotTest.Game.AI.Search
                 var host = engine.Load(position.ToLua(_view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags), out _);
                 if (host == null)
                     continue;
+                host.MidTurn = position.BuildMidTurnStart();
                 tried++;
                 try
                 {
@@ -3091,7 +3323,7 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>The card rules for this search's moves (Brains/SearchRules/SearchMoveRules): the search itself knows no card.</summary>
         private SearchMoveRules MoveRules => _moveRules ??= new SearchMoveRules(_view, State, GladiatorSetForRoutine,
-            FromTurnStart == null, EffectUsed, RootTurn, _evaluator.BackrowDoomRule, _evaluator.MstOwnFutureFusion)
+            TurnNotReplayed, EffectUsed, RootTurn, _evaluator.BackrowDoomRule, _evaluator.MstOwnFutureFusion)
         {
             Evaluator = _evaluator, ClearingHandForAllure = ClearingHandForAllure,
         };

@@ -15,7 +15,7 @@ public static class Program
           DuelSim run <deckA> <deckB> [--duels N] [--seed N] [--format MasterDuel] [--no-bot-logs] [--timeout-min N]
           DuelSim run ... [--out DIR] [--result FILE.json]   (also: a deck can be a tuned variant from tuning/, e.g. vayu-test-existing)
           DuelSim run ... [--search MS] [--search-a MS] [--search-b MS] [--search-horizon N]   [--dead-time MS]   (MCTS: ms per decision, turns ahead; optional simulated dead-time search, off by default)
-          DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose] [--stale-every N]   (re-run a live turn's replay the bot saved on a miss: BotTest/duel-logs/replays)
+          DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose] [--stale-every N] [--turn-start] [--max-back N] [--probe N]   (re-run a live turn's replay the bot saved on a miss: BotTest/duel-logs/replays)
           DuelSim search-bench <deckA> <deckB> | --scenario FILE.json  [--ms MS] [--threads N] [--horizon N] [--repeat N] [--trace KEY] [--profile-puzzle-parse]   (MCTS on one position: best line, lines/s)
           DuelSim evolve [--base Vayu] [--name vayu-test] [--generations N] [--duels 100] [--workers N]
                          [--mutations 8] [--strength 0.3] [--accept 0.55] [--baseline-every 5] [--baseline-duels 100]
@@ -375,6 +375,10 @@ public static class Program
             case "texel":
                 return Tuning.TexelFitter.Run(args, paths, console);
 
+            case "engine-selftest":
+                // DuelSim engine-selftest: the engine additions for a board built mid-turn (MidTurnSelfTest).
+                return DuelSim.Match.MidTurnSelfTest.Run(paths, console.WriteLine);
+
             case "replay-check":
                 return DuelSim.Match.ReplayCheck.Run(args, console.WriteLine);
 
@@ -542,7 +546,6 @@ public static class Program
                     int at = Array.IndexOf(args, "--dump-tree");
                     int minLines = at + 1 < args.Length && int.TryParse(args[at + 1], out int ml) ? ml : 30;
                     int maxDepth = int.Parse(Option2(args, "--dump-depth", "8"));
-                    int lvv = BotTest.Game.AI.Search.Mcts.LineValueVisits;
                     void Dump(BotTest.Game.AI.Search.MctsNode node, int depth)
                     {
                         if (depth > maxDepth)
@@ -555,7 +558,7 @@ public static class Program
                             double share = child.Available / (double)Math.Max(1, node.Visits - child.ParentVisitsAtCreation);
                             string who = node.ChildPlayer == 0 ? "us" : node.ChildPlayer == 1 ? "them" : "?";
                             console.WriteLine($"{new string(' ', depth * 2)}- [{who}] {label}  n={child.Visits}  avg {BoardEvaluator.Cu(child.Mean)}  " +
-                                              $"score {BoardEvaluator.Cu(child.LineValue(lvv))}  on offer {share:0.00}");
+                                              $"score {BoardEvaluator.Cu(child.LineValue())}  on offer {share:0.00}");
                             Dump(child, depth + 1);
                         }
                     }

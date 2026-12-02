@@ -749,7 +749,7 @@ namespace BotTest.Game.AI.Brains
         private (List<string> Keys, int Lines)? _focusRoot;
 
         // The setup of the decision being searched (its board view, evaluator and root holds), reused by its extra runs.
-        private (int Turn, BotState RootState, SearchView View, BoardEvaluator Evaluator, Dictionary<string, (double Cost, string Rule)> RootHolds)? _prepared;
+        private (int Turn, BotState RootState, SearchView View, BoardEvaluator Evaluator, Dictionary<string, (double Cost, string Rule)> RootHolds, TurnReplay? AtDecision)? _prepared;
 
         /// <summary>The budget of each extra run while the search thinks longer (ms). The taper itself counts elapsed time, not runs.</summary>
         [Tunable("The budget of each extra run while the search thinks longer (ms). The taper itself counts elapsed time, not runs.", Section = "Search")]
@@ -1359,9 +1359,11 @@ namespace BotTest.Game.AI.Brains
                 rootHolds = HoldsFor(offered.Append(SearchActions.SetWindowKey));
                 if (rootHolds.Count > 0)
                     bot.LogNote($"search: moves the brain's rules hold back here (a line that makes one pays the cost in the scoring): {string.Join(", ", rootHolds.Select(kv => $"{DescribeKey(kv.Key)} ({kv.Value.Rule}, {kv.Value.Cost:0.#})"))}");
-                _prepared = (turn, rootState, view, evaluator, rootHolds);
+                // This turn's earlier effects recreated, and the turn's real phase: the board built at the decision (DecisionStart.cs).
+                _prepared = (turn, rootState, view, evaluator, rootHolds, await AtMainDecisionAsync(bot, rootState, offered, key, view));
             }
-            var search = new Mcts(view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), rootHolds)
+            var atDecision = _prepared!.Value.AtDecision;
+            var search = new Mcts(atDecision?.Start ?? view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), rootHolds)
             {
                 MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, UsedEffects = _activations.Effects.ToArray(),
                 // The root's moves under the real decision's keys (as MidChain): Omega's pre-errata ids give some
@@ -1369,6 +1371,8 @@ namespace BotTest.Game.AI.Brains
                 // the engine), and a card the lines put in another zone another zone. Without this the search's own
                 // child never matched the real option.
                 LiveRootKeys = offered,
+                FromTurnStart = atDecision,
+                RootKey = atDecision == null ? null : key,
                 // A settled root move gets no more lines while another isn't: it has its lines and its score is backed by them.
                 RootSettled = IsSearchTwin ? null : (visits, score, average, err) =>
                 {
@@ -1398,7 +1402,7 @@ namespace BotTest.Game.AI.Brains
                 if (outcome.Failures > 0)
                     bot.LogNote($"search: {outcome.Failures} of its lines failed ({outcome.FirstFailure})");
                 // While we wait for the server (and their chains), the dead-time search keeps growing this decision.
-                session?.SetTarget(MakeTarget(bot, view, tree, start, rootState, $"{key}@{turn}", tree.Label));
+                session?.SetTarget(MakeTarget(bot, atDecision?.Start ?? view, tree, start, rootState, $"{key}@{turn}", tree.Label, atDecision, key, offered));
                 return outcome;
             }
             catch (Exception ex)

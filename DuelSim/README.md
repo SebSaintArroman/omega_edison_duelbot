@@ -204,6 +204,64 @@ The simulator is meant to play exactly like Omega. What it does to match:
   - Turn order alternates between duels instead of a coin toss.
   - The bots' heartbeat and the search set the pace.
 
+## Engine additions (modified ocgcore)
+
+Since 2026-12-01 we modify the engine so the search can build the board at the decision itself instead of replaying the
+turn from its start (plan and progress: [engine-patches/PLAN.md](engine-patches/PLAN.md)). The changes are in
+[engine-patches/duelsim-mid-turn.patch](engine-patches/duelsim-mid-turn.patch), on top of edo9300/ygopro-core 9cd0936.
+
+**Status:** tested in its own build only. `DuelSim/bin/MidTurn` has the new DLL and `DuelSim engine-selftest` passes 39/39
+checks. The shipped `vendor/ocgcore-x64/ocgcore.dll` (used by BotTest and normal DuelSim builds) is still the unmodified
+engine, and no search code calls the new functions yet.
+
+**Building it:**
+1. The source is `vendor/ygopro-core`, a git clone of its own (not tracked by this repo). Apply the patch there:
+   `git -C DuelSim/vendor/ygopro-core apply ../../engine-patches/duelsim-mid-turn.patch`.
+2. Build with VS 2022 Build Tools: `MSBuild.exe vendor/ygopro-core/build/ocgcore.sln -t:ocgcoreshared -p:Configuration=Release -p:Platform=x64`.
+   The DLL lands in `vendor/ygopro-core/bin/x64/release/ocgcore.dll`.
+3. After changing the engine, save the patch again: `git -C DuelSim/vendor/ygopro-core diff > DuelSim/engine-patches/duelsim-mid-turn.patch`.
+4. Test: build DuelSim into a separate folder, copy the new DLL over its `ocgcore.dll`, run `DuelSim engine-selftest`.
+5. Licence: the engine is AGPL-3.0. A shared build that contains the modified engine must come with these changes as source.
+
+**What the engine supports** (C# wrappers in `src/Engine/OcgDuel.cs`):
+
+| Function | C# | What it does |
+|---|---|---|
+| `OCG_StartDuelAt` | `StartAt` | Instead of starting at turn 1: the duel begins inside turn N of either player, in any phase (Draw, Standby, Main 1, Battle start, Battle Step, Battle end, Main 2, End), with the board as placed (puzzle script or `AddCard`; no opening draws). Entry `Start`: the phase's start events (and the Draw Phase's draw) are still to come. `Open`: they already happened. `End`: the phase's end-of-phase triggers and chain windows come first (Gladiator Beasts at the end of the Battle Phase), with the phase after battle given (Main 2 or End). Also takes the Normal Summons used and Battle Phases done this turn. |
+| `OCG_DuelMoveCardSilent` | `MoveSilently` | Moves a card anywhere (hand, deck top/bottom, graveyard, banished, Extra Deck, a monster or spell/trap zone, any position) with no event, trigger, message or shuffle. Refuses an occupied or unusable zone. |
+| `OCG_DuelRemoveCardSilent` | `RemoveSilently` | Takes a card out of the duel with no game action. |
+| `OCG_DuelNewCard` (existing) | `AddCard` | Adds a card; works mid-duel too. With the two above: insert / remove / replace hidden cards. |
+| `OCG_DuelSetCardTurnState` | `SetCardTurnState` | A card's state from earlier in the turn that no game action may set: the turn it arrived where it is (`Card.GetTurnID`) and its attack declarations. |
+| `OCG_DuelAddCardBattle` | `AddCardBattle` | Records an attack declared / an attack made / a battle this turn between two cards (or a direct attack), on both sides (`GetBattledGroupCount`, `GetAttackedCount`...). |
+| `OCG_DuelGhostResolve` | `GhostResolve` | Ghost resolution: an effect that resolved earlier this turn resolves again with every game action suppressed (destroy, send, summon, set, draw, damage, recover, LP cost, control, equip, counters, overlays, position changes...), because the board is already in its after-state. Each suppressed action reports success to the script (cards affected or amount). The chain link, its targets and their relation to the effect are set up as in a real resolution. The whole activation runs again: cost and target first (a union's once-per-turn flag is set in its target function), the recorded targets then put back, the effect's once-per-turn count spent. What they register (lingering effects, flags) stays on the board, with its resets. Queued: runs at the next `Process`, in call order, before a following `StartAt`'s turn. Prompts the operation asks come out as usual. |
+
+Set from Lua (no engine change needed): statuses (`Card.SetStatus`: summoned / set / position changed this turn...), flag
+effects (`Card.RegisterFlagEffect`), once-per-turn uses (count limits spent at load: nothing recharges them, because the
+duel no longer starts at a turn's beginning).
+
+Not covered yet: entering the Damage Step directly (the plan: build at the Battle Step, then replay the attack in
+progress), and coin/dice results inside a ghost resolution.
+
+**Search use (2026-12-02, DuelSim only):** with the modified DLL loaded (`OcgDuel.SupportsMidTurn`), `replay-check` builds
+each searched decision's board at the decision (`TurnReplay.AtDecision`, `DuelHost.MidTurn` / `src/Engine/MidTurnStart.cs`):
+the view at a checkpoint as it is, our earlier chain links ghost-resolved, card turn state and battles set, `StartAt` in that
+checkpoint's phase, then only the later checkpoints replayed. The root itself is tried first, then earlier checkpoints with
+no chain open (a few probe lines each); the old turn-start replay is the last resort and is reported as a fallback. Options:
+`--turn-start` (old replay only), `--max-back N` (starts tried, default 8), `--probe N` (probe lines per start, default 8).
+Per start it also probes two kinds of variants: their attack in progress undone (the destroyed target back, or as a direct
+attack, the damage back) and their summon undone (the monster back to their hand), so the event that opened the decision's
+window is played again; and it corrects hidden cards: a spell/trap of theirs the replay must activate whose own activation
+check fails in the dealt deck gets the first card of their possible lists that lets it pass (`TurnReplay.CorrectHiddenCards`).
+Variants, corrections and build problems are reported. The shipped DLL is the modified engine; live searches build the board at the decision too. Details and open items: [engine-patches/PLAN.md](engine-patches/PLAN.md).
+
+`replay-check` also takes `--timings` (where a line's time goes), `--verify N` (the finished plan replayed on N fresh deals) and
+`--focus N` (N lines per root answer first). Saved boards and best-line scoring are the defaults (`--no-saved` turns
+saved boards off): see PLAN.md.
+
+To test: `dotnet build DuelSim/DuelSim.csproj -c Release -o DuelSim/bin/MidTurn`, copy
+`vendor/ygopro-core/bin/x64/release/ocgcore.dll` over `bin/MidTurn/ocgcore.dll`, then `bin/MidTurn/DuelSim.exe replay-check DIR`
+(one `replays` folder at a time; a folder's dumps one line each).
+
 ## Layout
 
 | Path | What |
@@ -213,3 +271,5 @@ The simulator is meant to play exactly like Omega. What it does to match:
 | `src/Engine/DuelHost*.cs` | duel loop and state tracking; Omega-shaped views; prompt building and response translation |
 | `src/Bridge/OmegaEmulator.cs` | the in-memory Omega bot API |
 | `src/Match/MatchRunner.cs` | duel series, output files, summary |
+| `src/Match/MidTurnSelfTest.cs` | `DuelSim engine-selftest`: checks the engine additions |
+| `engine-patches/` | our ocgcore changes (`duelsim-mid-turn.patch`) and the plan they serve (`PLAN.md`) |

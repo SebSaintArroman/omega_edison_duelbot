@@ -58,12 +58,6 @@ namespace BotTest.Game.AI.Brains
                 int? allowed = await ApplySharedChainRulesAsync(context, index);
                 return allowed == null || allowed == index;
             }
-            if (data is SelectEffectYnData effect && effect.EffectCard.IsCode(CardId.GorzTheEmissaryOfDarkness) && answer is true &&
-                await GorzNowAsync(new DecisionContext<SelectEffectYnData>
-                {
-                    Bot = bot, Header = _currentHeader, State = state, StateData = effect
-                }, new()) == null)
-                return false;
             if (!await ChainActivationAllowed(answer))
             {
                 DropPlan(bot, "its chain activation failed the live card rule");

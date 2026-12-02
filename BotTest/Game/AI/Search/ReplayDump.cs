@@ -29,7 +29,12 @@ namespace BotTest.Game.AI.Search
             public List<CheckpointDto> Checkpoints { get; set; } = new();
             /// <summary>A mid-chain replan (from the last searched decision to a chain window) instead of a replay from the turn's start.</summary>
             public MidChainDto? MidChain { get; set; }
+            /// <summary>The real chain at the decision ("player:card id" per link; empty: none). DuelSim duels only (Omega doesn't show it).</summary>
+            public List<string>? RealChain { get; set; }
         }
+
+        /// <summary>The running duel's chain, set by DuelSim (one duel at a time per process).</summary>
+        internal static Func<IReadOnlyList<(int Player, int Code)>>? RealChain { get; set; }
 
         /// <summary>
         /// A mid-chain replan's input (MidChainSearchAsync): the anchor decision's board as the search loads it, our real answers since, their
@@ -280,6 +285,7 @@ namespace BotTest.Game.AI.Search
         {
             try
             {
+                dump.RealChain ??= RealChain?.Invoke().Select(l => $"{l.Player}:{l.Code}").ToList();
                 Directory.CreateDirectory(directory);
                 string path = Path.Combine(directory, fileName);
                 System.IO.File.WriteAllText(path, JsonSerializer.Serialize(dump, Options));
@@ -308,12 +314,26 @@ namespace BotTest.Game.AI.Search
         public static File Load(string path) =>
             JsonSerializer.Deserialize<File>(System.IO.File.ReadAllText(path), Options) ?? throw new InvalidDataException($"not a replay dump: {path}");
 
+        /// <summary>The dump's checkpoints (the turn's prompts of ours so far, the root last), as live.</summary>
+        public static List<ReplayCheckpoint> Checkpoints(File dump) =>
+            dump.Checkpoints.Select(cp => new ReplayCheckpoint(cp.State, cp.Phase, cp.View.ToView(),
+                cp.AnswerKey == null ? null : new ReplayStep(cp.AnswerState ?? cp.State, cp.AnswerKey, cp.AnswerLabel ?? cp.AnswerKey) { Exact = cp.AnswerExact },
+                cp.ChainOptions, cp.ChainCard, cp.ChainTargets)).ToList();
+
+        /// <summary>The dump's board built at checkpoint <paramref name="from"/> (TurnReplay.AtDecision), as live.</summary>
+        public static TurnReplay AtDecision(File dump, IReadOnlyList<ReplayCheckpoint> checkpoints, int from, TurnReplay.AttackUndo undoAttack = TurnReplay.AttackUndo.None,
+            int undoSummon = 0)
+        {
+            var replay = TurnReplay.AtDecision(checkpoints, from, dump.Ours, dump.Turn, dump.Options, dump.Start.ToView(), undoAttack, undoSummon);
+            replay.Start.BlankNextDraw = dump.BlankNextDraw;
+            replay.CorrectHiddenCards(from + 1);
+            return replay;
+        }
+
         /// <summary>The dump's turn replay, prepared as live (TurnReplay.Prepare on the turn-start snapshot and the checkpoints).</summary>
         public static TurnReplay Replay(File dump)
         {
-            var checkpoints = dump.Checkpoints.Select(cp => new ReplayCheckpoint(cp.State, cp.Phase, cp.View.ToView(),
-                cp.AnswerKey == null ? null : new ReplayStep(cp.AnswerState ?? cp.State, cp.AnswerKey, cp.AnswerLabel ?? cp.AnswerKey) { Exact = cp.AnswerExact },
-                cp.ChainOptions, cp.ChainCard, cp.ChainTargets)).ToList();
+            var checkpoints = Checkpoints(dump);
             var replay = TurnReplay.Prepare(dump.Start.ToView(), dump.Ours, dump.Turn, checkpoints, dump.Options);
             replay.Start.BlankNextDraw = dump.BlankNextDraw;
             return replay;

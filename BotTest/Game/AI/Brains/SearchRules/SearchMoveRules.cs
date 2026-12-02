@@ -801,11 +801,6 @@ namespace BotTest.Game.AI.Brains
                     return new() { doomedDraw with { MandatoryReason = "draw before removal" } };
                 if (!ourTurn && host != null && battlers.Opponent is { } attacking)
                 {
-                    bool hasGorz = list.Any(option => IndexOf(option) is var index && index >= 0 &&
-                        SearchHost.Is(cards[index].ID, GorzTheEmissaryOfDarkness));
-                    if (hasGorz && GorzWaits(host, attacking))
-                        list.RemoveAll(option => IndexOf(option) is var index && index >= 0 &&
-                            SearchHost.Is(cards[index].ID, GorzTheEmissaryOfDarkness));
                     if (list.Count == 2 && opponentIsAttacking && !inDamageStep && host.IsDirectAttack && ourSide?.Monsters.Count == 0 &&
                         !host.PendingChainEffects.Any(effect => effect.Player == 0 &&
                             (SearchHost.Is(effect.Code, BattleFader) || SearchHost.Is(effect.Code, DimensionalPrison) ||
@@ -892,7 +887,9 @@ namespace BotTest.Game.AI.Brains
             return (sum, max);
         }
 
-        private static bool GorzWaits(DuelHost host, DynamicCard attacker)
+        /// <summary>A bigger attacker of theirs is still to come and taking every remaining attack doesn't lose: Gorz now is early
+        /// (a cost, LineRules.GorzTooEarlyCost, not a ban: user, 2026-12-02).</summary>
+        internal static bool GorzWaits(DuelHost host, DynamicCard attacker)
         {
             var remaining = RemainingAttackPower(host, attacker);
             return remaining.Max > attacker.Attack && remaining.Sum < host.LifePoints(0) &&
@@ -917,9 +914,6 @@ namespace BotTest.Game.AI.Brains
                 CanWinThisTurn = host != null && CanWinThisTurn(host),
                 OwnMonsterIds = ownSide?.Monsters.Select(monster => monster.Code).ToArray(),
             };
-            if (host != null && host.TurnPlayer == 1 && SearchHost.Is(effect.EffectCard.ID, GorzTheEmissaryOfDarkness) &&
-                host.BattlingCards(0).Opponent is { } attacker && GorzWaits(host, attacker))
-                return new("no", "wait for a larger attack", new byte[] { 0 }, "save Gorz for a bigger attack");
             var effectTags = CardRuleRegistry.TagsFor(effect.EffectCard.ID, effectContext);
             if ((effectTags & TagRules.Tag.DoNotActivate) != 0)
                 return new("no", "decline the effect", new byte[] { 0 }, "do not activate");
