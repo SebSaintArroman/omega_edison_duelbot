@@ -21,6 +21,19 @@ namespace BotTest.Game.AI.Brains
         private bool _recRemovalFirst, _recBigPlay; // their backrow cleared before our summons, and the big play after it (RemovalBeforeBigPlay.cs)
         private readonly List<int> _recSummonsBefore = new();
         private int _recEnemySpells = -1, _recClearSource;
+        // Our cards whose effect cleared a spell/trap of theirs this turn (a search twin's: told by the line).
+        private readonly HashSet<int> _clearedBy = new();
+
+        internal void SetClearedBy(IEnumerable<int> codes)
+        {
+            _clearedBy.Clear();
+            foreach (int code in codes)
+                _clearedBy.Add(SearchHost.CanonicalId(code) is > 0 and var official ? official : code);
+        }
+
+        /// <summary>This monster's effect cleared a spell/trap of theirs this turn: the spend rules don't count it as part of our board.</summary>
+        private bool ClearedBackrowThisTurn(DynamicCard card) => card.ID > 0 && (_clearedBy.Contains(card.ID) ||
+            SearchHost.CanonicalId(card.ID) is > 0 and var official && _clearedBy.Contains(official));
         private double _recHoldCosts;
         private readonly List<int> _recSummons = new();
         private readonly HashSet<int> _recUsed = new();
@@ -40,6 +53,7 @@ namespace BotTest.Game.AI.Brains
             _recSets = _recEquips = 0;
             _recBattle = _recLyla = _recFusion = _recDrew = false;
             _recRemovalFirst = _recBigPlay = false;
+            _clearedBy.Clear();
             _recSummonsBefore.Clear();
             _recEnemySpells = -1;
             _recClearSource = 0;
@@ -140,12 +154,14 @@ namespace BotTest.Game.AI.Brains
             bool battle = _recBattle; // a fact, not a commitment: sets after it are Main Phase 2's
             var summonsBefore = _recSummonsBefore.ToList(); // facts too: removal after them isn't first any more
             int enemySpells = _recEnemySpells;
+            var clearedBy = _clearedBy.ToList();
             int enemyHand = _recEnemyHand, enemyDeck = _recEnemyDeck;
             // Keep the observed baseline so the next prompt can detect a mill immediately after a wipe.
             int ownDeck = _recOwnDeck;
             ResetTurnRecord(_recordTurn);
             _recBattle = battle;
             _recSummonsBefore.AddRange(summonsBefore);
+            SetClearedBy(clearedBy);
             _recEnemySpells = enemySpells;
             _recEnemyHand = enemyHand;
             _recEnemyDeck = enemyDeck;
@@ -170,7 +186,10 @@ namespace BotTest.Game.AI.Brains
             // No activation seen: a forced effect (Ryko's flip), so the monster summoned or flipped last.
             int source = _recClearSource > 0 ? _recClearSource : _recSummonsBefore.LastOrDefault();
             if (_recEnemySpells > enemySpells && source > 0)
+            {
                 _recRemovalFirst |= LineTally.ClearsFirst(_recSummonsBefore, source);
+                SetClearedBy(_clearedBy.Append(source).ToList());
+            }
             _recEnemySpells = enemySpells;
             _recClearSource = 0;
         }
@@ -270,7 +289,7 @@ namespace BotTest.Game.AI.Brains
             {
                 SetsBeforeBattle = _recSets, BattleEntered = _recBattle, IdleSummons = idle, LylaBeforeBattle = _recLyla,
                 EquipsBeforeBattle = _recEquips, FusionWithoutBattle = _recFusion, HoldCosts = _recHoldCosts,
-                RemovalFirst = _recRemovalFirst, SummonsBefore = _recSummonsBefore.ToList(), BigPlayAfterRemoval = _recBigPlay,
+                RemovalFirst = _recRemovalFirst, SummonsBefore = _recSummonsBefore.ToList(), ClearedBy = _clearedBy.ToList(), BigPlayAfterRemoval = _recBigPlay,
             };
         }
     }

@@ -1325,6 +1325,8 @@ namespace BotTest.Game.AI.Search
         private void AttachBrain(SearchBrain? brain, DuelHost host)
         {
             bool startsAtDecision = TurnNotReplayed;
+            if (brain != null)
+                brain.ClearedByAtStart = startsAtDecision ? _view.Record.ClearedBy.ToList() : Array.Empty<int>();
             brain?.Attach(host, Math.Max(0, _view.RealTurn - (1 + _view.SkipTurns)), RootTurn,
                 startsAtDecision && _view.NormalSummonUsed, startsAtDecision ? _view.ActivatedThisTurn : Array.Empty<int>(), _evaluator);
             // A line rebuilt at the decision (not replayed from the turn's start): the real turn's Normal Summons so far.

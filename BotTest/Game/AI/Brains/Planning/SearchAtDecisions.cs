@@ -324,6 +324,13 @@ namespace BotTest.Game.AI.Brains
                 context.Bot.LogNote("search: in the set window: the brain's move isn't a set, a position change or the end of the turn; ending the turn stands in for it");
                 searchBrainKey = "end";
             }
+            // The brain's move is forbidden (a blocked or ruled-out one): every allowed move is still searched, with the Battle Phase or the end
+            // of the turn standing in for it.
+            if (searchBrainKey == null && keys.Count > 0)
+            {
+                searchBrainKey = keys.Contains("battle") ? "battle" : keys.Contains("end") ? "end" : keys.First();
+                context.Bot.LogNote($"search: the brain's move isn't allowed here; {searchBrainKey} stands in for it and every allowed move is searched");
+            }
             IdleCmdResponse ResponseFor(string key) => key == brainKey ? brainChoice : choices.First(c => c.Key == key).Response;
             if (searchBrainKey == null)
                 return brainChoice;

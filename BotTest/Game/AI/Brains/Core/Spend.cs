@@ -96,6 +96,12 @@ namespace BotTest.Game.AI.Brains
             var defenders = BoardAssessment.Defenders(await GetEnemyMonsterCardsAsync(), OpponentMemory);
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
 
+            // The monster that cleared their backrow this turn (Lyla, Breaker, Ryko) did its job: what comes after it is judged without it
+            // (unless our board with it is already lethal).
+            if (BoardAssessment.TurnsToWin(botMonsters.Select(EffectiveAttack).ToList(), defenders, oppLp) != 1)
+                botMonsters = botMonsters.Where(card => !ClearedBackrowThisTurn(card) ||
+                    fieldMaterials?.Any(m => m.CurrentCoordinates.Sequence == card.CurrentCoordinates.Sequence) == true).ToList();
+
             var attackers = botMonsters.Select(EffectiveAttack).ToList();
             var after = new List<int>(attackers);
             foreach (var material in fieldMaterials ?? Array.Empty<DynamicCard>())

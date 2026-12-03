@@ -31,6 +31,8 @@ namespace BotTest.Game.AI.Search
         private int _startingTurn;
         private bool _normalSummonUsedAtStart;
         private IReadOnlyCollection<int> _activatedAtStart = Array.Empty<int>();
+        internal IReadOnlyCollection<int> ClearedByAtStart { set => _clearedByAtStart = value; }
+        private IReadOnlyCollection<int> _clearedByAtStart = Array.Empty<int>();
 
         public SearchBrain(DeckBotBrain playing, string deckName, string deckHash, bool useForRollouts = true)
         {
@@ -89,6 +91,8 @@ namespace BotTest.Game.AI.Search
             }
             Interlocked.Increment(ref BoardReadsFresh);
             Api.Reset();
+            _twin.SetClearedBy(host.SummonsAndBackrowClears.Where(e => !e.Summon && e.Turn == host.Turn).Select(e => e.Code)
+                .Concat(host.Turn == _startingTurn ? _clearedByAtStart : Array.Empty<int>()));
             _bot.BeginOfflineDecision(header);
             _readVersion = host.BoardVersion;
             _twin.SearchBoardVersion = _readVersion;

@@ -76,6 +76,9 @@ namespace BotTest.Game.AI.Brains
                              .OrderBy(card => solemnLate && card.IsCode(SolemnJudgment) ? 1 : 0)
                              .ThenBy(card => SetOrder(card.ID, enemyMonsters.Count)))
                 {
+                    // Never suggest a set the shared card rules forbid (Trap Dustshoot with fewer than three cards in their hand).
+                    if (!await SharedSpellSetAllowedAsync(card))
+                        continue;
                     if (await SetRedundantAsync(card.ID, hand.Count) is string redundant && Rule(DeckRules.NoRedundantSets))
                     {
                         redundantNotes.Add($"{CardNames.Get(card.ID)}: {redundant}");

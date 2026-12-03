@@ -36,6 +36,9 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Our summons this turn whose effect didn't clear a spell/trap of theirs (card codes).</summary>
         public IReadOnlyList<int> SummonsBefore { get; init; } = Array.Empty<int>();
 
+        /// <summary>Our cards whose effect cleared a spell/trap of theirs this turn.</summary>
+        public IReadOnlyList<int> ClearedBy { get; init; } = Array.Empty<int>();
+
         /// <summary>A big play was made this turn after that removal: the bonus is earned.</summary>
         public bool BigPlayAfterRemoval { get; init; }
 
