@@ -217,7 +217,7 @@ engine, and no search code calls the new functions yet.
 **Building it:**
 1. The source is `vendor/ygopro-core`, a git clone of its own (not tracked by this repo). Apply the patch there:
    `git -C DuelSim/vendor/ygopro-core apply ../../engine-patches/duelsim-mid-turn.patch`.
-2. Build with VS 2022 Build Tools: `MSBuild.exe vendor/ygopro-core/build/ocgcore.sln -t:ocgcoreshared -p:Configuration=Release -p:Platform=x64`.
+2. Build with VS 2022 Build Tools: `MSBuild.exe vendor/ygopro-core/build/ocgcore.sln -t:ocgcoreshared -p:Configuration=Release -p:Platform=x64 -p:WholeProgramOptimization=true`.
    The DLL lands in `vendor/ygopro-core/bin/x64/release/ocgcore.dll`.
 3. After changing the engine, save the patch again: `git -C DuelSim/vendor/ygopro-core diff > DuelSim/engine-patches/duelsim-mid-turn.patch`.
 4. Test: build DuelSim into a separate folder, copy the new DLL over its `ocgcore.dll`, run `DuelSim engine-selftest`.
@@ -254,7 +254,7 @@ window is played again; and it corrects hidden cards: a spell/trap of theirs the
 check fails in the dealt deck gets the first card of their possible lists that lets it pass (`TurnReplay.CorrectHiddenCards`).
 Variants, corrections and build problems are reported. The shipped DLL is the modified engine; live searches build the board at the decision too. Details and open items: [engine-patches/PLAN.md](engine-patches/PLAN.md).
 
-`replay-check` also takes `--timings` (where a line's time goes), `--verify N` (the finished plan replayed on N fresh deals) and
+`replay-check` also takes `--timings` (where a line's time goes, memory used), `--verify N` (the finished plan replayed on N fresh deals) and
 `--focus N` (N lines per root answer first). Saved boards and best-line scoring are the defaults (`--no-saved` turns
 saved boards off): see PLAN.md.
 

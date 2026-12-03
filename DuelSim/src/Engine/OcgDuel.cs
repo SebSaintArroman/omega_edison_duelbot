@@ -223,6 +223,13 @@ internal sealed class OcgDuel : IDisposable
 
     public CardQuery? Query(int controller, uint location, uint sequence, uint flags, uint overlaySequence = 0)
     {
+        if (SupportsQuickReads && (location & Ocg.LocOverlay) == 0 && sequence != EverySlot)
+        {
+            if (OcgApi.OCG_DuelsimCards(_handle, (byte)controller, location, sequence, flags, _blocks, (uint)_blocks.Length) == 0)
+                return null;
+            if (FromBlock(_blocks[0], out var quick))
+                return quick;
+        }
         var info = new QueryInfo { Flags = flags, Controller = (byte)controller, Location = location, Sequence = sequence, OverlaySequence = overlaySequence };
         var ptr = OcgApi.OCG_DuelQuery(_handle, out uint length, ref info);
         int count = CopyToBuffer(ptr, length, ref _queryBuffer);
@@ -231,8 +238,68 @@ internal sealed class OcgDuel : IDisposable
 
     public List<CardQuery?> QueryLocation(int controller, uint location, uint flags)
     {
+        if (SupportsQuickReads)
+        {
+            int slots = (int)OcgApi.OCG_DuelsimCards(_handle, (byte)controller, location, EverySlot, flags, _blocks, (uint)_blocks.Length);
+            if (slots > _blocks.Length)
+            {
+                _blocks = new CardBlock[slots];
+                slots = (int)OcgApi.OCG_DuelsimCards(_handle, (byte)controller, location, EverySlot, flags, _blocks, (uint)_blocks.Length);
+            }
+            var cards = new List<CardQuery?>(slots);
+            while (cards.Count < slots && FromBlock(_blocks[cards.Count], out var quick))
+                cards.Add(quick);
+            if (cards.Count == slots)
+                return cards;
+        }
         int count = ReadLocationToBuffer(controller, location, flags);
         return CardQuery.ReadLocation(_queryBuffer, count);
+    }
+
+    /// <summary>The engine's quick reads (the modified engine from 2026-12-02): a pile's codes (OCG_DuelsimCodes) and Debug.AddCards.</summary>
+    public static bool SupportsQuickReads => QuickReads.Value;
+
+    private static readonly Lazy<bool> QuickReads = new(() =>
+        SupportsMidTurn && NativeLibrary.TryLoad("ocgcore", typeof(OcgDuel).Assembly, null, out var lib) &&
+        NativeLibrary.TryGetExport(lib, "OCG_DuelsimCodes", out _) && NativeLibrary.TryGetExport(lib, "OCG_DuelsimCards", out _));
+
+    private CardBlock[] _blocks = new CardBlock[16];
+    private const uint EverySlot = 0xffffffff;
+
+    /// <summary>The card of a block as a query gives it. False: it has lists (targets, overlays, counters), which only a query gives.</summary>
+    private static bool FromBlock(in CardBlock b, out CardQuery? card)
+    {
+        card = null;
+        if (b.Present == 0)
+            return true;
+        if (b.Lists != 0)
+            return false;
+        card = new CardQuery
+        {
+            Code = b.Code, Position = b.Position, Alias = b.Alias, Type = b.Type, Level = b.Level, Rank = b.Rank, Attribute = b.Attribute,
+            Race = b.Race, Attack = b.Attack, Defense = b.Defense, BaseAttack = b.BaseAttack, BaseDefense = b.BaseDefense, Reason = b.Reason,
+            Owner = b.Owner, Status = b.Status, IsPublic = b.IsPublic != 0, LScale = b.LScale, RScale = b.RScale, LinkRating = b.Link,
+            LinkMarker = b.LinkMarker,
+            ReasonCard = b.ReasonLocation == 0 ? null : new LocInfo((byte)b.ReasonController, (byte)b.ReasonLocation, b.ReasonSequence, b.ReasonPosition),
+            EquipTarget = b.EquipLocation == 0 ? null : new LocInfo((byte)b.EquipController, (byte)b.EquipLocation, b.EquipSequence, b.EquipPosition),
+        };
+        return true;
+    }
+
+    private int[] _codes = new int[128];
+
+    /// <summary>The codes of a pile (hand, graveyard, banished, Extra Deck, deck), in the engine's order.</summary>
+    public int[] PileCodes(int controller, uint location)
+    {
+        if (!SupportsQuickReads)
+            return QueryLocationCodes(controller, location).Where(code => code.HasValue).Select(code => code.GetValueOrDefault()).ToArray();
+        int count = (int)OcgApi.OCG_DuelsimCodes(_handle, (byte)controller, location, _codes, (uint)_codes.Length);
+        if (count > _codes.Length)
+        {
+            _codes = new int[count];
+            OcgApi.OCG_DuelsimCodes(_handle, (byte)controller, location, _codes, (uint)count);
+        }
+        return _codes.AsSpan(0, count).ToArray();
     }
 
     public List<int?> QueryLocationCodes(int controller, uint location)

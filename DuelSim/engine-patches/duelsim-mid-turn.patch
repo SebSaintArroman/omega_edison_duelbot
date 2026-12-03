@@ -1,3 +1,72 @@
+diff --git a/card.cpp b/card.cpp
+index f61744e..0e13ebe 100644
+--- a/card.cpp
++++ b/card.cpp
+@@ -2034,12 +2034,16 @@ int32_t card::replace_effect(uint32_t code, uint32_t reset, uint32_t count, bool
+ 		return -1;
+ 	if(is_status(STATUS_EFFECT_REPLACED))
+ 		set_status(STATUS_EFFECT_REPLACED, FALSE);
+-	for(auto i = indexer.begin(); i != indexer.end();) {
+-		auto rm = i++;
+-		effect* peffect = rm->first;
+-		auto it = rm->second;
+-		if (peffect->is_flag(EFFECT_FLAG_INITIAL | EFFECT_FLAG_COPY_INHERIT))
+-			remove_effect(peffect, it);
++	// DuelSim: indexer is in memory order; what is removed first must not depend on that (here and in reset).
++	effect_vector removed;
++	for(auto& indexed : indexer) {
++		if(indexed.first->is_flag(EFFECT_FLAG_INITIAL | EFFECT_FLAG_COPY_INHERIT))
++			removed.push_back(indexed.first);
++	}
++	std::sort(removed.begin(), removed.end(), effect_sort_id);
++	for(auto* peffect : removed) {
++		if(auto it = indexer.find(peffect); it != indexer.end())
++			remove_effect(peffect, it->second);
+ 	}
+ 	uint32_t cr = pduel->game_field->core.copy_reset;
+ 	uint8_t crc = pduel->game_field->core.copy_reset_count;
+@@ -2154,12 +2158,16 @@ void card::reset(uint32_t id, uint32_t reset_type) {
+ 			}
+ 		}
+ 	}
+-	for (auto i = indexer.begin(); i != indexer.end();) {
+-		auto rm = i++;
+-		effect* peffect = rm->first;
+-		auto it = rm->second;
+-		if (peffect->reset(id, reset_type))
+-			remove_effect(peffect, it);
++	effect_vector removed;
++	for(auto& indexed : indexer) {
++		if(indexed.first->reset(id, reset_type))
++			removed.push_back(indexed.first);
++	}
++	if(removed.size() > 1)
++		std::sort(removed.begin(), removed.end(), effect_sort_id);
++	for(auto* peffect : removed) {
++		if(auto it = indexer.find(peffect); it != indexer.end())
++			remove_effect(peffect, it->second);
+ 	}
+ }
+ void card::reset_effect_count() {
+@@ -2621,9 +2629,15 @@ void card::filter_immune_effect() {
+ // 1. put all cards in the target of peffect into effects.disable_check_set, effects.disable_check_list
+ // 2. add equiping_target of peffect into effects.disable_check_set, effects.disable_check_list
+ void card::filter_disable_related_cards() {
+-	for (auto& it : indexer) {
+-		effect* peffect = it.first;
+-		if (peffect->is_disable_related()) {
++	effect_vector related; // DuelSim: a fixed order (the check list's)
++	for(auto& indexed : indexer) {
++		if(indexed.first->is_disable_related())
++			related.push_back(indexed.first);
++	}
++	if(related.size() > 1)
++		std::sort(related.begin(), related.end(), effect_sort_id);
++	for (auto* peffect : related) {
++		{
+ 			if (peffect->type & EFFECT_TYPE_FIELD)
+ 				pduel->game_field->update_disable_check_list(peffect);
+ 			else if ((peffect->type & EFFECT_TYPE_EQUIP) && equiping_target)
 diff --git a/duel.cpp b/duel.cpp
 index fe27d2e..635dc4f 100644
 --- a/duel.cpp
@@ -275,6 +344,92 @@ index 0000000..9d1c049
 +};
 +}
 +#endif
+diff --git a/field.cpp b/field.cpp
+index 3ee3712..5c30fab 100644
+--- a/field.cpp
++++ b/field.cpp
+@@ -941,8 +941,11 @@ void field::shuffle(uint8_t playerid, uint8_t location) {
+ 		if(location == LOCATION_HAND) {
+ 			core.shuffle_hand_check[playerid] = false;
+ 			for(auto& pcard : to_shuffle) {
+-				for(auto& i : pcard->indexer) {
+-					effect* peffect = i.first;
++				effect_vector hinted; // DuelSim: a fixed order
++				for(auto& i : pcard->indexer)
++					hinted.push_back(i.first);
++				std::sort(hinted.begin(), hinted.end(), effect_sort_id);
++				for(auto* peffect : hinted) {
+ 					if(peffect->is_flag(EFFECT_FLAG_CLIENT_HINT) && !peffect->is_flag(EFFECT_FLAG_PLAYER_TARGET)) {
+ 						auto _message = pduel->new_message(MSG_CARD_HINT);
+ 						_message->write(pcard->get_info_location());
+@@ -1374,11 +1377,14 @@ void field::remove_effect(effect* peffect) {
+ 	}
+ }
+ void field::remove_oath_effect(effect* reason_effect) {
+-	for(auto oeit = effects.oath.begin(); oeit != effects.oath.end();) {
+-		auto rm = oeit++;
+-		if(rm->second == reason_effect) {
+-			effect* peffect = rm->first;
+-			effects.oath.erase(rm);
++	effect_vector sworn; // DuelSim: a fixed order
++	for(auto& oeit : effects.oath) {
++		if(oeit.second == reason_effect)
++			sworn.push_back(oeit.first);
++	}
++	std::sort(sworn.begin(), sworn.end(), effect_sort_id);
++	for(auto* peffect : sworn) {
++		if(effects.oath.erase(peffect)) {
+ 			if(peffect->is_flag(EFFECT_FLAG_FIELD_ONLY))
+ 				remove_effect(peffect);
+ 			else
+@@ -1391,14 +1397,22 @@ void field::release_oath_relation(effect* reason_effect) {
+ 		if(oeit.second == reason_effect)
+ 			oeit.second = 0;
+ }
++// DuelSim: these sets are in memory order; which effect ends first (and what is sent) must not depend on that.
++template<typename T>
++static effect_vector duelsim_in_order(const T& effects) {
++	effect_vector sorted(effects.begin(), effects.end());
++	std::sort(sorted.begin(), sorted.end(), [](const effect* a, const effect* b) { return a->id < b->id; });
++	return sorted;
++}
+ void field::reset_phase(uint32_t phase) {
+-	for(auto eit = effects.pheff.begin(); eit != effects.pheff.end();) {
+-		auto rm = eit++;
+-		if((*rm)->reset(phase, RESET_PHASE)) {
+-			if((*rm)->is_flag(EFFECT_FLAG_FIELD_ONLY))
+-				remove_effect((*rm));
++	for(auto* peffect : duelsim_in_order(effects.pheff)) {
++		if(effects.pheff.find(peffect) == effects.pheff.end())
++			continue;
++		if(peffect->reset(phase, RESET_PHASE)) {
++			if(peffect->is_flag(EFFECT_FLAG_FIELD_ONLY))
++				remove_effect(peffect);
+ 			else
+-				(*rm)->handler->remove_effect((*rm));
++				peffect->handler->remove_effect(peffect);
+ 		}
+ 	}
+ }
+@@ -1407,12 +1421,13 @@ void field::reset_chain() {
+ 		ensure_luaL_stack(luaL_unref, pduel->lua->lua_state, LUA_REGISTRYINDEX, ch_lim_p.function);
+ 	core.chain_limit_p.clear();
+ 	core.effect_count_code_chain.clear();
+-	for(auto eit = effects.cheff.begin(); eit != effects.cheff.end();) {
+-		auto rm = eit++;
+-		if((*rm)->is_flag(EFFECT_FLAG_FIELD_ONLY))
+-			remove_effect((*rm));
++	for(auto* peffect : duelsim_in_order(effects.cheff)) {
++		if(effects.cheff.find(peffect) == effects.cheff.end())
++			continue;
++		if(peffect->is_flag(EFFECT_FLAG_FIELD_ONLY))
++			remove_effect(peffect);
+ 		else
+-			(*rm)->handler->remove_effect((*rm));
++			peffect->handler->remove_effect(peffect);
+ 	}
+ }
+ processor::effect_count_map& field::get_count_map(uint8_t flag) {
 diff --git a/field.h b/field.h
 index a790eab..708aa5c 100644
 --- a/field.h
@@ -358,7 +513,7 @@ index ffe92f5..cb8e28b 100644
  	pduel = pd;
  	no_action = 0;
 diff --git a/libdebug.cpp b/libdebug.cpp
-index 34e962c..51685c4 100644
+index 34e962c..16d3572 100644
 --- a/libdebug.cpp
 +++ b/libdebug.cpp
 @@ -4,8 +4,10 @@
@@ -372,7 +527,40 @@ index 34e962c..51685c4 100644
  #include "field.h"
  #include "scriptlib.h"
  
-@@ -44,7 +46,20 @@ LUA_STATIC_FUNCTION(AddCard) {
+@@ -29,6 +31,32 @@ LUA_STATIC_FUNCTION(Message) {
+ 	}
+ 	return 0;
+ }
++// DuelSim: many AddCards at once, AddCards(table, "index code owner player location sequence position proc ..."): table[index] = the card.
++// One text to read instead of a script line to compile per card.
++LUA_STATIC_FUNCTION(AddCards) {
++	check_param_count(L, 2);
++	const char* text = lua_tostring(L, 2);
++	lua_getglobal(L, "Debug");
++	lua_getfield(L, -1, "AddCard");
++	const int add = lua_gettop(L);
++	while(text && *text) {
++		lua_Integer v[8]{};
++		for(auto& value : v) {
++			char* end = nullptr;
++			value = static_cast<lua_Integer>(std::strtoll(text, &end, 10));
++			if(end == text)
++				return 0;
++			text = end;
++		}
++		lua_pushvalue(L, add);
++		for(int i = 1; i < 7; ++i)
++			lua_pushinteger(L, v[i]);
++		lua_pushboolean(L, v[7] != 0);
++		lua_call(L, 7, 1);
++		lua_seti(L, 1, v[0]);
++	}
++	return 0;
++}
+ LUA_STATIC_FUNCTION(AddCard) {
+ 	check_param_count(L, 6);
+ 	auto code = lua_get<uint32_t>(L, 1);
+@@ -44,7 +72,20 @@ LUA_STATIC_FUNCTION(AddCard) {
  		return 0;
  	auto& field = pduel->game_field;
  	if(field->is_location_useable(playerid, location, sequence)) {
@@ -394,7 +582,7 @@ index 34e962c..51685c4 100644
  		pcard->owner = owner;
  		if(location == LOCATION_EXTRA && (position == 0 || (pcard->data.type & TYPE_PENDULUM) == 0))
  			position = POS_FACEDOWN_DEFENSE;
-@@ -164,7 +179,10 @@ LUA_STATIC_FUNCTION(ReloadFieldBegin) {
+@@ -164,7 +205,10 @@ LUA_STATIC_FUNCTION(ReloadFieldBegin) {
  	auto flag = lua_get<uint64_t>(L, 1);
  	auto rule = lua_get<uint8_t, 3>(L, 2);
  	bool build = lua_get<bool, false>(L, 3);
@@ -407,7 +595,7 @@ index 34e962c..51685c4 100644
  	if(rule && !build) {
  		switch (rule) {
 diff --git a/ocgapi.cpp b/ocgapi.cpp
-index 6f7907b..07ff450 100644
+index 6f7907b..ed0805b 100644
 --- a/ocgapi.cpp
 +++ b/ocgapi.cpp
 @@ -7,6 +7,7 @@
@@ -444,7 +632,7 @@ index 6f7907b..07ff450 100644
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	auto& game_field = *(pduel->game_field);
  	const auto& info = *info_ptr;
-@@ -97,11 +105,348 @@ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr)
+@@ -97,11 +105,353 @@ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr)
  }
  
  OCGAPI void OCG_StartDuel(OCG_Duel ocg_duel) {
@@ -586,23 +774,28 @@ index 6f7907b..07ff450 100644
 +	card* pcard = duelsim_find_card(game_field, con, loc, seq);
 +	if(pcard == nullptr || player > 1)
 +		return 0;
++	// The set is in memory order, so nothing here may depend on which effect comes first. Several effects with an operation and no
++	// description: a Spell/Trap's activation is the one an answer without a number means, if there is only one.
 +	effect* found = nullptr;
++	effect* activation = nullptr;
++	uint32_t matches = 0, activations = 0;
 +	for(effect* peffect : pduel->effects) {
 +		if(peffect->owner != pcard || !peffect->operation)
 +			continue;
 +		if(description != 0 && peffect->description != description)
 +			continue;
-+		if(found != nullptr && description == 0) {
-+			// Several effects with an operation: a Spell/Trap's activation is the one an answer without a number means.
-+			const bool was = (found->type & EFFECT_TYPE_ACTIVATE) != 0, is = (peffect->type & EFFECT_TYPE_ACTIVATE) != 0;
-+			if(was == is)
-+				return 0;
-+			if(was)
-+				continue;
++		++matches;
++		if(found == nullptr || peffect->id < found->id)
++			found = peffect;
++		if(peffect->type & EFFECT_TYPE_ACTIVATE) {
++			++activations;
++			activation = peffect;
 +		}
-+		found = peffect;
-+		if(description != 0)
-+			break;
++	}
++	if(description == 0 && matches > 1) {
++		if(activations != 1)
++			return 0;
++		found = activation;
 +	}
 +	if(found == nullptr)
 +		return 0;
@@ -793,7 +986,7 @@ index 6f7907b..07ff450 100644
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	pduel->buff.clear();
  	auto flag = OCG_DUEL_STATUS_END;
-@@ -113,6 +458,7 @@ OCGAPI int OCG_DuelProcess(OCG_Duel ocg_duel) {
+@@ -113,6 +463,7 @@ OCGAPI int OCG_DuelProcess(OCG_Duel ocg_duel) {
  }
  
  OCGAPI void* OCG_DuelGetMessage(OCG_Duel ocg_duel, uint32_t* length) {
@@ -801,7 +994,7 @@ index 6f7907b..07ff450 100644
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	pduel->generate_buffer();
  	if(length)
-@@ -121,16 +467,19 @@ OCGAPI void* OCG_DuelGetMessage(OCG_Duel ocg_duel, uint32_t* length) {
+@@ -121,16 +472,19 @@ OCGAPI void* OCG_DuelGetMessage(OCG_Duel ocg_duel, uint32_t* length) {
  }
  
  OCGAPI void OCG_DuelSetResponse(OCG_Duel ocg_duel, const void* buffer, uint32_t length) {
@@ -821,7 +1014,7 @@ index 6f7907b..07ff450 100644
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	if(team > 1)
  		return 0;
-@@ -171,6 +520,7 @@ ForceInline void insert_value(std::vector<uint8_t>& vec, T2 val) {
+@@ -171,6 +525,7 @@ ForceInline void insert_value(std::vector<uint8_t>& vec, T2 val) {
  }
  
  OCGAPI void* OCG_DuelQuery(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryInfo* info_ptr) {
@@ -829,7 +1022,7 @@ index 6f7907b..07ff450 100644
  	const auto& info = *info_ptr;
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	if(bit::popcnt(info.loc & ~LOCATION_OVERLAY) != 1)
-@@ -198,6 +548,7 @@ OCGAPI void* OCG_DuelQuery(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryI
+@@ -198,6 +553,7 @@ OCGAPI void* OCG_DuelQuery(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryI
  }
  
  OCGAPI void* OCG_DuelQueryLocation(OCG_Duel ocg_duel, uint32_t* length, const OCG_QueryInfo* info_ptr) {
@@ -837,7 +1030,7 @@ index 6f7907b..07ff450 100644
  	const auto& info = *info_ptr;
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	auto& buffer = pduel->query_buffer;
-@@ -241,6 +592,7 @@ OCGAPI void* OCG_DuelQueryLocation(OCG_Duel ocg_duel, uint32_t* length, const OC
+@@ -241,6 +597,7 @@ OCGAPI void* OCG_DuelQueryLocation(OCG_Duel ocg_duel, uint32_t* length, const OC
  }
  
  OCGAPI void* OCG_DuelQueryField(OCG_Duel ocg_duel, uint32_t* length) {
@@ -845,7 +1038,7 @@ index 6f7907b..07ff450 100644
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	auto& query = pduel->query_buffer;
  	query.clear();
-@@ -292,3 +644,33 @@ OCGAPI void* OCG_DuelQueryField(OCG_Duel ocg_duel, uint32_t* length) {
+@@ -292,3 +649,114 @@ OCGAPI void* OCG_DuelQueryField(OCG_Duel ocg_duel, uint32_t* length) {
  		*length = static_cast<uint32_t>(query.size());
  	return query.data();
  }
@@ -860,6 +1053,87 @@ index 6f7907b..07ff450 100644
 +		pduel->duelsim_pool[codes[i]].push_back(pduel->new_card(codes[i]));
 +	pduel->duelsim_pooled = true;
 +	return 1;
++}
++// Cards as fixed blocks: the one at seq, or every slot of the location (seq 0xffffffff). The number of slots, nothing written past the capacity.
++OCGAPI uint32_t OCG_DuelsimCards(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint32_t flags, OCG_DuelsimCard* out, uint32_t capacity) {
++	duelsim::scope in_arena(ocg_duel);
++	auto* pduel = static_cast<duel*>(ocg_duel);
++	if(con > 1u)
++		return 0;
++	auto fill = [flags](card* pcard, OCG_DuelsimCard& o) {
++		o = {};
++		if(!pcard)
++			return;
++		o.present = 1;
++		const auto at = pcard->get_info_location();
++		if(flags & QUERY_CODE) o.code = pcard->data.code;
++		if(flags & QUERY_POSITION) o.position = at.position;
++		if(flags & QUERY_ALIAS) o.alias = pcard->get_code();
++		if(flags & QUERY_TYPE) o.type = pcard->get_type();
++		if(flags & QUERY_LEVEL) o.level = pcard->get_level();
++		if(flags & QUERY_RANK) o.rank = pcard->get_rank();
++		if(flags & QUERY_ATTRIBUTE) o.attribute = pcard->get_attribute();
++		if(flags & QUERY_RACE) o.race = pcard->get_race();
++		if(flags & QUERY_ATTACK) o.attack = pcard->get_attack();
++		if(flags & QUERY_DEFENSE) o.defense = pcard->get_defense();
++		if(flags & QUERY_BASE_ATTACK) o.base_attack = pcard->get_base_attack();
++		if(flags & QUERY_BASE_DEFENSE) o.base_defense = pcard->get_base_defense();
++		if(flags & QUERY_REASON) o.reason = pcard->current.reason;
++		if((flags & QUERY_REASON_CARD) && pcard->current.reason_card) {
++			const auto info = pcard->current.reason_card->get_info_location();
++			o.reason_con = info.controler; o.reason_loc = info.location; o.reason_seq = info.sequence; o.reason_pos = info.position;
++		}
++		if((flags & QUERY_EQUIP_CARD) && pcard->equiping_target) {
++			const auto info = pcard->equiping_target->get_info_location();
++			o.equip_con = info.controler; o.equip_loc = info.location; o.equip_seq = info.sequence; o.equip_pos = info.position;
++		}
++		o.lists = ((flags & QUERY_TARGET_CARD) && !pcard->effect_target_cards.empty()) ||
++			((flags & QUERY_OVERLAY_CARD) && !pcard->xyz_materials.empty()) || ((flags & QUERY_COUNTERS) && !pcard->counters.empty());
++		if(flags & QUERY_OWNER) o.owner = pcard->owner;
++		if(flags & QUERY_STATUS) o.status = pcard->status;
++		if(flags & QUERY_IS_PUBLIC) o.is_public = (pcard->is_position(POS_FACEUP) || pcard->is_related_to_chains() ||
++			(pcard->current.location == LOCATION_HAND && pcard->is_affected_by_effect(EFFECT_PUBLIC))) ? 1 : 0;
++		if(flags & QUERY_LSCALE) o.lscale = pcard->get_lscale();
++		if(flags & QUERY_RSCALE) o.rscale = pcard->get_rscale();
++		if(flags & QUERY_LINK) { o.link = pcard->get_link(); o.link_marker = pcard->get_link_marker(); }
++	};
++	if(seq != 0xffffffffu) {
++		if(capacity < 1 || bit::popcnt(loc) != 1)
++			return 0;
++		fill(pduel->game_field->get_field_card(con, loc, seq), out[0]);
++		return 1;
++	}
++	auto& player = pduel->game_field->player[con];
++	const card_vector* list = loc == LOCATION_MZONE ? &player.list_mzone : loc == LOCATION_SZONE ? &player.list_szone :
++		loc == LOCATION_HAND ? &player.list_hand : loc == LOCATION_GRAVE ? &player.list_grave :
++		loc == LOCATION_REMOVED ? &player.list_remove : loc == LOCATION_EXTRA ? &player.list_extra :
++		loc == LOCATION_DECK ? &player.list_main : nullptr;
++	if(!list)
++		return 0;
++	const auto count = static_cast<uint32_t>(list->size());
++	if(count <= capacity) {
++		for(uint32_t i = 0; i < count; ++i)
++			fill((*list)[i], out[i]);
++	}
++	return count;
++}
++// The codes of a pile (hand, graveyard, banished, Extra Deck, deck) in order; the count (nothing written past the capacity).
++OCGAPI uint32_t OCG_DuelsimCodes(OCG_Duel ocg_duel, uint8_t team, uint32_t loc, int32_t* codes, uint32_t capacity) {
++	if(team > 1)
++		return 0;
++	auto& player = static_cast<duel*>(ocg_duel)->game_field->player[team];
++	const card_vector* list = loc == LOCATION_HAND ? &player.list_hand : loc == LOCATION_GRAVE ? &player.list_grave :
++		loc == LOCATION_REMOVED ? &player.list_remove : loc == LOCATION_EXTRA ? &player.list_extra :
++		loc == LOCATION_DECK ? &player.list_main : nullptr;
++	if(!list)
++		return 0;
++	uint32_t count = 0;
++	for(auto* pcard : *list) {
++		if(count < capacity)
++			codes[count] = pcard ? static_cast<int32_t>(pcard->data.code) : 0;
++		++count;
++	}
++	return count;
 +}
 +OCGAPI uint64_t OCG_DuelsimSave(OCG_Duel ocg_duel) {
 +	auto* own_arena = duelsim::arena_of(ocg_duel);
@@ -880,10 +1154,10 @@ index 6f7907b..07ff450 100644
 +	return copied;
 +}
 diff --git a/ocgapi.h b/ocgapi.h
-index 661de40..05d7a86 100644
+index 661de40..821e2d2 100644
 --- a/ocgapi.h
 +++ b/ocgapi.h
-@@ -34,6 +34,52 @@ OCGAPI void OCG_DestroyDuel(OCG_Duel ocg_duel);
+@@ -34,6 +34,65 @@ OCGAPI void OCG_DestroyDuel(OCG_Duel ocg_duel);
  OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr);
  OCGAPI void OCG_StartDuel(OCG_Duel ocg_duel);
  
@@ -919,6 +1193,19 @@ index 661de40..05d7a86 100644
 +   puzzle. Save: the whole duel as it is (bytes saved, 0 = unavailable). Restore: back to it, with a new random seed (bytes copied). Only
 +   between API calls, never from a callback. */
 +OCGAPI int OCG_DuelsimPool(OCG_Duel ocg_duel, const uint32_t* codes, uint32_t count, uint64_t flags);
++// One card as a fixed block (OCG_DuelsimCards), the fields get_infos writes. lists: it has targets, overlays or counters (asked for): query it.
++struct OCG_DuelsimCard {
++	uint32_t present, lists;
++	uint32_t code, position, alias, type, level, rank, attribute;
++	int32_t attack, defense, base_attack, base_defense;
++	uint32_t reason, owner, status, is_public, lscale, rscale, link, link_marker;
++	uint32_t reason_con, reason_loc, reason_seq, reason_pos;
++	uint32_t equip_con, equip_loc, equip_seq, equip_pos;
++	uint32_t pad;
++	uint64_t race;
++};
++OCGAPI uint32_t OCG_DuelsimCards(OCG_Duel ocg_duel, uint8_t con, uint32_t loc, uint32_t seq, uint32_t flags, struct OCG_DuelsimCard* out, uint32_t capacity);
++OCGAPI uint32_t OCG_DuelsimCodes(OCG_Duel ocg_duel, uint8_t team, uint32_t loc, int32_t* codes, uint32_t capacity);
 +OCGAPI uint64_t OCG_DuelsimSave(OCG_Duel ocg_duel);
 +OCGAPI uint64_t OCG_DuelsimRestore(OCG_Duel ocg_duel, const uint64_t* seed);
 +
@@ -1021,10 +1308,40 @@ index 7554513..8b64eb8 100644
  	ng->is_readonly = TRUE;
  	for(auto& pcard : ng->container) {
 diff --git a/processor.cpp b/processor.cpp
-index 57b32f5..b726eca 100644
+index 57b32f5..9a4b510 100644
 --- a/processor.cpp
 +++ b/processor.cpp
-@@ -2213,7 +2213,9 @@ bool field::process(Processors::BattleCommand& arg) {
+@@ -962,6 +962,8 @@ bool field::process(Processors::QuickEffect& arg) {
+ 			}
+ 			++ifit;
+ 		}
++		// DuelSim: quick_f_chain is in memory order; the choices in the order they came up.
++		core.select_chains.sort([](const chain& a, const chain& b) { return a.chain_id < b.chain_id; });
+ 		if(core.select_chains.size() == 0)
+ 			returns.set<int32_t>(0, -1);
+ 		else if(core.select_chains.size() == 1)
+@@ -1074,10 +1076,16 @@ bool field::process(Processors::QuickEffect& arg) {
+ 			}
+ 		}
+ 		// delayed quick
+-		for(auto eit = core.delayed_quick.begin(); eit != core.delayed_quick.end();) {
+-			effect* peffect = eit->first;
+-			const tevent& evt = eit->second;
+-			++eit;
++		// DuelSim: delayed_quick is in memory order; a fixed order instead.
++		std::vector<const std::pair<effect*, tevent>*> delayed;
++		for(const auto& entry : core.delayed_quick)
++			delayed.push_back(&entry);
++		std::sort(delayed.begin(), delayed.end(), [](const auto* a, const auto* b) {
++			return a->first->id != b->first->id ? a->first->id < b->first->id : a->second.event_code < b->second.event_code;
++		});
++		for(const auto* entry : delayed) {
++			effect* peffect = entry->first;
++			const tevent& evt = entry->second;
+ 			peffect->set_activate_location();
+ 			if(peffect->is_chainable(priority) && peffect->is_activateable(priority, evt, TRUE, FALSE, FALSE)) {
+ 				card* phandler = peffect->get_handler();
+@@ -2213,7 +2221,9 @@ bool field::process(Processors::BattleCommand& arg) {
  		return FALSE;
  	}
  	case 13: {
@@ -1035,7 +1352,7 @@ index 57b32f5..b726eca 100644
  			++core.attacker->announce_count;
  			core.attacker->announced_cards.addcard(core.attack_target);
  			attack_all_target_check();
-@@ -5219,6 +5221,103 @@ bool field::process(Processors::SelectFusion& arg) {
+@@ -5219,6 +5229,103 @@ bool field::process(Processors::SelectFusion& arg) {
  	return TRUE;
  }
  

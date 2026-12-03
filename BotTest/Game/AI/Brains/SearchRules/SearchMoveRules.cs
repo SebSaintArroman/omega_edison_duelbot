@@ -183,7 +183,7 @@ namespace BotTest.Game.AI.Brains
             private readonly int _phase;
             private readonly DynamicCard[] _repositionable;
             private readonly bool _faceUpPositionChangeAvailable;
-            private readonly IEnumerable<DynamicCard> _summons;
+            private readonly DynamicCard[] _summons;
             private readonly int[]? _ownMonsterIds;
             private readonly int _opponentLp;
             private readonly CardRuleRegistry.Context? _baseContext;
@@ -215,14 +215,14 @@ namespace BotTest.Game.AI.Brains
                 _repositionable = idle.ReposableCards ?? Array.Empty<DynamicCard>();
                 _faceUpPositionChangeAvailable = checkRules && _repositionable.Any(c => (c.Position & 0x5) != 0);
                 _summons = checkRules ? (idle.SummonableCards ?? Array.Empty<DynamicCard>())
-                    .Concat(idle.SpecialSummonableCards ?? Array.Empty<DynamicCard>()) : Enumerable.Empty<DynamicCard>();
+                    .Concat(idle.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).ToArray() : Array.Empty<DynamicCard>();
                 _ownMonsterIds = _own?.Monsters.Select(monster => monster.Code).ToArray();
                 _opponentLp = _theirs?.LifePoints ?? rules._view.LifePoints[1];
                 int ownLp = host?.LifePoints(0) ?? rules._view.LifePoints[0];
                 _baseContext = checkRules ? rules.BaseContext(_own, _theirs, ownLp, _opponentLp) : null;
             }
 
-            private bool AnswersOne(DynamicCard card)
+            private bool AnswersOne(in DynamicCard card)
             {
                 var key = (card.ID, card.Attack);
                 _threatAnswers ??= new();
@@ -308,11 +308,21 @@ namespace BotTest.Game.AI.Brains
                     }
                     if (_threats.Count > 0)
                     {
-                        var availableSummons = _summons.Where(card => !SearchHost.Is(card.ID, id));
-                        noOtherAnswer = !availableSummons.Any(card => AnswersOne(card) &&
-                            (CardRuleRegistry.TagsFor(card.ID, baseContext) & TagRules.Tag.DoNotSummon) == 0);
-                        noHandAnswer = !availableSummons.Concat(idle.ActivableCards ?? Array.Empty<DynamicCard>())
-                            .Any(card => card.CurrentCoordinates.Location == (byte)CardLocation.Hand && AnswersOne(card));
+                        // (Plain loops over the card arrays: this runs for every move on offer, and a card is a big struct to copy.)
+                        noOtherAnswer = true;
+                        noHandAnswer = true;
+                        foreach (ref readonly var card in _summons.AsSpan())
+                        {
+                            if (SearchHost.Is(card.ID, id))
+                                continue;
+                            if (noOtherAnswer && AnswersOne(card) && (CardRuleRegistry.TagsFor(card.ID, baseContext) & TagRules.Tag.DoNotSummon) == 0)
+                                noOtherAnswer = false;
+                            if (noHandAnswer && card.CurrentCoordinates.Location == (byte)CardLocation.Hand && AnswersOne(card))
+                                noHandAnswer = false;
+                        }
+                        foreach (ref readonly var card in (idle.ActivableCards ?? Array.Empty<DynamicCard>()).AsSpan())
+                            if (noHandAnswer && card.CurrentCoordinates.Location == (byte)CardLocation.Hand && AnswersOne(card))
+                                noHandAnswer = false;
                     }
                 }
                 var ruleContext = baseContext with

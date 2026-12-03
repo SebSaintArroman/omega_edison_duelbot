@@ -245,6 +245,20 @@ namespace BotTest.Game.AI.Brains
             }
         }
 
+        // Whether a card's text protects (read from its text once; again if the database's card changes).
+        private readonly Dictionary<int, (DuelSim.Data.CardRecord Card, bool Protects)> _protects = new();
+
+        private bool ProtectsUs(int id)
+        {
+            if (Search.SearchHost.Cards.Get(id) is not { } card)
+                return false;
+            if (_protects.TryGetValue(id, out var known) && ReferenceEquals(known.Card, card))
+                return known.Protects;
+            bool protects = CardValues.Protection(card.Type, card.Text) > 0;
+            _protects[id] = (card, protects);
+            return protects;
+        }
+
         /// <summary>Everything we track, updated from the field just read.</summary>
         private async Task ObserveFieldAsync<TState>(DecisionContext<TState> context, BotStateHeader header, FieldInfo field)
         {
@@ -264,7 +278,7 @@ namespace BotTest.Game.AI.Brains
             _weCanProtect = Search.SearchHost.Available && (field.OwnSide.SpellZones ?? Array.Empty<CardArray>())
                 .Select(zone => (zone.Cards ?? Array.Empty<int>()).FirstOrDefault()).Where(id => id > 0)
                 .Where(id => id != TorrentialTribute && id != MysticalSpaceTyphoon) // Torrential Tribute kills what it'd protect, MST protects nothing
-                .Any(id => Search.SearchHost.Cards.Get(id) is { } c && CardValues.Protection(c.Type, c.Text) > 0);
+                .Any(ProtectsUs);
             OnFieldRefreshed(field);
             // Real-duel bookkeeping, skipped by the play search's brain twins (they play thousands of imagined decisions):
             // how Extra Deck monsters got out (one not properly summoned can't be revived or taken), and the matchup.

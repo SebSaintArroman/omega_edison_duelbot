@@ -331,29 +331,33 @@ namespace OmegaBotWrapper
         /// <summary>The current decision's number: changes whenever the field may have changed (a new heartbeat or offline decision).</summary>
         public int FieldGeneration
         {
-            get { lock (_fieldCacheLock) return _fieldGeneration; }
+            get => Volatile.Read(ref _fieldGeneration);
         }
-        private (int Generation, Task<FieldInfo> Info)? _fieldCache;
+        private sealed record CachedField(int Generation, Task<FieldInfo> Info);
+        private volatile CachedField? _fieldCache;
         private readonly Dictionary<(int Controller, int Location, int Sequence), Task<DynamicCard>> _cardCache = new();
         private int _cardCacheGeneration = -1;
 
         public Task<FieldInfo> GetBotFieldInfo()
         {
+            // Read without the lock (asked for many times per decision).
+            if (_fieldCache is { } read && read.Generation == FieldGeneration && !read.Info.IsFaulted && !read.Info.IsCanceled)
+                return read.Info;
             lock (_fieldCacheLock)
             {
                 if (_fieldCache is { } cached && cached.Generation == _fieldGeneration && !cached.Info.IsFaulted && !cached.Info.IsCanceled)
                     return cached.Info;
                 var fetch = _api.GetBotFieldInfo(BotID);
-                _fieldCache = (_fieldGeneration, fetch);
+                _fieldCache = new(_fieldGeneration, fetch);
                 return fetch;
             }
         }
 
-        public static async Task<FieldInfo> GetPlayerFieldInfo() =>
-            await OmegaApiClient.Current.GetPlayerFieldInfo();
+        public static Task<FieldInfo> GetPlayerFieldInfo() =>
+            OmegaApiClient.Current.GetPlayerFieldInfo();
 
-        public static async Task<DynamicCard> GetPlayerFieldCardInfo(int controller, int location, int sequence) =>
-            await OmegaApiClient.Current.GetPlayerFieldCardInfo(controller, location, sequence);
+        public static Task<DynamicCard> GetPlayerFieldCardInfo(int controller, int location, int sequence) =>
+            OmegaApiClient.Current.GetPlayerFieldCardInfo(controller, location, sequence);
 
         public Task<DynamicCard> GetBotFieldCardInfo(int controller, int location, int sequence)
         {

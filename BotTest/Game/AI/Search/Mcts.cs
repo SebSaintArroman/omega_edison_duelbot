@@ -404,9 +404,15 @@ namespace BotTest.Game.AI.Search
         public void Register(string key, MctsNode node)
         {
             node.Key ??= key;
-            if (_decisions.Count < MaxDecisions && _decisions.TryAdd(key, node))
+            // (Counted here: the dictionary's own Count locks all of it, and every thread files every decision.)
+            if (Volatile.Read(ref _decisionCount) < MaxDecisions && _decisions.TryAdd(key, node))
+            {
+                Interlocked.Increment(ref _decisionCount);
                 _byBoard.GetOrAdd(BoardOf(key), _ => new ConcurrentBag<(string, MctsNode)>()).Add((key, node));
+            }
         }
+
+        private int _decisionCount, _positionCount;
 
         // Decisions by board (the key without its options): the fallback lookup below.
         private readonly ConcurrentDictionary<string, ConcurrentBag<(string Key, MctsNode Node)>> _byBoard = new();
@@ -469,8 +475,8 @@ namespace BotTest.Game.AI.Search
 
         public void RegisterPosition(string strictKey, MctsNode node)
         {
-            if (_positions.Count < MaxDecisions)
-                _positions.TryAdd(strictKey, node);
+            if (Volatile.Read(ref _positionCount) < MaxDecisions && _positions.TryAdd(strictKey, node))
+                Interlocked.Increment(ref _positionCount);
         }
 
         public MctsNode? FindPosition(string strictKey) => _positions.TryGetValue(strictKey, out var node) ? node : null;
@@ -3507,7 +3513,24 @@ namespace BotTest.Game.AI.Search
     internal static class DecisionKey
     {
         internal static int Canon(int code) => SearchHost.CanonicalId(code) is > 0 and var official ? official : code;
-        private static string Ids(IEnumerable<int> ids) => string.Join(",", ids.Select(Canon).OrderBy(x => x));
+        // Built in one go (this runs at every decision of every line); the text is what string.Join over the sorted parts gave.
+        private static void AppendIds(System.Text.StringBuilder sb, IEnumerable<int> ids)
+        {
+            var list = new List<int>(ids);
+            for (int i = 0; i < list.Count; i++)
+                list[i] = Canon(list[i]);
+            list.Sort();
+            for (int i = 0; i < list.Count; i++)
+                (i > 0 ? sb.Append(',') : sb).Append(list[i]);
+        }
+
+        private static void AppendSorted(System.Text.StringBuilder sb, IEnumerable<string> parts, char separator)
+        {
+            var list = new List<string>(parts);
+            list.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < list.Count; i++)
+                (i > 0 ? sb.Append(separator) : sb).Append(list[i]);
+        }
 
         internal static IEnumerable<int> EnemyFaceUpCodes(string key)
         {
@@ -3531,11 +3554,27 @@ namespace BotTest.Game.AI.Search
 
         private static string Make(BotState state, int[] lp, IEnumerable<int> hand, IEnumerable<string> monsters, IEnumerable<string> spells,
             IEnumerable<int> grave, IEnumerable<string> theirMonsters, int theirSetMonsters, IEnumerable<int> theirSpells, int theirSetSpells,
-            IEnumerable<int> theirGrave, IEnumerable<string> options) =>
-            $"{state}|{lp[0]}|{lp[1]}|{Ids(hand)}|{string.Join(",", monsters.OrderBy(x => x, StringComparer.Ordinal))}|" +
-            $"{string.Join(",", spells.OrderBy(x => x, StringComparer.Ordinal))}|{Ids(grave)}#" +
-            $"{string.Join(",", theirMonsters.OrderBy(x => x, StringComparer.Ordinal))}+{theirSetMonsters}|{Ids(theirSpells)}+{theirSetSpells}|{Ids(theirGrave)}#" +
-            string.Join(";", options.Select(SearchActions.DecisionOptionKey).OrderBy(x => x, StringComparer.Ordinal));
+            IEnumerable<int> theirGrave, IEnumerable<string> options)
+        {
+            var sb = new System.Text.StringBuilder(512);
+            sb.Append(state.ToString()).Append('|').Append(lp[0]).Append('|').Append(lp[1]).Append('|');
+            AppendIds(sb, hand);
+            sb.Append('|');
+            AppendSorted(sb, monsters, ',');
+            sb.Append('|');
+            AppendSorted(sb, spells, ',');
+            sb.Append('|');
+            AppendIds(sb, grave);
+            sb.Append('#');
+            AppendSorted(sb, theirMonsters, ',');
+            sb.Append('+').Append(theirSetMonsters).Append('|');
+            AppendIds(sb, theirSpells);
+            sb.Append('+').Append(theirSetSpells).Append('|');
+            AppendIds(sb, theirGrave);
+            sb.Append('#');
+            AppendSorted(sb, options.Select(SearchActions.DecisionOptionKey), ';');
+            return sb.ToString();
+        }
 
         private static string Monster(int code, bool faceUp, bool attack) => faceUp ? $"{Canon(code)}:{(attack ? "a" : "d")}" : "set";
 

@@ -143,13 +143,22 @@ namespace BotTest.Game.AI.Brains
             return best;
         }
 
+        // The copies of each card in our deck list, counted once per list.
+        private DeckList? _ownDeckCountsOf;
+        private Dictionary<int, int> _ownDeckCounts = new();
+
         private List<int> RemainingOwnDeck(DuelBotWrapper bot, IEnumerable<int> seen)
         {
             _ownDeckList ??= string.IsNullOrEmpty(bot.DeckHash) ? null :
                 DeckCode.Decode(bot.DeckName ?? "own", bot.DeckHash, SearchHost.Cards, SearchHost.Scripts);
             if (_ownDeckList == null)
                 return new List<int>();
-            var left = _ownDeckList.Main.GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
+            if (!ReferenceEquals(_ownDeckCountsOf, _ownDeckList))
+            {
+                _ownDeckCounts = _ownDeckList.Main.GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
+                _ownDeckCountsOf = _ownDeckList;
+            }
+            var left = new Dictionary<int, int>(_ownDeckCounts);
             foreach (int id in seen)
             {
                 if (left.TryGetValue(id, out int copies) && copies > 0)

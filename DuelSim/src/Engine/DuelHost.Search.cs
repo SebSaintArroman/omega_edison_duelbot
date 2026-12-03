@@ -473,11 +473,9 @@ internal sealed partial class DuelHost
     }
 
     internal int[] ExtraDeckCodes(int player) =>
-        _searchExtraCodes[player] ??= QueryCodes(player, Ocg.LocExtra)
-            .Where(code => code.HasValue).Select(code => code.GetValueOrDefault()).ToArray();
+        _searchExtraCodes[player] ??= (int[])QueryCodes(player, Ocg.LocExtra).Clone();
 
-    internal int[] BanishedCodes(int player) => QueryCodes(player, Ocg.LocRemoved)
-        .Where(code => code.HasValue).Select(code => code.GetValueOrDefault()).ToArray();
+    internal int[] BanishedCodes(int player) => (int[])QueryCodes(player, Ocg.LocRemoved).Clone();
 
     /// <summary>Every card in a location with whether it's face-up, read fresh from the engine (no cache): the real duel's truth, for the
     /// position dataset's card counts.</summary>
@@ -517,7 +515,8 @@ internal sealed partial class DuelHost
     private readonly List<CardQuery?>?[] _searchMonsters = new List<CardQuery?>?[2];
     private readonly int[]?[] _searchExtraCodes = new int[]?[2];
     private Dictionary<(int Controller, uint Location, uint Sequence, uint Overlay), CardQuery?>? _searchCardQueries;
-    private Dictionary<(int Controller, uint Location), List<int?>>? _searchCodeQueries;
+    private Dictionary<(int Controller, uint Location), int[]>? _searchCodeQueries;
+    private Dictionary<(int Controller, uint Location), List<CardQuery?>>? _searchBoardLists;
     private long _searchEngineTicks, _searchMessageTicks;
 
     private static long s_boardVersions;
@@ -587,6 +586,7 @@ internal sealed partial class DuelHost
         Array.Clear(_searchExtraCodes);
         _searchCardQueries?.Clear();
         _searchCodeQueries?.Clear();
+        _searchBoardLists?.Clear();
     }
 
     /// <summary>The codes of this player's monsters in zone order (as Summary(player).Monsters lists them), without reading the rest of the side.</summary>
@@ -600,9 +600,7 @@ internal sealed partial class DuelHost
     }
 
     private List<CardQuery?> SearchMonsters(int player) =>
-        _searchMonsters[player] ??= QueryList(player, Ocg.LocMZone,
-            Ocg.QueryCode | Ocg.QueryPosition | Ocg.QueryAttack | Ocg.QueryDefense | Ocg.QueryLevel |
-            Ocg.QueryRank | Ocg.QueryType | Ocg.QueryStatus | Ocg.QueryOwner);
+        _searchMonsters[player] ??= QueryList(player, Ocg.LocMZone, ZoneFlags);
 
     /// <summary>What a position evaluation needs to know about one side, shared until the search duel advances.</summary>
     /// <param name="excludeForeign">Leave out monsters this player controls but the other player owns (taken: Brain Control, Goyo...).</param>
@@ -657,7 +655,7 @@ internal sealed partial class DuelHost
         var monsters = ReadSearchMonsters(player, excludeForeign: false, out int foreign, out var dariusRevives);
         int setSpells = 0, faceUpSpells = 0;
         var spells = new List<(int Code, bool FaceUp)>();
-        foreach (var card in QueryList(player, Ocg.LocSZone))
+        foreach (var card in BoardList(player, Ocg.LocSZone))
         {
             if (card == null)
                 continue;
@@ -665,8 +663,7 @@ internal sealed partial class DuelHost
             if (faceUp) faceUpSpells++; else setSpells++;
             spells.Add((card.Code, faceUp));
         }
-        List<int> Codes(uint location) => QueryCodes(player, location)
-            .Where(code => code.HasValue).Select(code => code.GetValueOrDefault()).ToList();
+        List<int> Codes(uint location) => new(QueryCodes(player, location));
         var hand = Codes(Ocg.LocHand);
         var grave = Codes(Ocg.LocGrave);
         var deck = Codes(Ocg.LocDeck);
@@ -730,7 +727,12 @@ internal static class SearchTimings
         Restore = Create = Puzzle = Deal = GeneratePuzzle = ToRoot = Playout = Evaluate = Dispose =
             Lines = Prompts = Engine = Messages = Cards = PuzzleParse = PuzzleParseFailures = StaleBoards = 0;
         FirstStaleBoard = null;
+        s_allocated = GC.GetTotalAllocatedBytes();
+        s_paused = GC.GetTotalPauseDuration();
     }
+
+    private static long s_allocated;
+    private static TimeSpan s_paused;
 
     public static string Report()
     {
@@ -741,6 +743,7 @@ internal static class SearchTimings
                $"  of which: engine resolving {Ms(Engine):0.00} ms, reading its messages into prompts {Ms(Messages):0.00} ms, " +
                $"our code (policy, tree) {Ms(ToRoot + Playout - Engine - Messages):0.00} ms; {(double)Cards / Math.Max(1, Lines):0} cards laid out per line" +
                $"\n  restore the saved duel {Ms(Restore):0.00} ms (part of load), {PuzzleEngine.SavedBytes / 1048576.0:0.0} MB saved; message hash {DuelHost.MessageHash:x16}" +
+               $"\n  memory allocated {(GC.GetTotalAllocatedBytes() - s_allocated) / 1048576.0 / Math.Max(1, Lines):0.00} MB, garbage collection pauses {(GC.GetTotalPauseDuration() - s_paused).TotalMilliseconds / Math.Max(1, Lines):0.00} ms" +
                $"\n  stale-board checks failed: {StaleBoards}" + (FirstStaleBoard is { } stale ? $" (first: {stale})" : "") +
                (MeasurePuzzleParse ? $"\n  parse-only probe (encoding and compilation, body skipped): {Ms(PuzzleParse):0.00} ms per line, " +
                    $"{PuzzleParseFailures} probe failures; probe time is included in lines/s" : "");

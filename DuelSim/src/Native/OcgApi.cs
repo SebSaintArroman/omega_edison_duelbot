@@ -54,6 +54,12 @@ internal static class OcgApi
     public static extern int OCG_DuelsimPool(IntPtr duel, uint[] codes, uint count, ulong flags);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint OCG_DuelsimCards(IntPtr duel, byte con, uint loc, uint seq, uint flags, [In, Out] CardBlock[] cards, uint capacity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint OCG_DuelsimCodes(IntPtr duel, byte team, uint loc, int[] codes, uint capacity);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern ulong OCG_DuelsimSave(IntPtr duel);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -140,6 +146,24 @@ internal struct NewCardInfo
     [FieldOffset(12)] public uint Location;
     [FieldOffset(16)] public uint Sequence;
     [FieldOffset(20)] public uint Position;
+}
+
+/// <summary>OCG_DuelsimCard: one card as the engine's fixed block.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct CardBlock
+{
+    public uint Present, Lists;
+    public int Code;
+    public uint Position;
+    public int Alias, Type, Level, Rank, Attribute, Attack, Defense, BaseAttack, BaseDefense;
+    public uint Reason;
+    public int Owner;
+    public uint Status, IsPublic;
+    public int LScale, RScale, Link, LinkMarker;
+    public uint ReasonController, ReasonLocation, ReasonSequence, ReasonPosition;
+    public uint EquipController, EquipLocation, EquipSequence, EquipPosition;
+    public uint Pad;
+    public long Race;
 }
 
 /// <summary>OCG_QueryInfo (no pointers: the same layout in 32 and 64 bits).</summary>

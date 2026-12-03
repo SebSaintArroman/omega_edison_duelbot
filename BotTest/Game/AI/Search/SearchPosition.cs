@@ -216,6 +216,10 @@ namespace BotTest.Game.AI.Search
             for (int p = 0; p < 2; p++)
                 lua.Append("Debug.SetPlayerInfo(").Append(p).Append(',').Append(Math.Max(1, LifePoints[p])).Append(",0,1)\n");
             lua.Append("local c={}\n");
+            // All the cards in one text (Debug.AddCards): the engine compiled a script line per card, 40% of loading a position.
+            bool quick = DuelSim.Engine.OcgDuel.SupportsQuickReads;
+            if (quick)
+                lua.Append("Debug.AddCards(c,'");
             bool IsOwnDeck(int i) => Cards[i] is { Controller: 0, Location: LocDeck };
             if (ownDeckFirst)
                 for (int i = 0; i < Cards.Count; i++)
@@ -224,11 +228,19 @@ namespace BotTest.Game.AI.Search
             for (int i = 0; i < Cards.Count; i++)
                 if (!ownDeckFirst || !IsOwnDeck(i))
                     AddCard(i);
+            if (quick)
+                lua.Append("')\n");
 
             void AddCard(int i)
             {
                 var card = Cards[i];
                 bool proc = card.Proper && card.Location is LocMZone or LocGrave or LocRemoved or LocSZone;
+                if (quick)
+                {
+                    lua.Append(i + 1).Append(' ').Append(card.Code).Append(' ').Append(card.Owner).Append(' ').Append(card.Controller).Append(' ')
+                        .Append(card.Location).Append(' ').Append(card.Sequence).Append(' ').Append(card.Position).Append(proc ? " 1 " : " 0 ");
+                    return;
+                }
                 lua.Append("c[").Append(i + 1).Append("]=Debug.AddCard(").Append(card.Code).Append(',').Append(card.Owner).Append(',')
                     .Append(card.Controller).Append(',').Append(card.Location).Append(',').Append(card.Sequence).Append(',')
                     .Append(card.Position).Append(',').Append(proc ? "true" : "false").Append(")\n");

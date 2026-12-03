@@ -139,12 +139,16 @@ namespace BotTest.Game.AI.Brains
         protected async Task TrackBouncersAsync()
         {
             var opponents = await GetEnemyMonsterCardsAsync();
-            foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !_bouncesAttacker.Contains(card.ID)))
+            var faceUpIds = new List<int>(opponents.Count);
+            foreach (ref readonly var card in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(opponents))
+                if (card.IsFaceup() && card.ID > 0)
+                    faceUpIds.Add(card.ID);
+            foreach (int id in faceUpIds.Where(id => !_bouncesAttacker.Contains(id)))
             {
-                if (await CardDatabase.GetAsync(card.ID) is DBCardInfo info && BouncesAttackerText.IsMatch(info.CardText ?? ""))
+                if (await CardDatabase.GetAsync(id) is DBCardInfo info && BouncesAttackerText.IsMatch(info.CardText ?? ""))
                 {
-                    _bouncesAttacker.Add(card.ID);
-                    BoardAssessment.KnownAttackerBouncers.TryAdd(card.ID, 0);
+                    _bouncesAttacker.Add(id);
+                    BoardAssessment.KnownAttackerBouncers.TryAdd(id, 0);
                 }
             }
             TrackBouncerInHand(opponents, (await CurrentField.GetBotField()).EnemySide);

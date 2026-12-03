@@ -38,7 +38,7 @@ namespace BotTest.Game.AI.Search
         /// A card's identity across rebuilt positions: hand cards by name (copies are interchangeable), the rest by
         /// zone. Face-down cards of theirs are id 0 in both views.
         /// </summary>
-        public static string CardKey(DynamicCard card)
+        public static string CardKey(in DynamicCard card)
         {
             var at = card.CurrentCoordinates;
             // Unknown cards: 0 in the search's engine, a negative id on live Omega (-3 for a face-down monster): same key.
@@ -55,7 +55,7 @@ namespace BotTest.Game.AI.Search
             };
         }
 
-        private static string Name(DynamicCard card) => card.ID > 0 ? CardNames.Get(card.ID) : "a face-down card";
+        private static string Name(in DynamicCard card) => card.ID > 0 ? CardNames.Get(card.ID) : "a face-down card";
 
         /// <param name="usedThisTurn">Cards whose field effect we already used this turn (once per turn): not offered again.</param>
         public static List<Choice<IdleCmdResponse>> Idle(IdleCmdData data, IReadOnlyCollection<int>? usedThisTurn = null,
@@ -70,7 +70,7 @@ namespace BotTest.Game.AI.Search
             }
             void List(DynamicCard[]? cards, MainAction action, string verb)
             {
-                foreach (var card in cards ?? Array.Empty<DynamicCard>())
+                foreach (ref readonly var card in (cards ?? Array.Empty<DynamicCard>()).AsSpan())
                     if (card.ActionIndex != null && card.ActionIndex.Length > (int)action && (allowed == null || allowed(card.ID, action)))
                         Add($"{(int)action}:{CardKey(card)}", $"{verb} {Name(card)}", (action, (ushort)card.ActionIndex[(int)action]));
             }
@@ -79,7 +79,7 @@ namespace BotTest.Game.AI.Search
             List(data.ReposableCards, MainAction.Repos, "change position of");
             List(data.MonsterSetableCards, MainAction.SetMonster, "set");
             List(data.SpellSetableCards, MainAction.SetSpell, "set");
-            foreach (var card in data.ActivableCards ?? Array.Empty<DynamicCard>())
+            foreach (ref readonly var card in (data.ActivableCards ?? Array.Empty<DynamicCard>()).AsSpan())
             {
                 if (allowed != null && !allowed(card.ID, MainAction.Activate))
                     continue;
@@ -113,7 +113,7 @@ namespace BotTest.Game.AI.Search
             }
             void List(DynamicCard[]? cards, MainAction action)
             {
-                foreach (var card in cards ?? Array.Empty<DynamicCard>())
+                foreach (ref readonly var card in (cards ?? Array.Empty<DynamicCard>()).AsSpan())
                     if (card.ActionIndex != null && card.ActionIndex.Length > (int)action)
                         Add($"{(int)action}:{CardKey(card)}");
             }
@@ -122,7 +122,7 @@ namespace BotTest.Game.AI.Search
             List(data.ReposableCards, MainAction.Repos);
             List(data.MonsterSetableCards, MainAction.SetMonster);
             List(data.SpellSetableCards, MainAction.SetSpell);
-            foreach (var card in data.ActivableCards ?? Array.Empty<DynamicCard>())
+            foreach (ref readonly var card in (data.ActivableCards ?? Array.Empty<DynamicCard>()).AsSpan())
                 foreach (var activation in card.ActionActivateIndex ?? Array.Empty<ActivationCardIndex>())
                     Add($"{(int)MainAction.Activate}:{CardKey(card)}:{activation.ActionDescription}");
             if (data.CanBattlePhase)
@@ -144,9 +144,13 @@ namespace BotTest.Game.AI.Search
             return keys.Distinct().ToList();
         }
 
-        internal static DynamicCard AttackerFor(BattleCmdData data, ushort index) =>
-            (data.AttackableCards ?? Array.Empty<DynamicCard>()).FirstOrDefault(card =>
-                card.ActionIndex is { Length: > (int)BattleAction.Attack } indexes && indexes[(int)BattleAction.Attack] == index);
+        internal static DynamicCard AttackerFor(BattleCmdData data, ushort index)
+        {
+            foreach (ref readonly var card in (data.AttackableCards ?? Array.Empty<DynamicCard>()).AsSpan())
+                if (card.ActionIndex is { Length: > (int)BattleAction.Attack } indexes && indexes[(int)BattleAction.Attack] == index)
+                    return card;
+            return default;
+        }
 
         // Omega executes the first available attacker in zone order, regardless of the index sent.
         internal static DynamicCard FirstAttacker(BattleCmdData data) =>
@@ -198,8 +202,8 @@ namespace BotTest.Game.AI.Search
             var picks = new List<Pick>();
             int n = cards.Length;
             var seen = new HashSet<string>();
-            var cardKeys = cards.Select(CardKey).ToArray();
-            var cardNames = cards.Select(Name).ToArray();
+            var cardKeys = cards.Select(c => CardKey(c)).ToArray();
+            var cardNames = cards.Select(c => Name(c)).ToArray();
             PriorityQueue<(string Key, int[] Indexes, int RandomOrder, int Ordinal), (int RandomOrder, int Ordinal)>? sampled = null;
             int ordinal = 0;
 
@@ -404,6 +408,31 @@ namespace BotTest.Game.AI.Search
         /// engine). An activation's effect description is the card id x 16 + the effect's index: remapped the same way.
         /// </summary>
         public static string LooseKey(string key)
+        {
+            // The lines ask for the same few hundred keys over and over. Remembered until the card database learns a new id.
+            var known = s_looseKeys;
+            int version = SearchHost.Available ? SearchHost.Cards.Version : -1;
+            if (known.Version != version || known.Keys.Count > 20000)
+                s_looseKeys = known = new(version);
+            if (!known.Keys.TryGetValue(key, out var made))
+                known.Keys[key] = made = MakeLooseKey(key);
+            return made;
+        }
+
+        private sealed class LooseKeys(int version)
+        {
+            public readonly int Version = version;
+            public readonly Dictionary<string, string> Keys = new(StringComparer.Ordinal);
+        }
+
+        [ThreadStatic] private static LooseKeys? s_looseKeysOrNull;
+        private static LooseKeys s_looseKeys
+        {
+            get => s_looseKeysOrNull ??= new(-2);
+            set => s_looseKeysOrNull = value;
+        }
+
+        private static string MakeLooseKey(string key)
         {
             static int Canon(int id) => SearchHost.CanonicalId(id) is > 0 and var c ? c : id;
             string loose = CardIdInKey.Replace(ZoneInKey.Replace(key, "@*"), m => int.TryParse(m.Value, out int id) ? Canon(id).ToString() : m.Value);

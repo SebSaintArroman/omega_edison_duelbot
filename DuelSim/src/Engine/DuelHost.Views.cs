@@ -18,6 +18,11 @@ internal sealed partial class DuelHost
         {
             if (_ownsDuel)
                 return _duel.Query(controller, location, sequence, Ocg.QueryAll, overlaySequence);
+            if (overlaySequence == 0 && location is (Ocg.LocMZone or Ocg.LocSZone))
+            {
+                var zones = BoardList(controller, location); // read whole, every field
+                return sequence < zones.Count ? zones[(int)sequence] : null;
+            }
             var cache = _searchCardQueries ??= new();
             var key = (controller, location, sequence, overlaySequence);
             if (!cache.TryGetValue(key, out var card))
@@ -26,20 +31,43 @@ internal sealed partial class DuelHost
         }
     }
 
-    private List<CardQuery?> QueryList(int controller, uint location, uint flags = Ocg.QueryCode | Ocg.QueryPosition | Ocg.QueryIsPublic | Ocg.QueryOverlayCard)
+    private const uint DefaultFlags = Ocg.QueryCode | Ocg.QueryPosition | Ocg.QueryIsPublic | Ocg.QueryOverlayCard;
+    // The monster and spell/trap zones are read once per board version, with everything any reader wants.
+    private const uint ZoneFlags = Ocg.QueryAll | DefaultFlags | Ocg.QueryStatus | Ocg.QueryOwner;
+
+    private List<CardQuery?> QueryList(int controller, uint location, uint flags = DefaultFlags)
     {
         lock (_core)
             return _duel.QueryLocation(controller, location, flags);
     }
 
-    private List<int?> QueryCodes(int controller, uint location)
+    /// <summary>QueryList with its default fields, read once per board version in a search line (don't change the list). The stale-board
+    /// check's reads (Fingerprint) stay fresh.</summary>
+    private List<CardQuery?> BoardList(int controller, uint location)
+    {
+        if (_ownsDuel)
+            return QueryList(controller, location);
+        if (location == Ocg.LocMZone)
+            return SearchMonsters(controller);
+        lock (_core)
+        {
+            var cache = _searchBoardLists ??= new();
+            var key = (controller, location);
+            if (!cache.TryGetValue(key, out var cards))
+                cache[key] = cards = QueryList(controller, location, location == Ocg.LocSZone ? ZoneFlags : DefaultFlags);
+            return cards;
+        }
+    }
+
+    /// <summary>A pile's codes, read once per board version in a search line (don't change the array).</summary>
+    private int[] QueryCodes(int controller, uint location)
     {
         lock (_core)
         {
             var cache = _searchCodeQueries ??= new();
             var key = (controller, location);
             if (!cache.TryGetValue(key, out var cards))
-                cache[key] = cards = _duel.QueryLocationCodes(controller, location);
+                cache[key] = cards = _duel.PileCodes(controller, location);
             return cards;
         }
     }
@@ -126,11 +154,16 @@ internal sealed partial class DuelHost
             result.ReasonCard = Coord(viewer, reasonCard);
         if (card.EquipTarget is { } equipTarget)
             result.EquipTarget = Coord(viewer, equipTarget);
-        result.TargetCards = card.Targets.Select(t => Coord(viewer, t)).ToArray();
-        result.Overlays = card.Overlays.ToArray();
-        result.Counters = card.Counters.Select(c => new[] { c.Type, c.Count }).ToArray();
+        if (card.Targets.Length > 0)
+            result.TargetCards = card.Targets.Select(t => Coord(viewer, t)).ToArray();
+        if (card.Overlays.Length > 0)
+            result.Overlays = card.Overlays.ToArray();
+        if (card.Counters.Length > 0)
+            result.Counters = card.Counters.Select(c => new[] { c.Type, c.Count }).ToArray();
         result.Attacked = at.Location == Ocg.LocMZone && _attackedThisTurn.Contains(at.Key);
 
+        if (_chainTargets.Count == 0)
+            return result;
         // Chain targets: what this card's activation targets, and which chain links target this card.
         if (_chainTargets.TryGetValue(at.Key, out var targets))
             result.CurrentChainTargets = targets.Select(t => Coord(viewer, t)).ToArray();
@@ -188,13 +221,13 @@ internal sealed partial class DuelHost
         int[] Ids(uint location)
         {
             if (!_ownsDuel && (location == Ocg.LocGrave || side == viewer))
-                return QueryCodes(side, location).Select(code => code.GetValueOrDefault()).ToArray();
-            return QueryList(side, location).Select(card => card == null || IsHidden(viewer, side, location, card, offered: false)
+                return (int[])QueryCodes(side, location).Clone();
+            return BoardList(side, location).Select(card => card == null || IsHidden(viewer, side, location, card, offered: false)
                 ? 0 : card.Code).ToArray();
         }
 
         CardArray[] Zones(uint location) =>
-            QueryList(side, location).Select(card =>
+            BoardList(side, location).Select(card =>
             {
                 if (card == null)
                     return new CardArray { Cards = Array.Empty<int>() };

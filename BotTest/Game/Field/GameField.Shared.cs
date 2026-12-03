@@ -12,16 +12,20 @@ namespace BotTest.Game.Field
             Player
         }
 
-        private async Task<FieldInfo> RefreshFieldAsync(FieldPerspective perspective)
+        private Task<FieldInfo> RefreshFieldAsync(FieldPerspective perspective)
         {
-            _fieldInfo = perspective switch
+            var read = perspective switch
             {
-                FieldPerspective.Bot => await _botWrapper.GetBotFieldInfo(),
-                FieldPerspective.Player => await DuelBotWrapper.GetPlayerFieldInfo(),
+                FieldPerspective.Bot => _botWrapper.GetBotFieldInfo(),
+                FieldPerspective.Player => DuelBotWrapper.GetPlayerFieldInfo(),
                 _ => throw new ArgumentOutOfRangeException(nameof(perspective))
             };
+            if (!read.IsCompletedSuccessfully)
+                return Waiting(read);
+            _fieldInfo = read.Result; // already read this decision (nearly always in the search's lines)
+            return read;
 
-            return _fieldInfo;
+            async Task<FieldInfo> Waiting(Task<FieldInfo> pending) => _fieldInfo = await pending;
         }
 
         private Task<DynamicCard> GetFieldCardAsync(
@@ -112,7 +116,7 @@ namespace BotTest.Game.Field
         private int _listCacheGeneration = -1;
         private readonly object _listCacheLock = new();
 
-        private async Task<List<DynamicCard>> GetCardsInLocationAsync(
+        private Task<List<DynamicCard>> GetCardsInLocationAsync(
             FieldPerspective perspective,
             CardLocation location,
             int controller = 0)
@@ -127,9 +131,14 @@ namespace BotTest.Game.Field
                     _listCacheGeneration = generation;
                 }
                 if (_listCache.TryGetValue(key, out var cached))
-                    return new List<DynamicCard>(cached);
+                    return Task.FromResult(new List<DynamicCard>(cached));
             }
-            var cards = await ReadCardsInLocationAsync(perspective, location, controller);
+            return ReadAndKeepAsync(key, generation);
+        }
+
+        private async Task<List<DynamicCard>> ReadAndKeepAsync((FieldPerspective Perspective, CardLocation Location, int Controller) key, int generation)
+        {
+            var cards = await ReadCardsInLocationAsync(key.Perspective, key.Location, key.Controller);
             lock (_listCacheLock)
                 if (_listCacheGeneration == generation)
                     _listCache[key] = new List<DynamicCard>(cards);

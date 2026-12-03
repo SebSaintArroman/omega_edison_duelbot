@@ -100,8 +100,16 @@ public sealed class CardStore
     public CardRecord? Get(int id) => _cards.TryGetValue(id, out var card) ? card : null;
 
     /// <summary>Adds a card under another id that plays as <paramref name="official"/> (see OmegaIds).</summary>
-    public void AddAlias(int id, CardRecord official) =>
+    public void AddAlias(int id, CardRecord official)
+    {
         _cards[id] = official with { Id = id, Alias = official.Id };
+        Interlocked.Increment(ref _version);
+    }
+
+    private int _version;
+
+    /// <summary>Goes up whenever a card is added (AddAlias): what was worked out from the cards before may have changed.</summary>
+    public int Version => Volatile.Read(ref _version);
 
     public IEnumerable<CardRecord> All => _cards.Values;
 }

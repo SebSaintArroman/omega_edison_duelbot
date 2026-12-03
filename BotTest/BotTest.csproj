@@ -37,4 +37,8 @@
     <EmbeddedResource Include="Game\AI\Brains\Data\edison-decks.json" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- .NET speeds up often-used code at once, not after 100 ms without new code (as in DuelSim.csproj): the first searches run faster. -->
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
+  </ItemGroup>
 </Project>

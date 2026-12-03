@@ -74,6 +74,11 @@ namespace BotTest.Game.AI.Brains
         protected async Task RefreshRewardOnDestroyAsync(IEnumerable<DynamicCard> opponentMonsters)
         {
             var opponents = opponentMonsters.ToList();
+            // The ids of their face-up monsters, once (the loops below copied every card several times).
+            var faceUpIds = new List<int>(opponents.Count);
+            foreach (ref readonly var card in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(opponents))
+                if (card.IsFaceup() && card.ID > 0)
+                    faceUpIds.Add(card.ID);
             // Their Catastor-type monsters (destroy any monster of another Attribute they battle).
             await LearnBattleDestroyersAsync(opponents.Where(card => card.IsFaceup()).Select(card => card.ID));
             // Effect scores for attack targeting (TargetThreat), and once-per-turn battle protection.
@@ -92,44 +97,44 @@ namespace BotTest.Game.AI.Brains
                         _oncePerTurnBattleProtected.Add(card.ID);
                 }
             }
-            foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !_targetRemovesAttacker.Contains(card.ID)))
-                if (await CardDatabase.GetAsync(card.ID) is DBCardInfo removerInfo && RemovesBattledText.IsMatch(removerInfo.CardText ?? ""))
-                    _targetRemovesAttacker.Add(card.ID);
-            foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !_rewardOnDestroy.Contains(card.ID)))
+            foreach (int id in faceUpIds.Where(id => !_targetRemovesAttacker.Contains(id)))
+                if (await CardDatabase.GetAsync(id) is DBCardInfo removerInfo && RemovesBattledText.IsMatch(removerInfo.CardText ?? ""))
+                    _targetRemovesAttacker.Add(id);
+            foreach (int id in faceUpIds.Where(id => !_rewardOnDestroy.Contains(id)))
             {
-                if (await CardDatabase.GetAsync(card.ID) is DBCardInfo info && RewardOnDestroyText.IsMatch(info.CardText ?? ""))
+                if (await CardDatabase.GetAsync(id) is DBCardInfo info && RewardOnDestroyText.IsMatch(info.CardText ?? ""))
                 {
-                    _rewardOnDestroy.Add(card.ID);
+                    _rewardOnDestroy.Add(id);
                     if (RecruitText.IsMatch(info.CardText ?? ""))
                     {
-                        _recruiters.Add(card.ID);
+                        _recruiters.Add(id);
                         if (!RecruitOnAnyDestructionText.IsMatch(info.CardText ?? ""))
-                            _battleOnlyRecruiters.Add(card.ID);
+                            _battleOnlyRecruiters.Add(id);
                     }
                 }
             }
-            foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !_graveyardEffect.Contains(card.ID)))
+            foreach (int id in faceUpIds.Where(id => !_graveyardEffect.Contains(id)))
             {
-                if (await CardDatabase.GetAsync(card.ID) is DBCardInfo info)
+                if (await CardDatabase.GetAsync(id) is DBCardInfo info)
                 {
                     if (EffectEvaluator.HasGraveyardEffect(info.CardText ?? ""))
-                        _graveyardEffect.Add(card.ID);
+                        _graveyardEffect.Add(id);
                     if (BattleProofText.IsMatch(info.CardText ?? "") && !OncePerTurnBattleProtectionText.IsMatch(info.CardText ?? ""))
-                        _battleProof.Add(card.ID);
+                        _battleProof.Add(id);
                     if (StopsBattleDamageText.IsMatch(info.CardText ?? ""))
-                        _stopsBattleDamage.Add(card.ID);
+                        _stopsBattleDamage.Add(id);
                     if (FlipEffectText.IsMatch(info.CardText ?? ""))
-                        _flipEffect.Add(card.ID);
+                        _flipEffect.Add(id);
                     if (StealsBattleVictimText.IsMatch(info.CardText ?? ""))
-                        _stealsBattleVictim.Add(card.ID);
+                        _stealsBattleVictim.Add(id);
                 }
             }
-            foreach (var card in opponents.Where(card => card.IsFaceup() && card.ID > 0 && !_bouncesAttacker.Contains(card.ID)))
+            foreach (int id in faceUpIds.Where(id => !_bouncesAttacker.Contains(id)))
             {
-                if (await CardDatabase.GetAsync(card.ID) is DBCardInfo info && BouncesAttackerText.IsMatch(info.CardText ?? ""))
+                if (await CardDatabase.GetAsync(id) is DBCardInfo info && BouncesAttackerText.IsMatch(info.CardText ?? ""))
                 {
-                    _bouncesAttacker.Add(card.ID);
-                    BoardAssessment.KnownAttackerBouncers.TryAdd(card.ID, 0); // so clock / lethal maths account for it
+                    _bouncesAttacker.Add(id);
+                    BoardAssessment.KnownAttackerBouncers.TryAdd(id, 0); // so clock / lethal maths account for it
                 }
             }
 

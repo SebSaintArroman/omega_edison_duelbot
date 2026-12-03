@@ -48,6 +48,7 @@ internal static class ReplayCheck
         if (args.Contains("--no-saved"))
             Mcts.SavedBoards = false; // every line makes its cards again (with DUELSIM_RESEED=1: compare the message hash)
         s_timings = args.Contains("--timings");
+        SearchTimings.MeasurePuzzleParse = args.Contains("--profile-puzzle-parse");
         s_verify = int.Parse(Option(args, "--verify", "0"));
         s_probeLines = int.Parse(Option(args, "--probe", "8"));
         write(s_midTurn ? "boards built at the decision (modified engine)" : "boards built at the turn's start" +

@@ -191,3 +191,34 @@ board and the options, not what is on the chain, so a wrong chain can still pass
    (ghosts spend them) and their condition taken as met this phase (`SearchPosition.Allow`); a set card that can be activated wasn't set
    this turn. Chain windows: only when no start reaches them exactly, then adjusted, and they must end with every real answer. Extras at a
    chain window are only kept from the decision itself. Not possible: an effect with no legal target or cost on the board.
+
+### Speed of our own code (2026-12-02)
+
+1. Measured on the Dupe Frog decision, warmed up (one process searching it five times, 800 lines each): engine 1.6-1.9 ms, our code
+   about 2.4 ms, load 0.65 ms, messages 0.26 ms per line. The old "5.5 ms ours" was mostly .NET warm-up: the first 800 lines cost about
+   5.5 ms each in our code, later ones 2.4. The laptop's speed swings about 2x, so compare with the engine's time in the same run.
+2. Done, message hashes identical: engine board lists read once per board version (`DuelHost.BoardList`); no waiting layer or extra lock on
+   stored board reads (`GameField`, `DuelBotWrapper`); `SearchActions.LooseKey` remembered; `AttackerFor` without copies. Our code about
+   4% faster once warm.
+3. Done, DuelSim only: `System.Runtime.TieredCompilation.CallCountingDelayMs` = 0 (DuelSim.csproj). Our code in the first 800 lines about
+   45% faster with item 2 (5.5 -> 2.9 ms), later lines unchanged. Set for BotTest too (BotTest.csproj, user 2026-12-02; not tested live yet).
+4. Ruled out: garbage collection (about 0.15 ms of a line; 1.2 MB allocated per line), a bigger young generation, TieredPGO off (slower once warm).
+5. `--timings` also prints the memory allocated and garbage collection pauses per line.
+6. Second round, about 9% off a whole line (4.9 -> 4.4 ms; compare with the engine's time in the same run): `Debug.AddCards` (all cards in one
+   text: loading 0.71 -> 0.59 ms), `OCG_DuelsimCodes` (a pile's codes), one monster-zone read per board version, the decision key built in
+   one go, plain loops in `MainMoves.Allowed`, protection texts and deck counts remembered. The engine is built with
+   `-p:WholeProgramOptimization=true` (link-time optimisation, roughly 5% of the engine): pass it to MSBuild every time.
+7. **Memory order**: two engine results depended on where things lay in memory, so any change could flip them. Fixed: the ghost's choice among
+   several effects (`OCG_DuelGhostResolve`: Call of the Haunted was sometimes not found) and the order phase / chain resets end effects
+   (`duelsim_in_order` in field.cpp: the End Phase notices; same kind as the hsel 26 case above). Then also: card resets and replaced
+   effects, disable checks, hand-shuffle hints, oath effects, forced quick effects and delayed quick effects. Checked with an engine that
+   scrambles its memory addresses (a throwaway change to `bump` in duelsim_arena.cpp): all output identical. Left, order can't matter or
+   isn't used by these decks: `rechargeable`, `spsummon_count_eff`, `uncopy`, `core.unique_cards` (check_unique_onfield).
+8. Checked: all 520 hashes and all output equal to the same engine without the speed-ups (with the fixes of item 7 in both). Against
+   the original engine only the order fix shows: 20 lines in one folder (Vayu-vs-MachinaControl); clean and chain counts unchanged.
+9. Third round, about 4-5% off a line: cards read as fixed blocks (`OCG_DuelsimCards`; a card with targets, overlays or counters still uses the
+   query), both field zones read once per board version with every field, no LINQ for empty lists in `ToDynamic`, the tree's own counters
+   (`ConcurrentDictionary.Count` locks the whole dictionary, at every decision of every thread), the field cache read without its lock,
+   fewer copies of `DynamicCard` (`in` parameters, id lists). All 520 hashes and all output equal to the engine after item 7.
+10. Single further edits are now about 1% or less, below what one timing run can show.
+11. Speed work stopped here (user, 2026-12-03). Next: a live session, which also tests the .NET setting in BotTest and the tree counters with several threads.
