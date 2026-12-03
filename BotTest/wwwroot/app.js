@@ -1,13 +1,9 @@
-const deckSelect = document.getElementById("deckSelect");
 const startButton = document.getElementById("startButton");
 const clearLogsButton = document.getElementById("clearLogsButton");
 const thinkSeconds = document.getElementById("thinkSeconds");
 const statusBadge = document.getElementById("statusBadge");
 const statusDetail = document.getElementById("statusDetail");
-const deckCarousel = document.getElementById("deckCarousel");
-const carouselTitle = document.getElementById("carouselTitle");
-const carouselPrevButton = document.getElementById("carouselPrevButton");
-const carouselNextButton = document.getElementById("carouselNextButton");
+const deckList = document.getElementById("deckList");
 const terminalPanel = document.getElementById("terminalPanel");
 const terminal = document.getElementById("terminal");
 const followToggle = document.getElementById("followToggle");
@@ -85,78 +81,64 @@ function applyImageWithFallback(image, src, fallback, alt) {
 }
 
 function renderDecks() {
-  deckSelect.innerHTML = "";
+  deckList.innerHTML = "";
   if (!format) {
     return;
   }
-  for (const deck of format.decks) {
-    const option = document.createElement("option");
-    option.value = deck.id;
-    option.textContent = deck.name;
-    deckSelect.appendChild(option);
+  if (!format.decks.some((deck) => deck.id === selectedDeckId)) {
+    selectedDeckId = format.decks[0]?.id || "";
   }
-  const hasDeck = format.decks.some((deck) => deck.id === selectedDeckId);
-  deckSelect.value = hasDeck ? selectedDeckId : format.decks[0]?.id || "";
-  selectedDeckId = deckSelect.value;
-  renderDeckCarousel();
-}
-
-function renderDeckCarousel() {
-  deckCarousel.innerHTML = "";
-  if (!format) {
-    return;
-  }
-  carouselTitle.textContent = `${format.name} Showcase`;
   // "Random deck" first (the art of Question): one of the real decks is picked when the duel starts.
   const decks = [...format.decks].sort((a, b) => (b.id === RANDOM_DECK_ID) - (a.id === RANDOM_DECK_ID));
   for (const deck of decks) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "deck-card";
-    card.dataset.selected = String(deck.id === deckSelect.value);
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "deck-row";
+    row.dataset.deckId = deck.id;
 
     const cover = document.createElement("img");
-    applyImageWithFallback(cover, getDeckAsset(deck), DEFAULT_DECK_ART, `${deck.name} cover`);
+    applyImageWithFallback(cover, getDeckAsset(deck), DEFAULT_DECK_ART, "");
+    const name = document.createElement("span");
+    name.className = "deck-row-name";
+    name.textContent = deck.name;
+    row.append(cover, name);
 
-    const content = document.createElement("div");
-    content.className = "deck-card-content";
-    const label = document.createElement("span");
-    label.className = "deck-card-format";
-    label.textContent = format.name;
-    const title = document.createElement("strong");
-    title.className = "deck-card-title";
-    title.textContent = deck.name;
-    const caption = document.createElement("span");
-    caption.className = "deck-card-caption";
-    const isRandom = deck.id === RANDOM_DECK_ID;
-    caption.textContent = deck.id === deckSelect.value
-      ? (isRandom ? "Selected: a deck is drawn when the duel starts." : "Selected for the next duel.")
-      : (isRandom ? "Let the duel pick a deck for you." : "Click to select this deck.");
-    card.dataset.random = String(isRandom);
-    content.append(label, title, caption);
-    card.append(cover, content);
-
-    card.addEventListener("click", () => {
-      if (deckSelect.value === deck.id) {
+    row.addEventListener("click", () => {
+      if (selectedDeckId === deck.id) {
         return;
       }
-      deckSelect.value = deck.id;
       selectedDeckId = deck.id;
-      renderDeckCarousel();
+      markSelectedDeck();
       saveSelection().catch(showError);
     });
-    deckCarousel.appendChild(card);
+    deckList.appendChild(row);
   }
-  queueMicrotask(() => {
-    deckCarousel.querySelector('[data-selected="true"]')?.scrollIntoView({ behavior: "auto", inline: "center", block: "nearest" });
-  });
+  markSelectedDeck();
+}
+
+// Highlights the selected row and scrolls it into view within the list (the page itself never moves).
+function markSelectedDeck() {
+  for (const row of deckList.children) {
+    const selected = row.dataset.deckId === selectedDeckId;
+    row.dataset.selected = String(selected);
+    row.setAttribute("aria-pressed", String(selected));
+    if (!selected) {
+      continue;
+    }
+    const bounds = deckList.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (rect.top < bounds.top) {
+      deckList.scrollTop -= bounds.top - rect.top;
+    } else if (rect.bottom > bounds.bottom) {
+      deckList.scrollTop += rect.bottom - bounds.bottom;
+    }
+  }
 }
 
 function updateState(state) {
-  if (!isSelectionDirty && state.selectedDeckId !== deckSelect.value) {
+  if (!isSelectionDirty && state.selectedDeckId !== selectedDeckId) {
     selectedDeckId = state.selectedDeckId;
-    deckSelect.value = selectedDeckId;
-    renderDeckCarousel();
+    markSelectedDeck();
   }
   statusBadge.textContent = state.status;
   duelRunning = state.status === "Dueling";
@@ -164,7 +146,6 @@ function updateState(state) {
   autoEnabled = state.autoEnabled !== false;
   startButton.textContent = autoEnabled ? "Pause auto-start" : "Resume auto-start";
   startButton.className = autoEnabled ? "button button-secondary" : "button button-primary";
-  deckSelect.disabled = state.isBusy;
   rejoinButton.disabled = duelRunning;
   // Not while it's being typed in.
   if (state.thinkSeconds && (document.activeElement !== thinkSeconds || !thinkSeconds.value) && !thinkSecondsSaving) {
@@ -1131,7 +1112,7 @@ async function saveSelection() {
   try {
     await fetchJson("/api/selection", {
       method: "POST",
-      body: JSON.stringify({ format: format?.id || "MasterDuel", deckId: deckSelect.value })
+      body: JSON.stringify({ format: format?.id || "MasterDuel", deckId: selectedDeckId })
     });
   } finally {
     isSelectionDirty = false;
@@ -1144,21 +1125,12 @@ async function postAction(url) {
   await refreshState();
 }
 
-function stepCarousel(direction) {
-  deckCarousel.scrollBy({ left: Math.max(deckCarousel.clientWidth * 0.72, 240) * direction, behavior: "smooth" });
-}
-
 function showError(error) {
   isSelectionDirty = false;
   statusBadge.textContent = "Error";
   statusDetail.textContent = error.message;
 }
 
-deckSelect.addEventListener("change", () => {
-  selectedDeckId = deckSelect.value;
-  renderDeckCarousel();
-  saveSelection().catch(showError);
-});
 const rejoinButton = document.getElementById("rejoinButton");
 rejoinButton.addEventListener("click", () => postAction("/api/duel/rejoin").catch(showError));
 startButton.addEventListener("click", () => postAction(`/api/duel/auto?enabled=${!autoEnabled}`).catch(showError));
@@ -1227,8 +1199,6 @@ commentText.addEventListener("keydown", (event) => {
     saveComment();
   }
 });
-carouselPrevButton.addEventListener("click", () => stepCarousel(-1));
-carouselNextButton.addEventListener("click", () => stepCarousel(1));
 
 // The installed build, small in the bottom-right corner (hover for the full build line).
 async function showVersion() {

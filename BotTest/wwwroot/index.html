@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Omega Bot AI Room</title>
   <link rel="icon" type="image/png" href="/assets/yellow-gadget.png">
-  <link rel="stylesheet" href="/styles.css?v=19">
+  <link rel="stylesheet" href="/styles.css?v=21">
 </head>
 <body>
   <div class="scene scene-left"></div>
@@ -17,12 +17,9 @@
       <article class="panel panel-selection">
         <div class="panel-head setup-head">
           <span class="panel-kicker">Setup</span>
-          <h2>Choose Your Duel</h2>
         </div>
 
         <div class="setup-row">
-          <label class="sr-only" for="deckSelect">Deck</label>
-          <select id="deckSelect"></select>
           <button id="startButton" class="button button-secondary" type="button">Pause auto-start</button>
           <button id="rejoinButton" class="button button-secondary" type="button" title="Take over a duel the bot dropped out of">Rejoin duel</button>
           <span id="statusBadge" class="status-badge">Ready</span>
@@ -62,20 +59,12 @@
         </aside>
       </article>
 
-      <article class="panel panel-carousel">
-        <div class="panel-head panel-head-inline">
-          <div>
-            <span class="panel-kicker">Deck Gallery</span>
-            <h2 id="carouselTitle">Deck Showcase</h2>
-          </div>
-
-          <div class="carousel-controls">
-            <button id="carouselPrevButton" class="carousel-button" type="button" aria-label="Show previous decks">‹</button>
-            <button id="carouselNextButton" class="carousel-button" type="button" aria-label="Show next decks">›</button>
-          </div>
+      <article class="panel panel-gallery">
+        <div class="panel-head setup-head">
+          <span id="galleryLabel" class="panel-kicker">Deck Gallery</span>
         </div>
 
-        <div id="deckCarousel" class="deck-carousel" aria-label="Deck carousel"></div>
+        <div id="deckList" class="deck-list" role="group" aria-labelledby="galleryLabel"></div>
       </article>
     </section>
 
@@ -83,8 +72,7 @@
       <article class="panel panel-log" id="terminalPanel" data-collapsed="false">
         <div class="panel-head panel-head-inline">
           <div>
-            <span class="panel-kicker">Timeline</span>
-            <h2>Terminal Output</h2>
+            <span class="panel-kicker">Duel Logs</span>
           </div>
           <div class="actions terminal-actions">
             <label class="follow-toggle"><input type="checkbox" id="chatterToggle"> Engine chatter</label>
@@ -119,6 +107,6 @@
 
   <div id="versionBadge" class="version-badge" aria-label="Installed version"></div>
 
-  <script src="/app.js?v=19" defer></script>
+  <script src="/app.js?v=21" defer></script>
 </body>
 </html>
