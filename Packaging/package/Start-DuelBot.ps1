@@ -21,6 +21,16 @@ $tagPath = Join-Path $root 'tag.txt'
 $logFile = Join-Path $root 'launcher.log'
 function Log($text) { try { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff')  $text" | Add-Content $logFile -Encoding utf8 } catch { } }
 Log '--- launch'
+# Opens the page in its own window (Edge app mode: no tabs or address bar); a normal browser tab if Edge can't start.
+function Open-Page {
+    try {
+        Start-Process -FilePath 'msedge' -ArgumentList "--app=$pageUrl"
+        Log "opened $pageUrl in an Edge app window"
+    } catch {
+        Start-Process $pageUrl
+        Log "Edge didn't start ($($_.Exception.Message)): opened $pageUrl in the browser"
+    }
+}
 # Whether an AI Room page is open on the running bot: one that polled within $withinMs and hasn't said it closed (the page
 # polls every second; a background tab can be throttled to about once a minute).
 function Test-PageOpen($withinMs) {
@@ -126,8 +136,7 @@ if (-not $open) {
 }
 if ($open) {
     Log 'a page is open: asking it to reload'
-    try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:58966/api/page-reload' -TimeoutSec 3 | Out-Null } catch { Start-Process $pageUrl }
+    try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:58966/api/page-reload' -TimeoutSec 3 | Out-Null } catch { Open-Page }
 } else {
-    Log 'opening the page'
-    Start-Process $pageUrl
+    Open-Page
 }

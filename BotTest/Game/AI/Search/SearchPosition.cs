@@ -191,6 +191,9 @@ namespace BotTest.Game.AI.Search
         /// <summary>A mid-turn start: the turn player's Normal Summon is used (passed to the engine's StartAt).</summary>
         public bool TurnPlayerNormalSummonUsed { get; set; }
         public List<GhostLink> Ghosts { get; } = new();
+        /// <summary>SearchView.History / RealTurn.</summary>
+        public List<PastEffect> History { get; } = new();
+        public int RealTurn { get; set; } = 1;
         /// <summary>SearchView.Forbidden.</summary>
         public List<string> Forbidden { get; } = new();
         /// <summary>SearchView.Allowed.</summary>
@@ -263,6 +266,12 @@ namespace BotTest.Game.AI.Search
                         // state, unequipping it is on offer too.
                         .Append("if c[").Append(i + 1).Append("]:IsHasEffect(EFFECT_UNION_LIMIT) then aux.SetUnionState(c[")
                         .Append(i + 1).Append("]) end end\n");
+                // A monster its holder's effect took as an equip (Relinquished): the holder's own script (aux.AddEREquipLimit, 89785779) sets
+                // what its equip sets: the equip limit (else the engine destroys it at once), its flag (the holder's ATK reads it), the rest.
+                if (card.EquippedTo >= 0)
+                    lua.Append($"do local ec,h=c[{i + 1}],c[{card.EquippedTo + 1}] if ec and h and ec:IsOriginalType(TYPE_MONSTER) and not ec:IsHasEffect(EFFECT_UNION_LIMIT) then ")
+                        .Append("local te=h:GetCardEffect(89785779) if te and te:GetOperation() then local eq=Duel.Equip Duel.Equip=function() return true end ")
+                        .Append($"pcall(function() te:GetOperation()(h,te:GetLabelObject(),{Cards[card.EquippedTo].Controller},ec) end) Duel.Equip=eq end end end\n");
                 if (card.EquippedTo >= 0 && SearchHost.Is(card.Code, DarkNecrofear))
                     lua.Append($"if c[{i + 1}] and c[{card.EquippedTo + 1}] then local t=c[{card.EquippedTo + 1}] ")
                         .Append($"local e=Effect.CreateEffect(c[{i + 1}]) e:SetType(EFFECT_TYPE_SINGLE) e:SetCode(EFFECT_EQUIP_LIMIT) ")
@@ -515,7 +524,94 @@ namespace BotTest.Game.AI.Search
             // ends with the turn, a drop stays. (Built at the decision: after the ghost resolutions, AfterGhostsLua.)
             if (!MidTurn)
                 AppendStatFixes(lua, untilEnd + untilCount, i => $"c[{i + 1}]");
+            AppendHistory(lua);
             return lua.ToString();
+        }
+
+        // Earlier effects run again now, as if in their own turn: what they register is aged by the turns that passed since (dropped when
+        // over), and they read that turn's number and player. _st_hist: per card (official id) the turns of its ghosts, in the order they run.
+        private const string HistoryHooks = @"
+_st_h={cre=Card.RegisterEffect,dre=Duel.RegisterEffect,cfe=Card.RegisterFlagEffect,dfe=Duel.RegisterFlagEffect,gtc=Duel.GetTurnCount,gtp=Duel.GetTurnPlayer,itp=Duel.IsTurnPlayer,ids={}}
+local h=_st_h
+local function past()
+    if _st_mat then return _st_mat end
+    if Duel.GetCurrentChain()==0 then return nil end
+    local id,te=Duel.GetChainInfo(0,CHAININFO_CHAIN_ID,CHAININFO_TRIGGERING_EFFECT)
+    if not te then return nil end
+    if h.ids[id]==nil then
+        local q=_st_hist[te:GetHandler():GetOriginalCode()]
+        h.ids[id]=q and table.remove(q,1) or false
+    end
+    return h.ids[id] or nil
+end
+local function aged(p,f,n,pid)
+    if f&RESET_PHASE==0 then return n end
+    if f&(RESET_SELF_TURN|RESET_OPPO_TURN)==0 then f=f|RESET_SELF_TURN|RESET_OPPO_TURN end
+    if f&0x3ff==0 then return n end
+    if n==nil or n==0 then n=1 end
+    for t=p.turn,_st_now.turn do
+        local tp=(_st_now.turn-t)%2==0 and _st_now.player or 1-_st_now.player
+        local passed=t<_st_now.turn or (f&0x3ff)<_st_now.phase
+        if passed and ((f&RESET_SELF_TURN~=0 and pid==tp) or (f&RESET_OPPO_TURN~=0 and pid~=tp)) then n=n-1 end
+        if n<=0 then return nil end
+    end
+    return n
+end
+local function age_effect(p,e,pid)
+    local f,n=e:GetReset()
+    n=aged(p,f,n,pid)
+    if not n then return false end
+    if f~=0 then e:SetReset(f,n) end
+    return true
+end
+Card.RegisterEffect=function(c,e,...) local p=past() if p and not age_effect(p,e,c:GetControler()) then return 0 end return h.cre(c,e,...) end
+Duel.RegisterEffect=function(e,tp,...) local p=past() if p and not age_effect(p,e,tp) then return end return h.dre(e,tp,...) end
+Card.RegisterFlagEffect=function(c,code,r,prop,n,...) local p=past() if p then n=aged(p,r,n,c:GetControler()) if not n then return nil end end return h.cfe(c,code,r,prop,n,...) end
+Duel.RegisterFlagEffect=function(tp,code,r,prop,n,...) local p=past() if p then n=aged(p,r,n,tp) if not n then return nil end end return h.dfe(tp,code,r,prop,n,...) end
+Duel.GetTurnCount=function(...) local p=past() if p and select('#',...)==0 then return p.turn end return h.gtc(...) end
+Duel.GetTurnPlayer=function() local p=past() if p then return p.player end return h.gtp() end
+Duel.IsTurnPlayer=function(tp) local p=past() if p then return p.player==tp end return h.itp(tp) end
+";
+        private const string HistoryHooksEnd = "if _st_h then Card.RegisterEffect=_st_h.cre Duel.RegisterEffect=_st_h.dre Card.RegisterFlagEffect=_st_h.cfe Duel.RegisterFlagEffect=_st_h.dfe " +
+            "Duel.GetTurnCount=_st_h.gtc Duel.GetTurnPlayer=_st_h.gtp Duel.IsTurnPlayer=_st_h.itp _st_h=nil end\n";
+
+        private static int OfficialId(int code) => SearchHost.CanonicalId(code) is > 0 and var id ? id : code;
+        private int EngineTurn(int realTurn) => RebuiltTurn - (RealTurn - realTurn);
+
+        private void AppendHistory(StringBuilder lua)
+        {
+            var materials = History.Where(x => x.Material).ToList();
+            var ghosts = MidTurn ? Ghosts.Where(g => g.Turn > 0).ToList() : new List<GhostLink>();
+            if (materials.Count == 0 && ghosts.Count == 0)
+                return;
+            int phase = MidTurn ? (int)MidTurnPhase : 0x04, player = MidTurn ? MidTurnPlayer : 0;
+            lua.Append($"_st_now={{turn={RebuiltTurn},player={player},phase={phase}}} _st_hist={{}}\n");
+            foreach (var byCard in ghosts.SelectMany(g => new[] { g.Code, OfficialId(g.Code) }.Distinct().Select(code => (code, g))).GroupBy(x => x.code))
+                lua.Append($"_st_hist[{byCard.Key}]={{{string.Join(",", byCard.Select(x => $"{{turn={EngineTurn(x.g.Turn)},player={x.g.TurnPlayer}}}"))}}}\n");
+            lua.Append("do ").Append(HistoryHooks).Append("end\n");
+            var used = new HashSet<int>();
+            foreach (var m in materials)
+            {
+                int host = Cards.FindIndex(x => x.Controller == m.Player && x.Location == LocMZone && x.Sequence == m.HostZone && OfficialId(x.Code) == OfficialId(m.HostCode));
+                int at = Cards.FindIndex(x => x.Owner == m.Player && x.Location is LocGrave or LocRemoved && OfficialId(x.Code) == OfficialId(m.Code));
+                for (int i = 0; i < Cards.Count; i++)
+                    if (!used.Contains(i) && Cards[i].Location is LocGrave or LocRemoved && Cards[i].Controller == m.Player && OfficialId(Cards[i].Code) == OfficialId(m.Code))
+                        at = i;
+                if (host < 0 || at < 0)
+                    continue;
+                used.Add(at);
+                // Every reason its summon could have: each material's own condition reads the one it is for.
+                int type = SearchHost.Type(OfficialId(m.HostCode));
+                string reason = (type & 0x80) != 0 ? "REASON_RITUAL" : (type & 0x2000) != 0 ? "REASON_SYNCHRO" : "REASON_FUSION";
+                lua.Append($"do local mc,tc=c[{at + 1}],c[{host + 1}] if mc and tc then _st_mat={{turn={EngineTurn(m.Turn)},player={m.TurnPlayer}}} ")
+                    .Append("pcall(function() mc:SetReasonCard(tc) end) for _,e in ipairs({mc:GetOwnEffects()}) do ")
+                    .Append("if e:GetCode()==EVENT_BE_MATERIAL and e:IsHasType(EFFECT_TYPE_CONTINUOUS) and e:GetOperation() then pcall(function() ")
+                    .Append($"local g=Group.FromCards(tc) local con=e:GetCondition() if not con or con(e,{m.Player},g,{m.Player},0,nil,{reason},{m.Player}) then ")
+                    .Append($"e:GetOperation()(e,{m.Player},g,{m.Player},0,nil,{reason},{m.Player}) end end) end end _st_mat=nil end end\n");
+            }
+            // (With ghosts still to run, the hooks end after them: AfterGhostsLua.)
+            if (ghosts.Count == 0)
+                lua.Append(HistoryHooksEnd);
         }
 
         /// <summary>
@@ -526,6 +622,18 @@ namespace BotTest.Game.AI.Search
         public string AfterGhostsLua()
         {
             var lua = new StringBuilder(512);
+            var past = Ghosts.Where(g => g.Turn > 0).ToList();
+            if (past.Count > 0)
+            {
+                lua.Append(HistoryHooksEnd);
+                // Running an earlier turn's effect again spent this turn's use: given back, unless this turn used it too.
+                foreach (int code in past.Select(g => OfficialId(g.Code)).Distinct())
+                    if (!Ghosts.Any(g => g.Turn == 0 && OfficialId(g.Code) == code) &&
+                        !Cards.Any(x => OfficialId(x.Code) == code && (x.UsedEffectMask != 0 || x.IgnitionUsed)))
+                        lua.Append($"for tc in aux.Next(Duel.GetMatchingGroup(function(c) return c:IsCode({code}) end,0,0x7f,0x7f,nil)) do for _,e in ipairs({{tc:GetOwnEffects()}}) do ")
+                            .Append("if e:IsHasType(EFFECT_TYPE_ACTIONS) then local l,m=e:GetCountLimit() if m>0 and l==0 then e:SetCountLimit(m) end ")
+                            .Append("if m>0 and not e:CheckCountLimit(tc:GetControler()) then e:RestoreCountLimit(tc:GetControler()) end end end end\n");
+            }
             AppendStatFixes(lua, "RESET_PHASE+PHASE_END,1", i => $"Duel.GetFieldCard({Cards[i].Controller},LOCATION_MZONE,{Cards[i].Sequence})");
             foreach (string key in Allowed)
                 Allow(lua, key);

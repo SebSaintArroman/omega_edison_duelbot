@@ -28,6 +28,10 @@ namespace BotTest.Game.AI.Brains
         private async Task RecordChainHoldsAsync(DecisionContext<SelectChainData> context, int answer)
         {
             _holds.ClearChain();
+            // Answers the brain is saving for a bigger attacker (StapleChains.cs).
+            foreach (int id in _savedSingles)
+                HoldKey(id, "chain:", DeckRules.HoldForBiggerAttacker);
+            _savedSingles.Clear();
             var phase = (DuelPhase)context.Header.CurrentPhase;
             await HoldEarlyStatChangesAsync(context, phase); // Chains/Rules/StatBoostInDamageStep.cs
             await HoldWabokuOnOwnTurnAsync(context, phase);  // Chains/Rules/WabokuOwnTurn.cs

@@ -35,6 +35,7 @@ namespace BotTest.Game.AI.Search
         public SearchBrain(DeckBotBrain playing, string deckName, string deckHash, bool useForRollouts = true)
         {
             _twin = playing.CreateSearchTwin();
+            _twin.LockHosts = playing.LockHosts;
             _useForRollouts = useForRollouts;
             _adapter = new BotBrainActionsAdapter(_twin, deckName, deckHash);
             _bot = new DuelBotWrapper(_adapter, Api);

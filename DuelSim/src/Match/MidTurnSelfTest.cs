@@ -238,6 +238,7 @@ internal static class MidTurnSelfTest
         }
 
         write(failures == 0 ? "all engine checks passed" : $"{failures} engine check(s) failed");
+        EffectHistoryChecks(Check);
         return failures;
     }
 
@@ -308,5 +309,184 @@ internal static class MidTurnSelfTest
                 break;
         }
         return (0, -1, 0, phases);
+    }
+
+    // The duel's lasting effects on a rebuilt board (EffectHistory).
+    private static void EffectHistoryChecks(Action<string, bool, string> check)
+    {
+        const int Relinquished = 64631466, DjinnReleaser = 8903700, ColdWave = 60682203, Sirocco = 75498415, BlackIllusion = 41426869;
+        if (!BotTest.Game.AI.Search.SearchHost.Available)
+        {
+            check("effect history: the search is available", false, BotTest.Game.AI.Search.SearchHost.Problem ?? "");
+            return;
+        }
+        BotTest.Game.AI.Search.ViewCard Card(int code, int zone, uint pos) => new(code, zone, pos, 1, false, null, new(), new());
+        BotTest.Game.AI.Search.SearchView Board(bool host)
+        {
+            var v = new BotTest.Game.AI.Search.SearchView { RealTurn = 7 };
+            v.LifePoints[0] = v.LifePoints[1] = 8000;
+            for (int i = 0; i < 5; i++)
+                v.OwnDeck.Add(Peacekeeper);
+            v.EnemyMonsters.Add(Card(Sirocco, 4, 0x1));
+            if (host)
+                v.EnemyMonsters.Add(Card(Relinquished, 1, 0x1));
+            return v;
+        }
+        // Seen: Relinquished arrives while Djinn goes from the graveyard to banished.
+        var history = new BotTest.Game.AI.Search.EffectHistory();
+        var before = Board(false);
+        before.EnemyGrave.Add(DjinnReleaser);
+        var after = Board(true);
+        after.EnemyBanished.Add(DjinnReleaser);
+        after.EnemyGrave.Add(BlackIllusion);
+        history.Observe(before, 7, 1, null, Array.Empty<int>());
+        history.Observe(after, 7, 1, OmegaBotWrapper.Enum.BotState.SelectChain, Array.Empty<int>());
+        check("effect history: Djinn noted as Relinquished's material", history.Entries.Count == 1 && history.Entries[0] is { Material: true, Code: DjinnReleaser, HostZone: 1 },
+            string.Join("; ", history.Entries.Select(e => e.Label).Concat(history.Notes)));
+        bool CanSummon(BotTest.Game.AI.Search.SearchView v)
+        {
+            using var engine = new PuzzleEngine(BotTest.Game.AI.Search.SearchHost.Cards, BotTest.Game.AI.Search.SearchHost.Scripts, 1);
+            using var host = engine.Load(v.Determinize(new Random(1)).ToLua(DuelHost.PuzzleFlags), out var error);
+            check("effect history: the board loads", host != null, error ?? "");
+            return host != null && host.LuaCheck("assert(Duel.IsPlayerCanSpecialSummon(0))");
+        }
+        check("effect history: without it, the rebuilt board allows our Special Summons", CanSummon(after), "");
+        after.History.AddRange(history.Entries);
+        check("effect history: Djinn's script locks our Special Summons", !CanSummon(after), "");
+        // In a line: our Main Phase, Relinquished destroyed by a real effect (our set Dark Hole activated), then the lock is gone.
+        const int DarkHole = 53129443;
+        var line = after.Clone();
+        line.RealTurn = 8;
+        line.SkipTurns = 7;
+        line.MidTurnPhase = Ocg.PhaseMain1;
+        line.MidTurnPlayer = 0;
+        line.OwnHand.Add(DarkHole);
+        var linePosition = line.Determinize(new Random(1));
+        using (var engine = new PuzzleEngine(BotTest.Game.AI.Search.SearchHost.Cards, BotTest.Game.AI.Search.SearchHost.Scripts, 1))
+        using (var host = engine.Load(linePosition.ToLua(DuelHost.PuzzleFlags), out var error))
+        {
+            bool before0 = false, after0 = false;
+            if (host != null)
+            {
+                host.MidTurn = linePosition.BuildMidTurnStart();
+                var prompt = host.NextPrompt(10);
+                before0 = !host.LuaCheck("assert(Duel.IsPlayerCanSpecialSummon(0))");
+                // Dark Hole: the first activation on offer.
+                if (prompt?.State == OmegaBotWrapper.Enum.BotState.SelectIdleCmd)
+                {
+                    host.Respond(prompt, BitConverter.GetBytes(5));
+                    for (int i = 0; i < 10 && host.CountIn(1, Ocg.LocMZone) > 0 && (prompt = host.NextPrompt(10)) != null; i++)
+                        host.Respond(prompt, prompt.Auto ?? prompt.Fallbacks[0]);
+                    after0 = host.CountIn(1, Ocg.LocMZone) == 0 && host.LuaCheck("assert(Duel.IsPlayerCanSpecialSummon(0))");
+                }
+            }
+            check("effect history: in a line, locked while Relinquished is up", before0, error ?? "");
+            check("effect history: in a line, free once Relinquished is destroyed", after0, "");
+        }
+        history.Observe(Board(false), 9, 1, null, Array.Empty<int>());
+        check("effect history: the note is dropped once Relinquished is gone", history.Entries.Count == 0, "");
+        // Sirocco's script: one targeting effect that leaves a boost; noted once it has resolved, with its target.
+        var effects = BotTest.Game.AI.Search.EffectHistory.Effects(Sirocco);
+        check("effect history: Sirocco's activated effect read from its script", effects.Count == 1 && effects[0] is { Lasting: true, Targets: true, Index: 1 }, string.Join(", ", effects));
+        var monsters = new BotTest.Game.AI.Search.EffectHistory();
+        monsters.Observe(Board(true), 7, 1, null, Array.Empty<int>());
+        monsters.TheirMonsterEffect(Sirocco, 4, new[] { Relinquished }, 7, 1);
+        monsters.TheirMonsterEffect(Sirocco, 4, new[] { Relinquished }, 7, 1);
+        monsters.Observe(Board(true), 7, 1, OmegaBotWrapper.Enum.BotState.SelectChain, Array.Empty<int>());
+        check("effect history: not noted while still on the chain", monsters.Entries.Count == 0, "");
+        monsters.Observe(Board(true), 7, 1, OmegaBotWrapper.Enum.BotState.SelectIdleCmd, Array.Empty<int>());
+        check("effect history: noted once it resolved", monsters.Entries.Count == 1, string.Join("; ", monsters.Entries.Select(e => e.Label)));
+        // No window shown: Lyla's destroy (she turned to defence, a set card of ours is gone), in a Main Phase.
+        const int Lyla = 22624373;
+        var noWindow = new BotTest.Game.AI.Search.EffectHistory();
+        var lyla0 = Board(false);
+        lyla0.EnemyMonsters.Add(Card(Lyla, 2, 0x1));
+        var lyla1 = Board(false);
+        lyla1.EnemyMonsters.Add(Card(Lyla, 2, 0x4));
+        lyla1.OwnGrave.Add(Mst);
+        noWindow.Observe(lyla0, 7, 1, null, Array.Empty<int>(), 4);
+        noWindow.Observe(lyla1, 7, 1, null, Array.Empty<int>(), 4);
+        write0(string.Join(" | ", BotTest.Game.AI.Search.EffectHistory.Effects(Lyla)), noWindow.Entries.Select(e => e.Label));
+        void write0(string effects0, IEnumerable<string> got) => check("effect history: what Lyla's script shows was read", BotTest.Game.AI.Search.EffectHistory.Effects(Lyla).Count > 0, effects0 + " -> " + string.Join("; ", got));
+        // From the hand: Kalut sent from it. From the graveyard: Plaguespreader back on the field. Two monsters that fit the same moment.
+        const int Kalut = 85215458, Plague = 33420078, Gale = 2009101;
+        string All(BotTest.Game.AI.Search.EffectHistory h) => string.Join("; ", h.Entries.Select(e => $"{e.Label} {e.Chance:0.00} [{e.Group}]").Concat(h.Notes));
+        var handUse = new BotTest.Game.AI.Search.EffectHistory();
+        var kalut0 = Board(false);
+        kalut0.EnemyHandCount = 3;
+        var kalut1 = Board(false);
+        kalut1.EnemyHandCount = 2;
+        kalut1.EnemyGrave.Add(Kalut);
+        handUse.Observe(kalut0, 7, 1, null, Array.Empty<int>(), 8);
+        handUse.Observe(kalut1, 7, 1, null, Array.Empty<int>(), 8);
+        check("effect history: an effect from their hand noted (Kalut)", handUse.Entries.Any(e => e.Code == Kalut), All(handUse) + " | " + string.Join(", ", BotTest.Game.AI.Search.EffectHistory.Effects(Kalut)));
+        var graveUse = new BotTest.Game.AI.Search.EffectHistory();
+        var plague0 = Board(false);
+        plague0.EnemyGrave.Add(Plague);
+        var plague1 = Board(false);
+        plague1.EnemyMonsters.Add(Card(Plague, 0, 0x1));
+        graveUse.Observe(plague0, 7, 1, null, Array.Empty<int>(), 4);
+        graveUse.Observe(plague1, 7, 1, null, Array.Empty<int>(), 4);
+        check("effect history: an effect from their graveyard noted (Plaguespreader)", graveUse.Entries.Any(e => e.Code == Plague), All(graveUse) + " | " + string.Join(", ", BotTest.Game.AI.Search.EffectHistory.Effects(Plague)));
+        var several = new BotTest.Game.AI.Search.EffectHistory();
+        var two = Board(false);
+        two.EnemyMonsters.Add(Card(Gale, 2, 0x1));
+        several.Observe(two, 7, 1, null, Array.Empty<int>());
+        several.TheirMonsterEffect(Sirocco, 4, new[] { Gale }, 7, 1, 2);
+        several.TheirMonsterEffect(Gale, 2, new[] { Sirocco }, 7, 1, 2);
+        several.Observe(two, 7, 1, OmegaBotWrapper.Enum.BotState.SelectIdleCmd, Array.Empty<int>());
+        check("effect history: two that fit are alternatives of one group", several.Entries.Count == 2 && several.Entries.All(e => e.Chance == 0.5) &&
+            several.Entries.Select(e => e.Group).Distinct().Count() == 1, All(several));
+        var dealt = Board(false);
+        dealt.MidTurnPhase = Ocg.PhaseMain1;
+        dealt.Ghosts.AddRange(several.Entries.Select(e => new BotTest.Game.AI.Search.GhostLink(e.Code, e.Description, e.Targets, e.Player, e.Label) { Chance = e.Chance, Group = e.Group }));
+        check("effect history: exactly one of the two in every line", Enumerable.Range(0, 200).All(i => dealt.Determinize(new Random(i)).Ghosts.Count == 1), "");
+        // Recreated: Sirocco's boost on Gale, noted on their turn 7, gone in our turn 8; a lasting one (Gale's halving is permanent).
+        // Relinquished with Cyber Dragon equipped: still equipped, with its ATK, once the duel runs.
+        const int CyberDragon = 70095154;
+        var absorbed = after.Clone();
+        absorbed.RealTurn = 8;
+        absorbed.SkipTurns = 7;
+        absorbed.MidTurnPhase = Ocg.PhaseMain1;
+        absorbed.MidTurnPlayer = 0;
+        absorbed.EnemySpells.Add(new(CyberDragon, 0, 0x5, 0, false, (1, 4, 1), new(), new()));
+        var absorbedPosition = absorbed.Determinize(new Random(1));
+        using (var engine = new PuzzleEngine(BotTest.Game.AI.Search.SearchHost.Cards, BotTest.Game.AI.Search.SearchHost.Scripts, 1))
+        using (var host = engine.Load(absorbedPosition.ToLua(DuelHost.PuzzleFlags), out var error))
+        {
+            if (host != null)
+            {
+                host.MidTurn = absorbedPosition.BuildMidTurnStart();
+                host.NextPrompt(10);
+            }
+            check("effect history: Relinquished keeps Cyber Dragon and its 2100 ATK", host != null && host.CountIn(1, Ocg.LocSZone) == 1 &&
+                host.LuaCheck("assert(Duel.GetFieldCard(1,LOCATION_MZONE,1):GetAttack()==2100)"), error ?? "");
+            check("effect history: and the lock with it", host != null && !host.LuaCheck("assert(Duel.IsPlayerCanSpecialSummon(0))"), "");
+        }
+        // Cold Wave on their turn 6: still on in our turn 7, over in turn 8.
+        foreach (int now in new[] { 7, 8 })
+        {
+            var v = Board(false);
+            v.RealTurn = now;
+            v.SkipTurns = now - 1;
+            v.EnemyGrave.Add(ColdWave);
+            v.MidTurnPhase = Ocg.PhaseMain1;
+            v.MidTurnPlayer = now == 7 ? 0 : 1;
+            v.Ghosts.Add(new(ColdWave, 0, Array.Empty<int>(), 1, "their Cold Wave") { Turn = 6, TurnPlayer = 1 });
+            var position = v.Determinize(new Random(1));
+            using var engine = new PuzzleEngine(BotTest.Game.AI.Search.SearchHost.Cards, BotTest.Game.AI.Search.SearchHost.Scripts, 1);
+            using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+            string detail = error ?? "";
+            bool locked = false;
+            if (host != null)
+            {
+                host.MidTurn = position.BuildMidTurnStart();
+                var prompt = host.NextPrompt(now + 2);
+                locked = host.LuaCheck("assert(Duel.GetPlayerEffect(0,EFFECT_CANNOT_SSET))");
+                detail += $" prompt {prompt?.State}, {string.Join("; ", host.MidTurn!.Problems)}";
+                check($"effect history: turn count after the hooks is {now}", host.LuaCheck($"assert(Duel.GetTurnCount()=={now} and _st_h==nil)"), "");
+            }
+            check($"effect history: Cold Wave of turn 6 {(now == 7 ? "still locks turn 7" : "is over in turn 8")}", host != null && locked == (now == 7), detail);
+        }
     }
 }

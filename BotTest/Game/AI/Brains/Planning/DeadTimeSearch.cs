@@ -204,6 +204,7 @@ namespace BotTest.Game.AI.Brains
                 TheirTributeAttack = biggest?.Tribute ?? BoardEvaluator.NoListTributeAttack,
                 TheirKnownBoost = knownBoost,
                 TheirHonestKnown = honestKnown,
+                LockHosts = _lockHosts,
                 UnknownSets = view.EnemySpells.Count(c => c.Code <= 0),
                 MirrorForceChance = _unknownMirror,
                 MirrorReadResidual = EvidenceResidual,

@@ -55,7 +55,7 @@ A plain `dotnet build` makes the Release build (the fast one), which is what the
 
        powershell -ExecutionPolicy Bypass -File Launch-DuelBot.ps1
 
-   It starts YGO Omega if it isn't already open, starts the bot, and opens the **AI Room** page in your browser (http://localhost:58966). If the bot is already running, it restarts it, so a new build is picked up. To have a one-click start, make a desktop shortcut to that command.
+   It starts YGO Omega if it isn't already open, starts the bot, and opens the **AI Room** page in its own window (Edge app mode; a browser tab if Edge is missing; http://localhost:58966). If the bot is already running, it restarts it, so a new build is picked up. To have a one-click start, make a desktop shortcut to that command.
 2. In the AI Room page, choose the bot's **Deck** (or a random one).
 3. In YGO Omega, create a duel against the custom AI (**AI_CUSTOM**). The bot joins and plays.
 

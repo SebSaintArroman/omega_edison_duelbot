@@ -28,6 +28,8 @@ internal static class SearchScenario
         /// we only borrowed it until the End Phase (Brain Control).</summary>
         public int? Owner { get; set; }
         public bool Borrowed { get; set; }
+        /// <summary>A card in its side's graveyard / banished pile that was material for it (EffectHistory).</summary>
+        public int Material { get; set; }
         public List<double[]>? Likely { get; set; } }
     private sealed class Side
     {
@@ -95,6 +97,8 @@ internal static class SearchScenario
             view.EnemySetMonsterOdds[c.Zone] = c.Likely!.Select(p => ((int)p[0], p[1])).ToList();
         view.EnemySpells.AddRange(file.Theirs.Spells.Select(c => ToView(c, false, 1)));
         view.EnemyGrave.AddRange(file.Theirs.Grave);
+        foreach (var m in file.Theirs.Monsters.Where(m => m.Material > 0))
+            view.History.Add(new(Math.Max(1, file.Turn - 1), 1, 1, m.Material, true, m.Id, m.Zone, 0, Array.Empty<int>(), 1, "scenario material"));
         view.EnemyBanished.AddRange(file.Theirs.Banished);
         view.EnemyHandCount = Math.Max(file.Theirs.HandCount, file.Theirs.Hand.Count);
         view.EnemyExtraCount = theirs.Extra.Count;

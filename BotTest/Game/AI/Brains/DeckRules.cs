@@ -130,7 +130,9 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Return from the Different Dimension in their Battle Phase, as a last resort: its monsters block a lethal attack.</summary>
         [BrainPick]
         public const string ReturnDimensionBlockLethal = "deck.return-dimension-block-lethal";
-        [BrainPick]
+        /// <summary>A single-target answer waits for a more dangerous attacker still to come (StapleChains.cs): using it on this one costs
+        /// a line this much.</summary>
+        [BreakCost(HoldCosts.Standard)]
         public const string HoldForBiggerAttacker = "deck.hold-for-bigger-attacker";
         [BrainPick]
         public const string HoldForGorz = "deck.hold-for-gorz";

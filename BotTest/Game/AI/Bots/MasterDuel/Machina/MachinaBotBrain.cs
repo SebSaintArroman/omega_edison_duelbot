@@ -1383,6 +1383,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         {
             if ((DuelPhase)context.Header.CurrentPhase != DuelPhase.Main1 || !state.CanBattlePhase || context.Header.CurrentTurn <= 1 || _lastGraveJinzos == 0)
                 return null;
+            // Its revive is a Special Summon.
+            if (await SpecialSummonsBlockedAsync())
+                return null;
             return (await GetEnemyMonsterCardsAsync())
                 .Where(card => card.ID > 0 && card.IsFaceup() && card.IsAttack() && card.GetRealPower() > 600 && card.GetRealPower() < 2400)
                 .OrderByDescending(card => card.GetRealPower())

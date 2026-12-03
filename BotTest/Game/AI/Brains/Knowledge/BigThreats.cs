@@ -39,6 +39,9 @@ namespace BotTest.Game.AI.Brains
             // The Threat tag (Archlord Kristya, Machina Fortress): always a threat.
             if (CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.Threat))
                 return true;
+            // A lock on our Special Summons it was given as it was summoned.
+            if (BoardEvaluator.TextStopsSpecialSummons(id) || _lockHosts.Contains(Search.SearchHost.CanonicalId(id) is > 0 and var official ? official : id))
+                return true;
             if (power > await ThreatAttackBarAsync())
                 return true;
             if (_bouncesAttacker.Contains(id) || BoardAssessment.KnownAttackerBouncers.ContainsKey(id))

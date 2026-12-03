@@ -64,6 +64,8 @@ namespace BotTest.Game.AI.Brains
                 if (ReplayAudit)
                     AuditTurn(bot, last, _checkpoints.ToList());
             }
+            var pastLinks = _turnStart is { } over && over.Turn < header.CurrentTurn && _checkpoints.Count > 0
+                ? (over.Turn, Links: TurnReplay.GhostLinks(_checkpoints.Select(c => c.ToReplay()).ToList(), _checkpoints.Count)) : ((int, List<GhostLink> Links)?)null;
             _currentHeader = header;
             // Our hand / their hand size as last seen (the last snapshot or prompt): what this turn's draw is measured against (UndoDraw).
             var lastHand = _lastSeenOwnHand?.ToList();
@@ -77,6 +79,9 @@ namespace BotTest.Game.AI.Brains
                 bot.LogNote($"turn log: no snapshot for turn {header.CurrentTurn} ({ex.Message})");
                 return;
             }
+            if (pastLinks is { } past)
+                _effectHistory.AddOurTurn(past.Item1, _ownTurnParity < 0 || past.Item1 % 2 == _ownTurnParity ? 0 : 1, past.Links, view);
+            ObserveEffects(bot, view, header.CurrentTurn, null);
             // The first poll of a new turn still shows the last turn's End Phase (or no phase on turn 1): nothing drawn yet.
             // Turn 1 has no draw at all, so its snapshot is always a "before the draw" one.
             bool beforeDraw = header.CurrentTurn == 1 || header.CurrentPhase == 0 || (DuelPhase)header.CurrentPhase == DuelPhase.End;
@@ -99,6 +104,110 @@ namespace BotTest.Game.AI.Brains
             bot.LogNote($"turn log: turn {header.CurrentTurn} ({TurnOwnerWord(header.CurrentTurn)}) starts; snapshot {SnapshotWhen(_turnStart)}: " +
                         $"our hand {view.OwnHand.Count}, field {view.OwnMonsters.Count}+{view.OwnSpells.Count}; " +
                         $"their hand {view.EnemyHandCount}, field {view.EnemyMonsters.Count}+{view.EnemySpells.Count}; LP {view.LifePoints[0]} / {view.LifePoints[1]}");
+        }
+
+        // Both players' lasting effects over the whole duel, and how many of this turn's answers it has already read.
+        private readonly EffectHistory _effectHistory = new();
+
+        /// <summary>Their monster whose effect is on the chain: the one with reported targets, else the only one that fits the moment.</summary>
+        private async Task NoteTheirMonsterEffectAsync(SearchView view, int turn)
+        {
+            var monsters = (await GetEnemyMonsterCardsAsync()).Where(c => c.ID > 0 && c.IsFaceup()).ToList();
+            var aiming = monsters.Where(c => (c.CurrentChainTargets?.Length ?? 0) > 0).ToList();
+            var (fits, _) = aiming.Count > 0 ? (aiming, "") : await ActivatedNowAsync();
+            fits = fits.Where(c => c.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone).ToList();
+            int At(CardCoordinate t)
+            {
+                bool own = t.Controller == 0;
+                var side = t.Location == (byte)CardLocation.MonsterZone ? own ? view.OwnMonsters : view.EnemyMonsters
+                    : t.Location == (byte)CardLocation.SpellZone ? own ? view.OwnSpells : view.EnemySpells : new List<ViewCard>();
+                return side.FirstOrDefault(c => c.Sequence == t.Sequence)?.Code ?? 0;
+            }
+            // Several fit the moment: each is an alternative.
+            foreach (var card in fits)
+                _effectHistory.TheirMonsterEffect(card.ID, card.CurrentCoordinates.Sequence,
+                    (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Select(At).Where(id => id > 0).ToList(), turn,
+                    _ownTurnParity < 0 ? 1 : turn % 2 == _ownTurnParity ? 0 : 1, fits.Count);
+        }
+
+        private void ObserveEffects(DuelBotWrapper bot, SearchView view, int turn, BotState? state)
+        {
+            try
+            {
+                int turnPlayer = _ownTurnParity < 0 ? (IsOwnTurn(_currentHeader) ? 0 : 1) : turn % 2 == _ownTurnParity ? 0 : 1;
+                // What we activated since the last look: the answer to the last prompt.
+                var ours = _checkpoints.Count > 0 && _checkpoints[^1].Answer is { Key: var key } &&
+                           (key.StartsWith("chain:", StringComparison.Ordinal) || key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal))
+                    ? new[] { SearchActions.KeyCardId(key) } : Array.Empty<int>();
+                _effectHistory.Observe(view, turn, turnPlayer, state, ours, _currentHeader.CurrentPhase);
+                view.History.Clear();
+                view.History.AddRange(_effectHistory.Entries);
+            }
+            catch (Exception ex) { _effectHistory.Notes.Add($"lasting effects not read: {ex.Message}"); }
+            foreach (string note in _effectHistory.Notes)
+                bot.LogNote($"search: {note}");
+            _effectHistory.Notes.Clear();
+        }
+
+        /// <summary>The rules engine on the board as it is, earlier lasting effects included: can we Special Summon at all? (Only asked
+        /// while an earlier effect could be stopping it; the search's own lines have the engine itself.)</summary>
+        private (int Generation, bool Blocked) _specialSummonsBlocked = (-1, false);
+        // Their monsters (official ids) that stop our Special Summons, by their own effect or one tied to them.
+        private IReadOnlySet<int> _lockHosts = new HashSet<int>();
+        private int _lockHostsGeneration = -1;
+        internal IReadOnlySet<int> LockHosts { get => _lockHosts; set => _lockHosts = value; }
+
+        /// <summary>Their monster that stops our Special Summons, by its own effect or one tied to it.</summary>
+        protected bool StopsOurSpecialSummons(int id) => id > 0 &&
+            (BoardEvaluator.TextStopsSpecialSummons(id) || _lockHosts.Contains(SearchHost.CanonicalId(id) is > 0 and var official ? official : id));
+
+        /// <summary>Which of their monsters stop our Special Summons: the engine's own list of the effects on us, and whose they are.</summary>
+        private async Task UpdateLockHostsAsync()
+        {
+            if (_trackedBot is not { } bot || _lockHostsGeneration == bot.FieldGeneration)
+                return;
+            _lockHostsGeneration = bot.FieldGeneration;
+            var hosts = new HashSet<int>();
+            try
+            {
+                var view = await BuildSearchViewAsync(bot);
+                var up = view.EnemyMonsters.Where(m => m.Code > 0 && (m.Position & 0x5) != 0).ToList();
+                // Nothing of theirs could: no lock in a text, nothing given by a material.
+                if (up.Count > 0 && (_effectHistory.Entries.Any(e => e is { Material: true, Player: 1 }) || up.Any(m => BoardEvaluator.TextStopsSpecialSummons(m.Code))))
+                {
+                    using var engine = new PuzzleEngine(SearchHost.Cards, SearchHost.Scripts, 1);
+                    using var host = engine.Load(view.Determinize(new Random(1)).ToLua(DuelHost.PuzzleFlags), out _);
+                    if (host != null && !host.LuaCheck("assert(Duel.IsPlayerCanSpecialSummon(0))"))
+                        foreach (var m in up)
+                            if (host.LuaCheck($"local tc=Duel.GetFieldCard(1,LOCATION_MZONE,{m.Sequence}) local yes=false " +
+                                              "for _,te in ipairs({Duel.GetPlayerEffect(0,EFFECT_CANNOT_SPECIAL_SUMMON)}) do if te:GetHandler()==tc then yes=true end end assert(tc and yes)"))
+                                hosts.Add(SearchHost.CanonicalId(m.Code) is > 0 and var id ? id : m.Code);
+                }
+                foreach (int id in hosts.Except(_lockHosts))
+                    bot.LogNote($"deck brain: {OmegaBotWrapper.Logging.CardNames.Get(id)} stops our Special Summons: a big threat");
+            }
+            catch (Exception ex) { bot.LogNote($"deck brain: what stops our Special Summons wasn't worked out ({ex.Message})"); }
+            _lockHosts = hosts;
+        }
+
+        protected async Task<bool> SpecialSummonsBlockedAsync()
+        {
+            if (IsSearchTwin || !SearchHost.Available || _effectHistory.Entries.All(e => !e.Material) || _trackedBot is not { } bot)
+                return false;
+            if (_specialSummonsBlocked.Generation == bot.FieldGeneration)
+                return _specialSummonsBlocked.Blocked;
+            try
+            {
+                var view = await BuildSearchViewAsync(bot);
+                using var engine = new PuzzleEngine(SearchHost.Cards, SearchHost.Scripts, 1);
+                using var host = engine.Load(view.Determinize(new Random(1)).ToLua(DuelHost.PuzzleFlags), out _);
+                bool blocked = host != null && !host.LuaCheck("assert(Duel.IsPlayerCanSpecialSummon(0))");
+                if (blocked)
+                    bot.LogNote("deck brain: the rules engine says we can't Special Summon (an earlier effect)");
+                _specialSummonsBlocked = (bot.FieldGeneration, blocked);
+                return blocked;
+            }
+            catch { return false; }
         }
 
         /// <summary>
@@ -179,6 +288,10 @@ namespace BotTest.Game.AI.Brains
             SearchView view;
             try { view = await BuildSearchViewAsync(bot); }
             catch { return; }
+            if (state == BotState.SelectChain && header.LastChainPlayer == 1)
+                try { await NoteTheirMonsterEffectAsync(view, header.CurrentTurn); }
+                catch { /* best effort */ }
+            ObserveEffects(bot, view, header.CurrentTurn, state);
             var (chainCard, chainTargets) = (0, (IReadOnlyList<int>?)null);
             try
             {

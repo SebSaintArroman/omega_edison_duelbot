@@ -53,7 +53,16 @@ namespace BotTest.Game.AI.Search
     /// at the decision: the card (official id), its effect (description, id*16+index; 0 = its only effect with an operation), its
     /// targets (official ids, looked up where they are now), the player who activated it (0 us), and a label for reports.
     /// </summary>
-    internal sealed record GhostLink(int Code, long Description, IReadOnlyList<int> Targets, int Player, string Label);
+    internal sealed record GhostLink(int Code, long Description, IReadOnlyList<int> Targets, int Player, string Label)
+    {
+        /// <summary>The real turn it resolved in and whose it was, for one of an earlier turn (EffectHistory); 0: this turn.</summary>
+        public int Turn { get; init; }
+        public int TurnPlayer { get; init; }
+        /// <summary>How sure it is that it happened: it's in that share of the lines.</summary>
+        public double Chance { get; init; } = 1;
+        /// <summary>Alternatives for one activation (PastEffect.Group): at most one per line.</summary>
+        public string? Group { get; init; }
+    }
 
     /// <summary>
     /// Everything the bot knows at a decision (only what Omega shows it, plus its own deck list and the deck read), and
@@ -180,6 +189,8 @@ namespace BotTest.Game.AI.Search
         public int MidTurnPlayer { get; set; }
         /// <summary>Effects that resolved earlier this turn, before the board was taken, to ghost-resolve onto a mid-turn start (point 4).</summary>
         public List<GhostLink> Ghosts { get; } = new();
+        /// <summary>Effects of the whole duel that may still be running, both players' (EffectHistory).</summary>
+        public List<PastEffect> History { get; } = new();
 
         /// <summary>A blank (inert) card dealt as our next draw, after the deck cards we know are on top.</summary>
         public bool BlankNextDraw { get; set; }
@@ -252,6 +263,7 @@ namespace BotTest.Game.AI.Search
                 MidTurnPhase = MidTurnPhase, MidTurnPlayer = MidTurnPlayer,
             };
             v.Ghosts.AddRange(Ghosts);
+            v.History.AddRange(History);
             v.Forbidden.AddRange(Forbidden);
             v.Allowed.AddRange(Allowed);
             v.EnemyKnownExtra.AddRange(EnemyKnownExtra);
@@ -419,8 +431,21 @@ namespace BotTest.Game.AI.Search
                 position.StartTurn = 1 + SkipTurns;
                 position.SkipTurns = 0;
                 position.TurnPlayerNormalSummonUsed = MidTurnPlayer == 0 ? NormalSummonUsed : EnemyNormalSummonUsed;
-                position.Ghosts.AddRange(Ghosts);
+                var rolls = new Dictionary<string, double>();
+                position.Ghosts.AddRange(Ghosts.Where(g =>
+                {
+                    if (g.Chance >= 1)
+                        return true;
+                    if (g.Group == null)
+                        return rng.NextDouble() < g.Chance;
+                    if (!rolls.TryGetValue(g.Group, out double left))
+                        left = rng.NextDouble();
+                    rolls[g.Group] = left - g.Chance;
+                    return left >= 0 && left < g.Chance;
+                }));
             }
+            position.RealTurn = RealTurn;
+            position.History.AddRange(History.Where(h => h.Chance >= 1 || rng.NextDouble() < h.Chance));
 
             var placed = new Dictionary<(int, int, int), int>();
             var links = new List<(int Index, ViewCard Card, int Controller)>();

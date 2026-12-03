@@ -117,6 +117,7 @@ namespace BotTest.Game.AI.Brains
             _planInfo = null;
             _theirTurnLine = null;
             _turnStart = null;
+            _effectHistory.Clear();
             _lastSeenOwnHand = null;
             _lastSeenTheirHand = -1;
         }

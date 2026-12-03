@@ -129,6 +129,8 @@ internal static class ReplayCheck
         var deckDef = MatchRunner.FindDeck("MasterDuel", deckName);
         var deckBrain = Tuning.BrainParams.FindBrain(deckDef.Factory()) as DeckBotBrain;
         using var scoring = ScoringTable.Use(deckDef.DeckId);
+        if (deckBrain != null)
+            deckBrain.LockHosts = dump.Checkpoints.SelectMany(c => c.View.History).Where(h => h is { Material: true, Player: 1 }).Select(h => h.HostCode).ToHashSet();
         Func<SearchBrain>? brains = deckBrain == null ? null
             : () => new SearchBrain(deckBrain, deckDef.DeckName, deckDef.Factory().DeckHash, true);
         // Built at the decision (the modified engine): the latest checkpoint whose board reaches the root, probed with a few lines each
@@ -238,6 +240,7 @@ internal static class ReplayCheck
                 OwnDeck = view.OwnDeck, OwnHand = view.OwnHand, OwnGrave = view.OwnGrave, OwnBanished = view.OwnBanished,
                 OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList(),
                 TheirStartLp = view.LifePoints[1], OurStartLp = view.LifePoints[0],
+                LockHosts = view.History.Where(h => h is { Material: true, Player: 1 }).Select(h => h.HostCode).ToHashSet(),
             };
             bool probing = iterations != lines;
             var settings = new SearchSettings(BudgetMs: ms > 0 && !probing ? ms : 0, Threads: 1, MaxIterations: ms > 0 && !probing ? int.MaxValue : iterations,

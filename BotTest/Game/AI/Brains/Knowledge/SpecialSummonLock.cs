@@ -42,6 +42,11 @@ namespace BotTest.Game.AI.Brains
             }
             await Check(field.EnemySide, theirs: true);
             await Check(field.OwnSide, theirs: false);
+            // A lock a monster was given as it was summoned isn't in its text: the rules engine, its material's script run again, says.
+            if (SpecialSummonLockedBy == null && await SpecialSummonsBlockedAsync())
+                SpecialSummonLockedBy = "an earlier effect";
+            if (!IsSearchTwin)
+                await UpdateLockHostsAsync();
         }
     }
 }

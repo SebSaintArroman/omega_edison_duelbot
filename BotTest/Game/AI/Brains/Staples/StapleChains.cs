@@ -176,6 +176,11 @@ namespace BotTest.Game.AI.Brains
                                       banishing: dPrisonOk && options.Any(card => card.IsCode(DimensionalPrison)),
                                       removalAvailable: options.Any(card => card.IsCode(DimensionalPrison, MirrorForce))) &&
                                   Rule(DeckRules.HoldForBiggerAttacker);
+                // A line that uses one anyway pays (recorded after the answer: RecordChainHoldsAsync).
+                _savedSingles.Clear();
+                if (holdSingle)
+                    foreach (var single in options.Where(card => card.IsCode(DimensionalPrison, CompulsoryEvacuationDevice) || card.IsCode(AttackNegateIds)))
+                        _savedSingles.Add(single.ID);
                 // Stardust and co. would just negate Mirror Force (D-Prison banishes, so it's unaffected).
                 bool mirrorOk = !options.Any(card => card.IsCode(MirrorForce)) ||
                                 await DestructionNegatedAsync(context, MirrorForce) == null;
@@ -262,6 +267,8 @@ namespace BotTest.Game.AI.Brains
         /// that hasn't attacked yet (e.g. let Kittytail's 200 through and D-Prison Airbellum, whose direct hit would
         /// discard a card from our hand). Life points matter little; cards do. Never holds if this attack is lethal.
         /// </summary>
+        private readonly List<int> _savedSingles = new();
+
         protected async Task<bool> HoldForBiggerAttackerAsync<T>(
             DecisionContext<T> context,
             List<DynamicCard> enemyMonsters,
@@ -292,6 +299,9 @@ namespace BotTest.Game.AI.Brains
                 int id = card.ID;
                 // How good the card is overall (its card correction included: Grand Mole's general bonus).
                 var (score, why) = await EffectEvaluator.ScoreOnFieldAsync(id, grave, ourBestBlocker);
+                // What it stops us doing isn't in its own effect score (a lock tied to it): a strong effect.
+                if (StopsOurSpecialSummons(id))
+                    (score, why) = (score + StrongEffectScore, $"{why} +{StrongEffectScore} (stops our Special Summons)");
                 if (banishing && await EffectEvaluator.ReturnsFromGraveyardAsync(id))
                     return (score + EffectEvaluator.BanishRecursionBonus, $"{why} +{EffectEvaluator.BanishRecursionBonus} (comes back from the GY: banish it)");
                 if (banishing && await EffectEvaluator.GraveyardEffectBanishAsync(id, grave) is (double gyBonus, string gyWhy))
@@ -353,7 +363,8 @@ namespace BotTest.Game.AI.Brains
             var saveContext = ruleContext with
             {
                 AttackAnswersScarce = scarce,
-                NonLethalDirectAttack = currentTarget.ID <= 0 && allAttacks < ruleContext.OwnLifePoints
+                // (The attack the answer is saved for doesn't land.)
+                NonLethalDirectAttack = currentTarget.ID <= 0 && allAttacks - stillToAttack.Max(card => card.Attack) < ruleContext.OwnLifePoints
             };
             bool saveForBigger = context.StateData is SelectChainData chainData &&
                 (chainData.SelectableCards ?? Array.Empty<DynamicCard>()).Any(card => card.ID > 0 &&

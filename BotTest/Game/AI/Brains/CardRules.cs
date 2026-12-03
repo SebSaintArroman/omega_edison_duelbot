@@ -17,7 +17,7 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Hand effect-score correction for Tytannial when it cannot be Tribute Summoned.")]
         private static readonly Tuned<double> TytannialHandPenalty = new(-8);
         [Tunable("General effect-score correction for Archlord Kristya.")]
-        private static readonly Tuned<double> KristyaBonus = new(5);
+        private static readonly Tuned<double> KristyaBonus = new(1.5); // user, 2026-12-03: 5 less the 3.5 of SpecialSummonLockValue
 
         internal static bool ReactiveTrapMayActivate(int cardId, bool ourTurn, DuelPhase phase, bool doomed, bool opponentAttacking) =>
             ourTurn || doomed || opponentAttacking ||

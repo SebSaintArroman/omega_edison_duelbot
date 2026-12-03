@@ -391,7 +391,7 @@ namespace BotTest.Game.AI.Brains
         /// read's chance. Their hand traps (Honest, Gorz) aren't counted here yet.
         /// </summary>
         public double WinChance(bool attacked, SideSummary? theirsAtEnd = null, SideSummary? oursAtEnd = null, bool? firstDirectHitLethal = null,
-            bool usedMonsterEffect = false)
+            bool usedMonsterEffect = false, bool summonedIntoTraps = false)
         {
             static double Not(double p) => 1 - Math.Clamp(p, 0, 1);
             // Every set card they had as the decision began counts, even one the line destroyed: they can chain it
@@ -399,7 +399,8 @@ namespace BotTest.Game.AI.Brains
             // (Book of Moon...) can.
             bool trapsOff = theirsAtEnd is { } th && oursAtEnd is { } ou && TrapsNegatedIn(ou, th);
             double mirror = trapsOff ? 0 : MirrorForceChance;
-            double torrential = trapsOff ? 0 : TorrentialChance;
+            // A summon made while traps still worked could meet Torrential, even with Jinzo out by the end.
+            double torrential = trapsOff && !summonedIntoTraps ? 0 : TorrentialChance;
             double other = trapsOff ? QuickPlayStopChance : OtherStopChance;
             double chance = (attacked ? Not(mirror) : 1) * Not(torrential) * Not(other);
             // Herald of Orange Light: a monster effect of ours on the way to the win could be negated.
@@ -445,7 +446,7 @@ namespace BotTest.Game.AI.Brains
         public double Evaluate(DuelHost host, double penalty = 0, (SideSummary Ours, SideSummary Theirs, bool Attacked)? ourTurnEnd = null,
             double winRisk = 0, int cardsSpent = 0, int length = 0, double center = 0, IReadOnlyList<int>? noClock = null, IReadOnlyCollection<int>? activatedThisTurn = null,
             IDictionary<string, double>? parts = null, IReadOnlyDictionary<string, double>? centerParts = null,
-            bool applyMain2BodyDiscount = true)
+            bool applyMain2BodyDiscount = true, bool summonedIntoTraps = false)
         {
             // The score breakdown (parts, card units): each term of the line's board difference by name, the position terms against the
             // decision's own (centerParts), so the parts add up to the line's difference from the position now (penalty aside: the caller
@@ -552,7 +553,7 @@ namespace BotTest.Game.AI.Brains
             {
                 bool usedMonsterEffect = host.TurnPlayer == 0 &&
                     host.ActivatedInTurn(0, host.Turn).Any(code => (SearchHost.Type(code) & 0x1) != 0);
-                double chance = WinChance(ourTurnEnd?.Attacked ?? true, theirs, ours, host.FirstDirectHitLethal, usedMonsterEffect);
+                double chance = WinChance(ourTurnEnd?.Attacked ?? true, theirs, ours, host.FirstDirectHitLethal, usedMonsterEffect, summonedIntoTraps);
                 // An actually sure win: the win chance alone decides ("the only cards in their hand that could
                 // matter" are Gorz, Battle Fader, Kalut, Honest and Herald of Orange Light, all in WinChance). It
                 // scores above every line still alive (1, past the alive ceiling), whatever it spent.
@@ -1110,14 +1111,14 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Torrential Tribute springing now (on our summon): what we'd lose, net of what they'd lose (their monsters and the trap
         /// itself), by its chance now (Floor: never below 0 unless we threaten lethal).</summary>
         public double TorrentialExposure(SideSummary ours, SideSummary theirs) =>
-            ChanceWith(TorrentialChance, UnknownSetsIn(theirs)) *
+            TrapsNegatedIn(ours, theirs) ? 0 : ChanceWith(TorrentialChance, UnknownSetsIn(theirs)) *
             Floor(ours.Monsters.Sum(m => MonsterLoss(m, 0)) - theirs.Monsters.Sum(m => MonsterLoss(m, 1)) - WipeTrapCost, ours, theirs);
 
         /// <summary>Mirror Force springing now (on our attack): our attack-position monsters net of the trap they spend, by its chance now.
         /// Floor: never below 0 (a cheap attacker just risks little) unless we threaten lethal.</summary>
         /// <param name="read">The line's own read so far (MirrorReadResidual per attack worth a Mirror Force their sets stayed down through).</param>
         public double MirrorExposure(SideSummary ours, SideSummary theirs, double read = 1) =>
-            ChanceWith(MirrorForceChance * read, UnknownSetsIn(theirs)) *
+            TrapsNegatedIn(ours, theirs) ? 0 : ChanceWith(MirrorForceChance * read, UnknownSetsIn(theirs)) *
             Floor(ours.Monsters.Where(m => m.FaceUp && m.AttackPosition).Sum(m => MonsterLoss(m, 0)) - WipeTrapCost, ours, theirs);
 
         /// <summary>Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential
@@ -1152,20 +1153,22 @@ namespace BotTest.Game.AI.Brains
         /// our best monster, at a quarter of a mass wipe's weight. Still worth tracking when Mirror Force and
         /// Torrential are gone, so lines don't tie.
         /// </summary>
-        public double SpotExposure(SideSummary ours, SideSummary theirs)
+        public double SpotExposure(SideSummary ours, SideSummary theirs, bool trapsOff = false)
         {
             // Not "how much can their removal take" but "how much do we still accomplish if they have it": what our
             // best monster is worth, times its share of our whole board's worth. One monster: all of it; two
             // equally good: half (the other one still does its job), so more good cards make this better, not
             // worse.
-            if (OtherStopChance <= 0 || ours.Monsters.Count == 0)
+            // Traps negated (Jinzo, Royal Decree): only the stoppers that aren't traps (Book of Moon...).
+            double stop = trapsOff || TrapsNegatedIn(ours, theirs) ? Math.Min(OtherStopChance, QuickPlayStopChance) : OtherStopChance;
+            if (stop <= 0 || ours.Monsters.Count == 0)
                 return 0;
             // The monsters we hold back in hand count too: their removal can't touch them, so baiting it with the
             // worse card (Gearframe attacking, Fortress kept) beats committing both.
             var worth = ours.Monsters.Select(m => MonsterLoss(m, 0)).ToList();
             double total = worth.Sum() + ReserveWorth(ours), best = worth.Max();
             // Net of the trap they spend.
-            return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(Math.Min(1, OtherStopChance), UnknownSetsIn(theirs)) * Floor(best * (best / total) - SingleTrapCost, ours, theirs);
+            return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(Math.Min(1, stop), UnknownSetsIn(theirs)) * Floor(best * (best / total) - SingleTrapCost, ours, theirs);
         }
 
         /// <summary> Icarus Attack now (against Blackwings): it destroys two cards, so with one card of ours on the
@@ -1175,7 +1178,7 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         public double IcarusExposure(SideSummary ours, SideSummary theirs)
         {
-            if (IcarusChance <= 0 || UnknownSetsIn(theirs) == 0)
+            if (IcarusChance <= 0 || UnknownSetsIn(theirs) == 0 || TrapsNegatedIn(ours, theirs))
                 return 0;
             bool tribute = theirs.Monsters.Any(m => !m.FaceUp || SearchHost.Cards.Get(m.Code) is { } r && ((long)r.Race & 0x200) != 0);
             if (!tribute)
@@ -1412,8 +1415,21 @@ namespace BotTest.Game.AI.Brains
             return UnknownCardWorth * (_unknownCards + UnknownSets) + risk * exposed * RiskDiscount;
         }
 
+        /// <summary>Their face-up monsters that stop our Special Summons as the decision is made (official ids).</summary>
+        public IReadOnlySet<int> LockHosts { get; init; } = new HashSet<int>();
+        [Tunable("A monster of theirs that stops our Special Summons, by its own effect (Archlord Kristya) or one tied to it (Relinquished through Djinn Releaser of Rituals): this much more on the field. User, 2026-12-03: 3.5.")]
+        public static readonly Tuned<double> SpecialSummonLockValue = new(3.5);
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> TextLocks = new();
+        /// <summary>Its own text stops its controller's opponent (or both players) Special Summoning.</summary>
+        internal static bool TextStopsSpecialSummons(int code) => TextLocks.GetOrAdd(code, id => SearchHost.Available &&
+            (SearchHost.Cards.Get(id) ?? SearchHost.Cards.Get(SearchHost.CanonicalId(id)))?.Text is { } text &&
+            (text.Contains("neither player can special summon", StringComparison.OrdinalIgnoreCase) || text.Contains("your opponent cannot special summon", StringComparison.OrdinalIgnoreCase)));
+
         private double Bonus(int code, CardPlace place, int side)
         {
+            if (side == 1 && place == CardPlace.Field && (TextStopsSpecialSummons(code) || LockHosts.Contains(SearchHost.CanonicalId(code) is > 0 and var id ? id : code)))
+                return SpecialSummonLockValue;
             if (side != 0 || _cardBonus == null)
                 return 0;
             try { return _cardBonus(code, place); }

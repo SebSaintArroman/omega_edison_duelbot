@@ -64,6 +64,16 @@ function Test-PageOpen($withinMs) {
         return [bool]$r.open
     } catch { return $null }
 }
+# Opens the page in its own window (Edge app mode: no tabs or address bar); a normal browser tab if Edge can't start.
+function Open-Page {
+    try {
+        Start-Process -FilePath 'msedge' -ArgumentList "--app=$pageUrl"
+        Log "opened $pageUrl in an Edge app window"
+    } catch {
+        Start-Process $pageUrl
+        Log "Edge didn't start ($($_.Exception.Message)): opened $pageUrl in the browser"
+    }
+}
 
 try {
     Log '--- launch'
@@ -141,8 +151,7 @@ try {
             Log "a page is already open; reload request failed: $($_.Exception.Message)"
         }
     } else {
-        Start-Process $pageUrl
-        Log "opened $pageUrl"
+        Open-Page
     }
 
     # 5. Maximize the Omega window we started (after the bot and page, so they aren't held up by Omega loading).

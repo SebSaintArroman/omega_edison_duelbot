@@ -50,7 +50,7 @@ The launcher executes the following sequence:
 2. Checks if an earlier instance of `BotTest` is running. If so, terminates it to ensure the latest build is loaded.
 3. Launches `BotTest\bin\Release\net9.0\win-x64\BotTest.exe` in its own console window.
 4. Probes `http://localhost:58966/api/state` until the bot server answers.
-5. Opens the **AI Room** web interface in your default browser (`http://localhost:58966`).
+5. Opens the **AI Room** web interface in its own Edge app window, or a browser tab if Edge is missing (`http://localhost:58966`).
 
 ### Playing in Omega:
 1. In the AI Room browser page, select the bot's deck (e.g., *Miracle Vayu*, *Machina Control*, or *Random*).

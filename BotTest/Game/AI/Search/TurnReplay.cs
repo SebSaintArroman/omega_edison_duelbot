@@ -801,10 +801,14 @@ namespace BotTest.Game.AI.Search
             v.ActivatedThisTurn.AddRange(root.ActivatedThisTurn);
             v.LylaEffectUsed = root.LylaEffectUsed;
             v.Ghosts.Clear();
+            // Earlier turns' first (their order), then this turn's: theirs as far as their cards' moves show them, and ours.
+            v.Ghosts.AddRange(board.History.Where(h => !h.Material).OrderBy(h => h.Turn)
+                .Select(h => new GhostLink(h.Code, h.Description, h.Targets, h.Player, h.Label)
+                    { Turn = h.Turn < realTurn ? h.Turn : 0, TurnPlayer = h.TurnPlayer, Chance = h.Chance, Group = h.Group }));
             v.Ghosts.AddRange(GhostLinks(turn, from));
             // The once-per-turn effects our answers used this turn, on our cards still on the field: spent (the view's mask can lag, as the
             // Normal Summon flag: 2026-12-01, Gearframe's union effect offered again in Main Phase 2).
-            foreach (var ghost in v.Ghosts.Where(g => g.Player == 0 && g.Description >= 16))
+            foreach (var ghost in v.Ghosts.Where(g => g.Player == 0 && g.Turn == 0 && g.Description >= 16))
                 foreach (var side in new[] { v.OwnMonsters, v.OwnSpells })
                 {
                     int slot = side.FindIndex(c => c.Code > 0 && Canon(c.Code) == ghost.Code);

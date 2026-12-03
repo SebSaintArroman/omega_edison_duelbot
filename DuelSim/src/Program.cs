@@ -441,7 +441,9 @@ public static class Program
                     TraceRoot: args.Contains("--trace") ? Option2(args, "--trace", "") : null, TraceLines: int.Parse(Option2(args, "--trace-lines", args.Contains("--trace") ? "3" : "0")),
                     // --focus KEY[,KEY] --focus-lines N: send lines to these root moves first, as the live stopping loop does for moves short of lines.
                     FocusRoots: args.Contains("--focus") ? Option2(args, "--focus", "").Split(',') : null,
-                    FocusLines: int.Parse(Option2(args, "--focus-lines", "200")));
+                    FocusLines: int.Parse(Option2(args, "--focus-lines", "200")),
+                    // --explore X: how much the search tries less-visited answers.
+                    Exploration: double.Parse(Option2(args, "--explore", "0.5"), System.Globalization.CultureInfo.InvariantCulture));
                 // The deck brain's own goals and card values, as in a real search.
                 var benchDef = MatchRunner.FindDeck("MasterDuel", benchDeck);
                 var deckBrain = Tuning.BrainParams.FindBrain(benchDef.Factory()) as DeckBotBrain;
@@ -468,10 +470,12 @@ public static class Program
                         // As live (DeadTimeSearch): damage dealt / taken counts from the life points at the decision.
                         TheirStartLp = view.LifePoints[1],
                         OurStartLp = view.LifePoints[0],
+                        LockHosts = view.History.Where(h => h is { Material: true, Player: 1 }).Select(h => h.HostCode).ToHashSet(),
                         UnknownSets = view.EnemySpells.Count(c => c.Code <= 0),
                         // Their unknown set cards' trap odds (live: the deck read's): --mirror P --torrential P --other-stop P --icarus P.
                         MirrorForceChance = double.Parse(Option2(args, "--mirror", "0"), System.Globalization.CultureInfo.InvariantCulture),
                         TorrentialChance = double.Parse(Option2(args, "--torrential", "0"), System.Globalization.CultureInfo.InvariantCulture),
+                        QuickPlayStopChance = double.Parse(Option2(args, "--quick-stop", "0"), System.Globalization.CultureInfo.InvariantCulture),
                         OtherStopChance = double.Parse(Option2(args, "--other-stop", "0"), System.Globalization.CultureInfo.InvariantCulture),
                         IcarusChance = double.Parse(Option2(args, "--icarus", "0"), System.Globalization.CultureInfo.InvariantCulture)
                     };

@@ -216,6 +216,7 @@ namespace BotTest.Game.AI.Search
             public List<int> EnemyDeckRest { get; set; } = new();
             public int EnemyLikelySetDefense { get; set; } = -1;
             public bool EnemyHonestSuspected { get; set; }
+            public List<PastEffect> History { get; set; } = new();
 
             public static ViewDto Of(SearchView v) => new()
             {
@@ -239,6 +240,7 @@ namespace BotTest.Game.AI.Search
                 SkipTurns = v.SkipTurns, BlankNextDraw = v.BlankNextDraw, EnemyKnownExtra = v.EnemyKnownExtra.ToList(), EnemyDeckTop = v.EnemyDeckTop.ToList(), EnemyDeckKnown = v.EnemyDeckKnown.ToList(), EnemyDeckRest = v.EnemyDeckRest.ToList(),
                 EnemyLikelySetDefense = v.EnemyLikelySetDefense, EnemyHonestSuspected = v.EnemyHonestSuspected,
                 TheirWabokuThisTurn = v.TheirWabokuThisTurn, NoAttackAfterWaboku = v.NoAttackAfterWaboku,
+                History = v.History.ToList(),
             };
 
             public SearchView ToView()
@@ -274,6 +276,7 @@ namespace BotTest.Game.AI.Search
                 foreach (var kv in ArrivedThisTurn) v.ArrivedThisTurn[kv.Key] = kv.Value;
                 foreach (var kv in EnemyArrivedThisTurn) v.EnemyArrivedThisTurn[kv.Key] = kv.Value;
                 v.EnemyKnownExtra.AddRange(EnemyKnownExtra); v.EnemyDeckTop.AddRange(EnemyDeckTop); v.EnemyDeckKnown.AddRange(EnemyDeckKnown); v.EnemyDeckRest.AddRange(EnemyDeckRest);
+                v.History.AddRange(History);
                 return v;
             }
         }

@@ -655,7 +655,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary> Round-robin 51b: the search prefers another move by more than the margin but isn't yet
-        /// confident. The caller searches on (the same tree) in ExtraThinkStepMs steps, up to MaxExtraThinkMs more.
+        /// confident. The caller searches on (the same tree): ThinkUntilSureAsync.
         /// </summary>
         private bool Unsure(SearchOutcome outcome, string brainKey, IReadOnlySet<string> legal)
         {
@@ -727,12 +727,6 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Lines the best move needs at the start of a decision (both moves of a replacement need them); tapers to TaperFloorLines with time.", Section = "Search")]
         public static int DefaultMinPlayLines { get; set; } =
             int.TryParse(Environment.GetEnvironmentVariable("DUELBOT_MIN_PLAY_LINES"), out int minLines) && minLines > 0 ? minLines : 200;
-
-        /// <summary>Extra thinking per step when the search is unsure, and the most added to one decision (ms).</summary>
-        [Tunable("Extra thinking per step when the search is unsure, and the most added to one decision (ms).", Section = "Search")]
-        public int ExtraThinkStepMs { get; set; } = 2000;
-        [Tunable("", Section = "Search")]
-        public int MaxExtraThinkMs { get; set; } = 6000;
 
         /// <summary>The search, then more of it while it's unsure (see Unsure).</summary>
         private async Task<SearchOutcome?> SearchUntilSureAsync(DuelBotWrapper bot, BotState rootState, string brainKey, IReadOnlyList<string> offered,
@@ -1571,6 +1565,7 @@ namespace BotTest.Game.AI.Brains
             view.EnemyKnownHand.AddRange(KnownEnemyHand().Take(view.EnemyHandCount));
             FillArrivedThisTurn(view);
             FlagMissingCards(bot, view);
+            view.History.AddRange(_effectHistory.Entries);
             return view;
         }
     }

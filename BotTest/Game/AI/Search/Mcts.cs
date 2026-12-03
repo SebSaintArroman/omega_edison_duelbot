@@ -1549,8 +1549,45 @@ namespace BotTest.Game.AI.Search
                 return host.Summary(0, excludeForeign: true);
             }
             // Single-card removal and Icarus Attack: at our summons, our attacks and as our turn ends (they can use them any time).
+            // Every point of our turn the exposures were read at, to read them again without the monsters our End Phase
+            // destroys (Returner's Jinzo): a trap taking one of those costs us nothing.
+            var exposed = new List<(char Kind, SideSummary Ours, SideSummary Owned, SideSummary Theirs, double Read)>();
+            (int[] Monsters, int[] Hand)? beforeEndPhase = null;
+            bool summonedIntoTraps = false; // we summoned while their traps still worked (WinChance)
+            // At our last Main / Battle Phase choice: End Phase effects may resolve before any End Phase prompt.
+            void NoteBeforeEndPhase(Prompt p)
+            {
+                if (host.Turn == SearchTurn && p.Player == 0 && p.Data is (IdleCmdData or BattleCmdData))
+                {
+                    var o = host.Summary(0);
+                    beforeEndPhase = (o.Monsters.Select(m => m.Code).ToArray(), o.HandCodes.ToArray());
+                }
+            }
+            // Our monsters our own End Phase took, not back in our hand (codes, one per copy).
+            List<int> EndPhaseLosses(SideSummary after)
+            {
+                var gone = new List<int>();
+                if (beforeEndPhase is not { } before)
+                    return gone;
+                gone.AddRange(before.Monsters);
+                foreach (var m in after.Monsters)
+                    gone.Remove(m.Code);
+                var hand = after.HandCodes.ToList();
+                foreach (int code in before.Hand)
+                    hand.Remove(code);
+                foreach (int code in hand)
+                    gone.Remove(code);
+                return gone;
+            }
+            static SideSummary Without(SideSummary side, List<int> codes)
+            {
+                var left = codes.ToList();
+                var monsters = side.Monsters.Where(m => !left.Remove(m.Code)).ToList();
+                return monsters.Count == side.Monsters.Count ? side : side with { Monsters = monsters };
+            }
             void NoteLesser(SideSummary o, SideSummary t)
             {
+                exposed.Add(('L', o, Own(o), t, 1));
                 peakSpot = Math.Max(peakSpot, _evaluator.SpotExposure(o, t));
                 peakIcarus = Math.Max(peakIcarus, _evaluator.IcarusExposure(o, t));
                 var own = Own(o);
@@ -1578,6 +1615,7 @@ namespace BotTest.Game.AI.Search
                 if (!rootReached || host.Turn != SearchTurn)
                     return;
                 var (o, t) = (host.Summary(0), host.Summary(1));
+                exposed.Add(('M', o, Own(o), t, mirrorRead));
                 peakMirror = Math.Max(peakMirror, _evaluator.MirrorExposure(o, t, mirrorRead));
                 ownMirror = Math.Max(ownMirror, _evaluator.MirrorExposure(Own(o), t, mirrorRead));
                 NoteLesser(o, t);
@@ -1606,6 +1644,9 @@ namespace BotTest.Game.AI.Search
                 if (ourMonsters >= 0 && now > ourMonsters)
                 {
                     var (o, t) = (host.Summary(0), host.Summary(1));
+                    exposed.Add(('T', o, Own(o), t, 1));
+                    if (host.Turn == SearchTurn && !BoardEvaluator.TrapsNegatedIn(o, t))
+                        summonedIntoTraps = true;
                     peakTorrential = Math.Max(peakTorrential, _evaluator.TorrentialExposure(o, t));
                     ownTorrential = Math.Max(ownTorrential, _evaluator.TorrentialExposure(Own(o), t));
                     NoteLesser(o, t);
@@ -1654,6 +1695,8 @@ namespace BotTest.Game.AI.Search
                         lastTracedStrategicState = strategicState;
                     }
                     progress.Record(host.Turn, host.Phase, prompt, prompts);
+                    if (rootReached)
+                        NoteBeforeEndPhase(prompt);
                     if (_view.FirstTurnOfDuel && host.Turn == SearchTurn && host.TurnPlayer == 0 &&
                         prompt.Player == 0 && prompt.Data is IdleCmdData opening && !host.SearchNormalSummonOrSetUsed)
                     {
@@ -2366,6 +2409,29 @@ namespace BotTest.Game.AI.Search
             // Monsters of theirs we controlled during the turn, all gone back (or gone) as it ended: borrowed, not ours to lose (C1).
             if (sawForeign && turnEnd is { } ended && ended.Ours.Foreign == 0)
                 (peakTorrential, peakMirror, peakSpot, peakIcarus) = (ownTorrential, ownMirror, ownSpot, ownIcarus);
+            // Monsters our End Phase destroyed: the same peaks, without them.
+            if (turnEnd is { } over && EndPhaseLosses(over.Ours) is { Count: > 0 } doomed)
+            {
+                trace?.Add($"  (destroyed in our End Phase, not counted in the trap exposures: {string.Join(", ", doomed.Select(OmegaBotWrapper.Logging.CardNames.GetWithId))})");
+                bool owned = sawForeign && over.Ours.Foreign == 0;
+                peakTorrential = peakMirror = peakSpot = peakIcarus = double.NegativeInfinity;
+                foreach (var e in exposed)
+                {
+                    // Traps are off by the board as it was (a doomed Jinzo still negates them).
+                    var real = owned ? e.Owned : e.Ours;
+                    var side = Without(real, doomed);
+                    bool off = BoardEvaluator.TrapsNegatedIn(e.Ours, e.Theirs);
+                    if (e.Kind == 'T')
+                        peakTorrential = Math.Max(peakTorrential, off ? 0 : _evaluator.TorrentialExposure(side, e.Theirs));
+                    else if (e.Kind == 'M')
+                        peakMirror = Math.Max(peakMirror, off ? 0 : _evaluator.MirrorExposure(side, e.Theirs, e.Read));
+                    else
+                    {
+                        peakSpot = Math.Max(peakSpot, _evaluator.SpotExposure(side, e.Theirs, off));
+                        peakIcarus = Math.Max(peakIcarus, off ? 0 : _evaluator.IcarusExposure(side, e.Theirs));
+                    }
+                }
+            }
             static double Peak(double p) => double.IsNegativeInfinity(p) ? 0 : p;
             (peakTorrential, peakMirror, peakSpot, peakIcarus) = (Peak(peakTorrential), Peak(peakMirror), Peak(peakSpot), Peak(peakIcarus));
             // How much each exposure is feared in this strategic state (StateTuning; Desperate: none). The sitting
@@ -2474,7 +2540,7 @@ namespace BotTest.Game.AI.Search
             double value = _evaluator.Evaluate(host, penalty - advantage + exposure * _evaluator.RiskDiscount - drawBonus, turnEnd,
                 winRisk: Math.Max(0, exposure), cardsSpent: ourCardsAtRoot >= 0 ? Math.Max(0, ourCardsAtRoot - OurCards()) : 0, length: prompts,
                 center: start.Center, noClock: main2Codes, activatedThisTurn: activatedInTurn,
-                parts: parts, centerParts: start.Parts, applyMain2BodyDiscount: applyMain2BodyDiscount);
+                parts: parts, centerParts: start.Parts, applyMain2BodyDiscount: applyMain2BodyDiscount, summonedIntoTraps: summonedIntoTraps);
             bool lostRollout = host.Result is { Winner: 1 };
             if (rootKey != null)
             {
