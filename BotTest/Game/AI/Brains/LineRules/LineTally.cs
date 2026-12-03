@@ -215,6 +215,73 @@ namespace BotTest.Game.AI.Brains
             return Charge("Trap fired with nothing to answer", LineRules.EarlyTrapCost);
         }
 
+        // Our backrow removal before this turn's big play (LineRules.RemovalBeforeBigPlayBonus): an effect of ours cleared a spell/trap of
+        // theirs with no summon before it but the one whose effect it was; the summons so far that didn't clear one; the bonus was given.
+        private bool _removalFirst, _bigPlayPaid;
+        private readonly List<int> _summonsBefore = new();
+        private int _playEventsSeen;
+        // Their unknown sets as our first summon that cleared none of them was made: a later clear by another card doesn't make our play any
+        // safer (it should have come first). -1: no such summon yet. And their unknown sets when last counted.
+        private int _setsAtPlay = -1, _setsSeen;
+
+        /// <summary>Their unknown sets our play was made into, when a later clear has left fewer; else -1 (count what's there).</summary>
+        public int FearedSets => _setsAtPlay;
+
+        /// <summary>What decides whether the bonus is still to come: lines that differ in it are different positions.</summary>
+        public string RemovalState => (_setsAtPlay >= 0 ? "into" + _setsAtPlay : "") + (_removalFirst ? "removed" : _summonsBefore.Count == 0 ? "" :
+            _summonsBefore.Distinct().Count() == 1 ? "summoned" + _summonsBefore[0] : "started");
+
+        /// <summary>A big play when it arrives face-up: an Extra Deck monster, a Threat-tagged card, a Special Summon lock, or this much ATK.</summary>
+        internal static bool IsBigPlay(int code, int attack, int strongAttack) => code > 0 &&
+            (attack >= strongAttack || (SearchHost.Type(code) & (int)(CardType.Synchro | CardType.Fusion)) != 0 ||
+             CardRuleRegistry.AnyCardWithTag(new[] { Canonical(code) }, TagRules.Tag.Threat) || BoardEvaluator.TextStopsSpecialSummons(code));
+
+        /// <summary>An effect of this card cleared a spell/trap of theirs: whether no other summon came before it. Its own summon is then no longer counted.</summary>
+        internal static bool ClearsFirst(List<int> summonsBefore, int source)
+        {
+            int canonical = Canonical(source);
+            bool first = summonsBefore.All(c => Canonical(c) == canonical);
+            summonsBefore.RemoveAll(c => Canonical(c) == canonical);
+            return first;
+        }
+
+        /// <summary>Our summons and backrow clears of this turn since the last look: a big play after a clear that came first earns the bonus.</summary>
+        public double OnPlayEvents(IReadOnlyList<(int Turn, bool Summon, int Code, int Cleared)> events, int turn, int setsNow, Func<SideSummary> ours, int strongAttack, Action<string>? note)
+        {
+            double cost = 0;
+            for (; _playEventsSeen < events.Count; _playEventsSeen++)
+            {
+                var (eventTurn, summon, code, cleared) = events[_playEventsSeen];
+                if (eventTurn != turn || _turnOver)
+                    continue;
+                if (!summon)
+                {
+                    bool unknown = cleared == SearchView.InertCard;
+                    if (unknown)
+                        _setsSeen--;
+                    bool ownEffect = _summonsBefore.Any(c => Canonical(c) == Canonical(code));
+                    _removalFirst |= ClearsFirst(_summonsBefore, code);
+                    if (_summonsBefore.Count == 0)
+                        _setsAtPlay = -1;
+                    // The summoned monster's own effect (Black Rose Dragon): its clear counts; any other one came too late.
+                    else if (ownEffect && unknown && _setsAtPlay > 0)
+                        _setsAtPlay--;
+                    continue;
+                }
+                _summonsBefore.Add(code);
+                if (_setsAtPlay < 0)
+                    _setsAtPlay = _setsSeen;
+                if (!_removalFirst || _bigPlayPaid ||
+                    !IsBigPlay(code, ours().Monsters.Where(m => m.FaceUp && m.Code == code).Select(m => m.Attack).DefaultIfEmpty(0).Max(), strongAttack))
+                    continue;
+                _bigPlayPaid = true;
+                note?.Invoke($"  (their backrow cleared before the big play: +{LineRules.RemovalBeforeBigPlayBonus:0.#})");
+                cost += Charge("Backrow removal before the big play", -LineRules.RemovalBeforeBigPlayBonus);
+            }
+            _setsSeen = setsNow;
+            return cost;
+        }
+
         private int _sets, _equips;
         private bool _battle, _lyla, _fusion, _turnOver, _battleInLine, _attackedInLine;
         private readonly bool _noBattlePossible;
@@ -230,11 +297,18 @@ namespace BotTest.Game.AI.Brains
             _battle = record.BattleEntered || battleAlreadyEntered;
             _idleSummons = record.IdleSummons.Select(Canonical).ToList();
             _noBattlePossible = noBattlePossible;
+            _removalFirst = record.RemovalFirst;
+            _summonsBefore.AddRange(record.SummonsBefore);
+            _bigPlayPaid = record.BigPlayAfterRemoval;
             Start = record.HoldCosts;
+            StartBonus = record.BigPlayAfterRemoval ? LineRules.RemovalBeforeBigPlayBonus : 0;
         }
 
         /// <summary>The cost the line starts with: the holds our real turn already broke.</summary>
         public double Start { get; }
+
+        /// <summary>The removal-before-big-play bonus our real turn already earned.</summary>
+        public double StartBonus { get; }
 
         private static int Canonical(int id) => SearchHost.Available && SearchHost.CanonicalId(id) is > 0 and var official ? official : id;
         internal static bool Is(int code, int[] ids) => code > 0 && (ids.Contains(code) || ids.Contains(Canonical(code)));
@@ -431,7 +505,13 @@ namespace BotTest.Game.AI.Brains
         private int _dustshootsAtRoot = -1;
 
         /// <summary>The line reached the decision being searched: what the line-end rules count from (our Trap Dustshoots gone so far).</summary>
-        public void AtRoot(SideSummary ours) => _dustshootsAtRoot = ours.GraveCodes.Count(code => Is(code, TrapDustshoot));
+        public void AtRoot(SideSummary ours, int playEvents, int theirSets)
+        {
+            _dustshootsAtRoot = ours.GraveCodes.Count(code => Is(code, TrapDustshoot));
+            _playEventsSeen = playEvents;
+            _setsSeen = theirSets;
+            _setsAtPlay = _summonsBefore.Count > 0 ? theirSets : -1;
+        }
 
         /// <summary>
         /// The rules counted when the line ends. Returns the cost they add (a bonus is negative):

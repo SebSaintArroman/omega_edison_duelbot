@@ -212,8 +212,8 @@ namespace BotTest.Game.AI.Brains
         {
             if (_tuned)
                 return;
-            _tuned = true;
             Tuning.ApplyTo(this, _sharedDefaults);
+            _tuned = true; // only once every number is in: a failed load never counts as loaded
             if (!IsSearchTwin && TuningProfile.Current is { IsTable: true } table)
                 bot.LogNote($"scoring: {table.Name}");
             else if (!IsSearchTwin && Tuning.FilePath != null)

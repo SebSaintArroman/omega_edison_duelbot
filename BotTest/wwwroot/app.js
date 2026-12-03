@@ -1,6 +1,7 @@
 const deckSelect = document.getElementById("deckSelect");
 const startButton = document.getElementById("startButton");
 const clearLogsButton = document.getElementById("clearLogsButton");
+const thinkSeconds = document.getElementById("thinkSeconds");
 const statusBadge = document.getElementById("statusBadge");
 const statusDetail = document.getElementById("statusDetail");
 const deckCarousel = document.getElementById("deckCarousel");
@@ -45,6 +46,7 @@ let selectedDeckId = "";
 let isSelectionDirty = false;
 let previewHideTimeout = null;
 let terminalLast = 0;
+let thinkSecondsSaving = false;
 let autoEnabled = true; // auto-start: the bot fills waiting Omega bot slots by itself
 
 function storageGet(key) {
@@ -163,6 +165,11 @@ function updateState(state) {
   startButton.textContent = autoEnabled ? "Pause auto-start" : "Resume auto-start";
   startButton.className = autoEnabled ? "button button-secondary" : "button button-primary";
   deckSelect.disabled = state.isBusy;
+  // Not while it's being typed in.
+  if (state.thinkSeconds && (document.activeElement !== thinkSeconds || !thinkSeconds.value) && !thinkSecondsSaving) {
+    thinkSeconds.max = state.maxThinkSeconds;
+    thinkSeconds.value = state.thinkSeconds;
+  }
 }
 
 // ---------------------------------------------------------------- terminal
@@ -1152,6 +1159,23 @@ deckSelect.addEventListener("change", () => {
   saveSelection().catch(showError);
 });
 startButton.addEventListener("click", () => postAction(`/api/duel/auto?enabled=${!autoEnabled}`).catch(showError));
+thinkSeconds.addEventListener("change", async () => {
+  const seconds = Math.round(Number(thinkSeconds.value));
+  if (seconds < 1 || !Number.isFinite(seconds)) {
+    refreshState().catch(showError);
+    return;
+  }
+  const clamped = Math.min(seconds, Number(thinkSeconds.max));
+  thinkSeconds.value = clamped;
+  thinkSecondsSaving = true;
+  try {
+    await fetchJson(`/api/think-time?seconds=${clamped}`, { method: "POST" });
+  } catch (error) {
+    showError(error);
+  } finally {
+    thinkSecondsSaving = false;
+  }
+});
 clearLogsButton.addEventListener("click", () => {
   postAction("/api/logs/clear")
     .then(resetTerminal)

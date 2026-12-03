@@ -484,7 +484,7 @@ namespace OmegaBotWrapper.Logging
             }
         }
 
-        private void Write(string text, object record)
+        private void Write(string text, object? record)
         {
             lock (_sync)
                 WriteUnlocked(text, record);

@@ -1123,8 +1123,8 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential
         /// count.</summary>
-        [Tunable("Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential count (user, 2026-11-15: \"~25%\").")]
-        public static readonly Tuned<double> LesserExposureWeight = new(0.25);
+        [Tunable("Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential count (user, 2026-12-03: 40%, was 25%).")]
+        public static readonly Tuned<double> LesserExposureWeight = new(0.4);
 
         /// <summary>The chance one of their unknown set cards is Icarus Attack (Blackwing lists).</summary>
         public double IcarusChance { get; init; }
@@ -1150,7 +1150,7 @@ namespace BotTest.Game.AI.Brains
                      : SetCardWorth(s.Code) + (IsKnownTrap(s.Code) ? 0 : Bonus(s.Code, CardPlace.Set, 0));
 
         /// <summary> Single-card removal now (D-Prison, Bottomless, Raigeki Break, Compulsory...: OtherStopChance):
-        /// our best monster, at a quarter of a mass wipe's weight. Still worth tracking when Mirror Force and
+        /// our best monster, at LesserExposureWeight of a mass wipe's weight. Still worth tracking when Mirror Force and
         /// Torrential are gone, so lines don't tie.
         /// </summary>
         public double SpotExposure(SideSummary ours, SideSummary theirs, bool trapsOff = false)
@@ -1171,10 +1171,31 @@ namespace BotTest.Game.AI.Brains
             return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(Math.Min(1, stop), UnknownSetsIn(theirs)) * Floor(best * (best / total) - SingleTrapCost, ours, theirs);
         }
 
+        /// <summary>The chances now that a wipe trap (Mirror Force, Torrential) or a single-card stopper among their set cards stops an attack
+        /// of ours. <paramref name="read"/>: the line's Mirror Force read. The fears: per strategic state.</summary>
+        public (double Wipe, double Single) AttackStopChances(int setsNow, bool trapsOff, double read, double mirrorFear, double torrentialFear, double singleFear)
+        {
+            double mirror = trapsOff ? 0 : ChanceWith(MirrorForceChance * read, setsNow) * mirrorFear;
+            double torrential = trapsOff ? 0 : ChanceWith(TorrentialChance, setsNow) * torrentialFear;
+            double stop = trapsOff ? Math.Min(OtherStopChance, QuickPlayStopChance) : OtherStopChance;
+            return (1 - (1 - Math.Min(1, mirror)) * (1 - Math.Min(1, torrential)), Math.Min(1, ChanceWith(Math.Min(1, stop), setsNow) * singleFear));
+        }
+
+        /// <summary>What an attack won us, from the boards before and after it (card units): their monsters gone, the monsters it brought us
+        /// (Goyo Guardian's), the damage.</summary>
+        public double AttackGain(SideSummary oursBefore, SideSummary theirsBefore, SideSummary oursAfter, SideSummary theirsAfter)
+        {
+            var theirsLeft = theirsAfter.Monsters.Select(m => m.Code).ToList();
+            var oursHad = oursBefore.Monsters.Select(m => m.Code).ToList();
+            return theirsBefore.Monsters.Where(m => !theirsLeft.Remove(m.Code)).Sum(m => MonsterLoss(m, 1)) +
+                   oursAfter.Monsters.Where(m => !oursHad.Remove(m.Code)).Sum(m => MonsterLoss(m, 0)) +
+                   DamageBonusPer1000 * Math.Max(0, theirsBefore.LifePoints - theirsAfter.LifePoints) / 1000.0;
+        }
+
         /// <summary> Icarus Attack now (against Blackwings): it destroys two cards, so with one card of ours on the
         /// field it costs them more than it takes (0); from a second card on, our two most valuable cards. Only
         /// while they have a Winged Beast (a face-down monster may be one) to tribute and a set card it could be.
-        /// At a quarter of a mass wipe's weight.
+        /// At LesserExposureWeight of a mass wipe's weight.
         /// </summary>
         public double IcarusExposure(SideSummary ours, SideSummary theirs)
         {

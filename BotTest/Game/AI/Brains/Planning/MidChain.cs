@@ -737,7 +737,7 @@ namespace BotTest.Game.AI.Brains
             {
                 outcome = await ThinkUntilSureAsync(bot, async budgetOrNull =>
                 {
-                    int budget = budgetOrNull ?? SearchBudgetMs;
+                    int budget = budgetOrNull ?? WithinThinkLimit(SearchBudgetMs);
                     var settings = new SearchSettings(BudgetMs: budget, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                         FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
                     var search = new Mcts(view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), holds)

@@ -428,6 +428,10 @@ internal static class MidTurnSelfTest
         graveUse.Observe(plague0, 7, 1, null, Array.Empty<int>(), 4);
         graveUse.Observe(plague1, 7, 1, null, Array.Empty<int>(), 4);
         check("effect history: an effect from their graveyard noted (Plaguespreader)", graveUse.Entries.Any(e => e.Code == Plague), All(graveUse) + " | " + string.Join(", ", BotTest.Game.AI.Search.EffectHistory.Effects(Plague)));
+        var onlySent = new BotTest.Game.AI.Search.EffectHistory();
+        onlySent.Observe(plague1, 7, 1, null, Array.Empty<int>(), 4);
+        onlySent.Observe(plague0, 7, 1, null, Array.Empty<int>(), 4);
+        check("effect history: Plaguespreader only sent to the graveyard isn't a use", onlySent.Entries.Count == 0, All(onlySent));
         var several = new BotTest.Game.AI.Search.EffectHistory();
         var two = Board(false);
         two.EnemyMonsters.Add(Card(Gale, 2, 0x1));

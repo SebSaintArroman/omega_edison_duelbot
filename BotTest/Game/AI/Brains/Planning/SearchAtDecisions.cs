@@ -525,7 +525,7 @@ namespace BotTest.Game.AI.Brains
             _turnStartTurn = turn;
             long warmMs = _turnStartWarm.Turn == turn ? _turnStartWarm.Ms : 0;
             int extra = (int)Math.Max(0, TurnStartMs - warmMs);
-            bot.LogNote($"search: first decision of the turn, thinking {(SearchBudgetMs + extra) / 1000.0:0.#} s");
+            bot.LogNote($"search: first decision of the turn, thinking {WithinThinkLimit(SearchBudgetMs + extra) / 1000.0:0.#} s");
             return extra;
         }
 
@@ -807,6 +807,12 @@ namespace BotTest.Game.AI.Brains
             IReadOnlySet<string> legal, BotState rootState)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The time limit: the table's, or the AI Room's when lower. The least thinking time never exceeds it.
+            int maxMs = MaxThinkMs;
+            bool lowered = ThinkLimitOverrideMs is int roomMs && roomMs < maxMs;
+            if (lowered)
+                maxMs = ThinkLimitOverrideMs ?? maxMs;
+            int floorMs = Math.Min(MinThinkMs, maxMs);
             MinPlayLines = StartLines;
             _noProgressRuns = 0;
             _clearedThisRun = false;
@@ -864,11 +870,11 @@ namespace BotTest.Game.AI.Brains
                 // move isn't replaced on the average of its early, unconverged follow-ups.
                 int replacedNeed = replaced == null || ScoreBacked(replaced) ? 0 : Math.Min(top.Visits, ReplacedMatchLines);
                 bool hasEvidence = Met(top) && (replaced == null || Met(replaced) && replaced.Visits >= replacedNeed) && unscreened.Count == 0 && challengers.All(Met);
-                bool enough = elapsed >= MinThinkMs && hasEvidence;
+                bool enough = elapsed >= floorMs && hasEvidence;
                 // The time limit.
-                if (!enough && elapsed >= MaxThinkMs)
+                if (!enough && elapsed >= maxMs)
                 {
-                    bot.LogNote($"search: !!! TIME LIMIT ({MaxThinkMs / 1000} s) - deciding on what it has, NOT sure !!! {outcome.TreeVisits} lines in the tree; " +
+                    bot.LogNote($"search: !!! TIME LIMIT ({maxMs / 1000} s) - deciding on what it has, NOT sure !!! {outcome.TreeVisits} lines in the tree; " +
                                 $"needed {need} lines on the best move and on the brain's, and {ScreenLines} on every move");
                     foreach (var s in outcome.Root.Where(s => legal.Contains(s.Key)).OrderByDescending(s => s.Mean))
                         bot.LogNote($"search: !!! {s.Label}: score {BoardEvaluator.CuPm(s.Mean, s.StdErr)} over {s.Visits} lines" +
@@ -889,18 +895,18 @@ namespace BotTest.Game.AI.Brains
                 bool tieSettled = runnerUp != null && BoardEvaluator.CardUnitsErr(top.Mean, tieMargin) <= TieCardUnits;
                 bool resolved = clearlyAhead || tieSettled;
                 bool canStop = hasEvidence &&
-                    (elapsed < TaperAfterMs ? !Unsure(outcome, brainKey, legal) : resolved || elapsed >= MaxThinkMs);
+                    (elapsed >= maxMs || (elapsed < TaperAfterMs ? !Unsure(outcome, brainKey, legal) : resolved));
                 // Legal moves with no lines, less those every line's rules left out (a search rule or the brain
                 // twin, in each line that reached the root): they never get lines, so waiting on them can't change
                 // the decision.
                 var unsearched = legal.Where(k => !outcome.Root.Any(s => s.Key == k)).ToList();
                 int filteredMoves = unsearched.Count(k => RuleFiltered(outcome, k));
                 int missingMoves = unsearched.Count - filteredMoves;
-                if (canStop && elapsed < MinThinkMs)
+                if (canStop && elapsed < floorMs)
                     early ??= (elapsed, VerdictKey(outcome), outcome.TreeVisits, clearlyAhead, missingMoves, filteredMoves);
                 // The early exit needs actual samples for every legal move the rules allow, a clear winner, and no
                 // promising follow-up that could reverse the ranking. Battle prompts too.
-                bool stopEarly = elapsed < MinThinkMs && canStop && missingMoves == 0 && runnerUp != null &&
+                bool stopEarly = elapsed < floorMs && canStop && missingMoves == 0 && runnerUp != null &&
                     clearlyAhead &&
                     double.IsNaN(top.Unexplored) &&
                     !outcome.Root.Any(s => legal.Contains(s.Key) && s.Key != top.Key &&
@@ -908,11 +914,11 @@ namespace BotTest.Game.AI.Brains
                 if (stopEarly || (enough && canStop))
                 {
                     decidedBy = stopEarly ? "clear winner before the floor"
-                        : elapsed >= TaperAfterMs && !resolved ? "time limit (still a close call)"
+                        : elapsed >= Math.Min(TaperAfterMs, maxMs) && !resolved ? "time limit (still a close call)"
                         : elapsed >= TaperAfterMs && !clearlyAhead ? "a settled tie"
                         : top.Visits >= need && (replaced == null || replaced.Visits >= need) ? "line count" : "settled score";
                     if (!resolved && runnerUp != null)
-                        bot.LogNote($"search: time limit ({MaxThinkMs / 1000} s) on a close call: {top.Label} {BoardEvaluator.CuPm(top.Mean, top.StdErr)} " +
+                        bot.LogNote($"search: time limit ({maxMs / 1000} s) on a close call: {top.Label} {BoardEvaluator.CuPm(top.Mean, top.StdErr)} " +
                                     $"over {top.Visits} lines vs {runnerUp.Label} {BoardEvaluator.CuPm(runnerUp.Mean, runnerUp.StdErr)} over {runnerUp.Visits}");
                     break;
                 }
@@ -943,9 +949,12 @@ namespace BotTest.Game.AI.Brains
                     : null;
                 SearchOutcome? more;
                 // When the floor alone holds up a decision, check again at the floor instead of running a full extra batch.
-                int budget = canStop && elapsed < MinThinkMs
-                    ? (int)Math.Min(ExtraRunMs, Math.Max(1, MinThinkMs - clock.ElapsedMilliseconds))
+                int budget = canStop && elapsed < floorMs
+                    ? (int)Math.Min(ExtraRunMs, Math.Max(1, floorMs - clock.ElapsedMilliseconds))
                     : ExtraRunMs;
+                // The last run ends at the lowered limit, not past it.
+                if (lowered)
+                    budget = (int)Math.Min(budget, Math.Max(1, maxMs - clock.ElapsedMilliseconds));
                 try { more = await TimedRunAsync(budget); }
                 finally { _focusRoot = null; }
                 if (more == null)
@@ -979,6 +988,11 @@ namespace BotTest.Game.AI.Brains
                     Details = MergeDetails(outcome.Details, more.Details),
                 };
             }
+            // A lowered limit ran out before the usual line counts: the best score still decides, among the moves that
+            // had their fair look (ScreenLines), or the most-searched move's count when none had.
+            if (lowered && outcome != null && clock.ElapsedMilliseconds >= maxMs)
+                MinPlayLines = Math.Min(MinPlayLines, Math.Max(1, Math.Min(ScreenLines,
+                    outcome.Root.Where(s => legal.Contains(s.Key)).Select(s => s.Visits).DefaultIfEmpty(0).Max())));
             _prepared = null; // the next decision reads its own board
             ReportStaleBoards(bot);
             if (outcome != null && !IsSearchTwin)
@@ -990,7 +1004,7 @@ namespace BotTest.Game.AI.Brains
                       $"same_move={candidate.Move == finalMove}"
                     : "early_ms=none";
                 // The pipe prefix keeps this note out of the duel narration.
-                bot.LogNote($"search-floor|prompt={rootState}|legal_moves={legal.Count}|floor_ms={MinThinkMs}|" +
+                bot.LogNote($"search-floor|prompt={rootState}|legal_moves={legal.Count}|floor_ms={floorMs}|" +
                             $"final_ms={clock.ElapsedMilliseconds}|final_move={finalMove}|final_tree_visits={outcome.TreeVisits}|" +
                             $"stop={decidedBy}|{earlyStats}");
                 bot.LogNote(FormattableString.Invariant(
@@ -1050,6 +1064,17 @@ namespace BotTest.Game.AI.Brains
 
         [Tunable("The most a decision thinks (ms): past it the best move so far is played and the log flags it loudly with every move's lines and scores.", Section = "Search")]
         public static readonly Tuned<int> MaxThinkMs = new(30000);
+
+        /// <summary>The AI Room's max thinking time (ms), when set below MaxThinkMs; null = MaxThinkMs alone. Never set in DuelSim.</summary>
+        public static int? ThinkLimitOverrideMs
+        {
+            get => _thinkLimitOverrideMs is > 0 and var ms ? ms : null;
+            set => _thinkLimitOverrideMs = value ?? 0;
+        }
+        private static volatile int _thinkLimitOverrideMs;
+
+        /// <summary>A search run's budget, held to the AI Room's max thinking time.</summary>
+        private static int WithinThinkLimit(int budgetMs) => ThinkLimitOverrideMs is int limit ? Math.Min(budgetMs, limit) : budgetMs;
 
         [Tunable("The least a decision with a real choice thinks (ms), however settled its scores look: early stops left moves with many follow-ups (the Battle Phase) scored on their average. User, 2026-11-19: \"seems like a lot of these bugs are from early stopping\".", Section = "Search")]
         public static readonly Tuned<int> MinThinkMs = new(5000); // user, 2026-11-19: 5 s
@@ -1346,7 +1371,7 @@ namespace BotTest.Game.AI.Brains
                 start.ClearLines();
                 bot.LogNote($"search: searching this decision afresh ({kept} kept line(s) set aside: measured from an earlier decision, they don't compare with its own)");
             }
-            int budget = planCheck ? 1 : _extraBudgetMs ?? SearchBudgetMs + TurnStartStep(bot);
+            int budget = planCheck ? 1 : _extraBudgetMs ?? WithinThinkLimit(SearchBudgetMs + TurnStartStep(bot));
             var settings = new SearchSettings(BudgetMs: budget, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                 MaxIterations: planCheck ? 0 : int.MaxValue, FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
             BoardEvaluator evaluator;

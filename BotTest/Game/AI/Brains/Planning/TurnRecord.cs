@@ -18,6 +18,9 @@ namespace BotTest.Game.AI.Brains
         private int _recordTurn = -1;
         private int _recSets, _recEquips;
         private bool _recBattle, _recLyla, _recFusion, _recDrew;
+        private bool _recRemovalFirst, _recBigPlay; // their backrow cleared before our summons, and the big play after it (RemovalBeforeBigPlay.cs)
+        private readonly List<int> _recSummonsBefore = new();
+        private int _recEnemySpells = -1, _recClearSource;
         private double _recHoldCosts;
         private readonly List<int> _recSummons = new();
         private readonly HashSet<int> _recUsed = new();
@@ -36,6 +39,10 @@ namespace BotTest.Game.AI.Brains
             _recordTurn = turn;
             _recSets = _recEquips = 0;
             _recBattle = _recLyla = _recFusion = _recDrew = false;
+            _recRemovalFirst = _recBigPlay = false;
+            _recSummonsBefore.Clear();
+            _recEnemySpells = -1;
+            _recClearSource = 0;
             _recHoldCosts = 0;
             _recSummons.Clear();
             _recUsed.Clear();
@@ -66,6 +73,7 @@ namespace BotTest.Game.AI.Brains
                 ResetTurnRecord(header.CurrentTurn);
             if (!IsOwnTurn(header))
                 return;
+            NoteBackrowCleared(field);
             int enemyHand = field.EnemySide.Hand?.Length ?? 0;
             int enemyDeck = field.EnemySide.Main?.Length ?? 0;
             int handDrop = _recEnemyHand >= 0 ? _recEnemyHand - enemyHand : 0;
@@ -130,11 +138,15 @@ namespace BotTest.Game.AI.Brains
         private void WipeTurnRecord(DuelBotWrapper bot, string why)
         {
             bool battle = _recBattle; // a fact, not a commitment: sets after it are Main Phase 2's
+            var summonsBefore = _recSummonsBefore.ToList(); // facts too: removal after them isn't first any more
+            int enemySpells = _recEnemySpells;
             int enemyHand = _recEnemyHand, enemyDeck = _recEnemyDeck;
             // Keep the observed baseline so the next prompt can detect a mill immediately after a wipe.
             int ownDeck = _recOwnDeck;
             ResetTurnRecord(_recordTurn);
             _recBattle = battle;
+            _recSummonsBefore.AddRange(summonsBefore);
+            _recEnemySpells = enemySpells;
             _recEnemyHand = enemyHand;
             _recEnemyDeck = enemyDeck;
             _recOwnDeck = ownDeck;
@@ -142,6 +154,25 @@ namespace BotTest.Game.AI.Brains
             bot.LogNote($"search: memory wiped ({why}): this turn's commitments are dropped and the next search starts a fresh tree");
             if (_searchLine != null || _plan != null)
                 DropPlan(bot, why);
+        }
+
+        /// <summary>A card of ours activated in our turn: if a spell/trap of theirs is gone at the next decision, its effect cleared it.</summary>
+        private void RecordActivation(int card)
+        {
+            if (!IsSearchTwin && IsOwnTurn(_currentHeader) && _currentHeader.CurrentTurn == _recordTurn)
+                _recClearSource = card;
+        }
+
+        /// <summary>Whether our effect cleared a spell/trap of theirs since the previous decision, and before our play (RemovalBeforeBigPlay.cs).</summary>
+        private void NoteBackrowCleared(FieldInfo field)
+        {
+            int enemySpells = (field.EnemySide.SpellZones ?? Array.Empty<CardArray>()).Count(z => z.Cards?.Any(id => id != 0) == true);
+            // No activation seen: a forced effect (Ryko's flip), so the monster summoned or flipped last.
+            int source = _recClearSource > 0 ? _recClearSource : _recSummonsBefore.LastOrDefault();
+            if (_recEnemySpells > enemySpells && source > 0)
+                _recRemovalFirst |= LineTally.ClearsFirst(_recSummonsBefore, source);
+            _recEnemySpells = enemySpells;
+            _recClearSource = 0;
         }
 
         /// <summary>Our Lyla's effect sent in a chain window of our turn before the Battle Phase: the record's Lyla flag.</summary>
@@ -172,6 +203,11 @@ namespace BotTest.Game.AI.Brains
                     break;
                 case MainAction.Summon or MainAction.SpSummon when movedCard > 0:
                     _recSummons.Add(movedCard);
+                    _recSummonsBefore.Add(movedCard);
+                    break;
+                case MainAction.Repos when movedCard > 0 && chosen.Index < (context.StateData.ReposableCards?.Length ?? 0) &&
+                                           context.StateData.ReposableCards![chosen.Index].IsFacedown():
+                    _recSummonsBefore.Add(movedCard); // a flip
                     break;
                 case MainAction.Activate:
                     _recUsed.Add(movedCard);
@@ -205,6 +241,7 @@ namespace BotTest.Game.AI.Brains
             if (description is long desc)
                 MarkEffectUsed(cardId, desc);
             MarkCardActivated(cardId);
+            RecordActivation(cardId);
             _recUsed.Add(cardId);
             if (DrawsCardsAsync(cardId).GetAwaiter().GetResult())
                 _recDrew = true;
@@ -224,6 +261,8 @@ namespace BotTest.Game.AI.Brains
             // Summoned this turn, still face-up on the field, not attacked and no effect used: still owes a purpose.
             var pending = new List<int>(_recSummons);
             var idle = new List<int>();
+            _recBigPlay |= _recRemovalFirst && (await GetBotMonsterCardsAsync()).Any(card => card.ID > 0 && card.IsFaceup() &&
+                _recSummons.Contains(card.ID) && LineTally.IsBigPlay(card.ID, card.Attack, StrongMonsterAttack));
             foreach (var card in (await GetBotMonsterCardsAsync()).Where(card => card.ID > 0 && card.IsFaceup() && !card.Attacked && !_recUsed.Contains(card.ID)))
                 if (pending.Remove(card.ID))
                     idle.Add(card.ID);
@@ -231,6 +270,7 @@ namespace BotTest.Game.AI.Brains
             {
                 SetsBeforeBattle = _recSets, BattleEntered = _recBattle, IdleSummons = idle, LylaBeforeBattle = _recLyla,
                 EquipsBeforeBattle = _recEquips, FusionWithoutBattle = _recFusion, HoldCosts = _recHoldCosts,
+                RemovalFirst = _recRemovalFirst, SummonsBefore = _recSummonsBefore.ToList(), BigPlayAfterRemoval = _recBigPlay,
             };
         }
     }

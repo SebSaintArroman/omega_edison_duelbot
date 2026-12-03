@@ -69,6 +69,9 @@ internal sealed partial class DuelHost : IDisposable
     internal (int Player, int Code, int Location)? ResolvingChainEffect =>
         _resolvingChainIndex >= 0 && _resolvingChainIndex < _pendingChainEffects.Count
             ? _pendingChainEffects[_resolvingChainIndex] : null;
+    /// <summary>Player 0's summons (flips too) and its effects that took one of player 1's spells/traps off the field, in order, with the
+    /// turn, the summoned card or the effect's card, and the cleared card (0 for a summon).</summary>
+    internal List<(int Turn, bool Summon, int Code, int Cleared)> SummonsAndBackrowClears { get; } = new();
     internal bool InDamageStep { get; private set; }
     private readonly List<(int Player, int Code)> _survivingAttackers = new();
     internal IReadOnlyList<(int Player, int Code)> SurvivingAttackers => _survivingAttackers;
@@ -625,6 +628,8 @@ internal sealed partial class DuelHost : IDisposable
                 var at = r.Loc();
                 _lastSummonPlayer = at.Controller;
                 _lastSummonedCardId = code;
+                if (at.Controller == 0)
+                    SummonsAndBackrowClears.Add((Turn, true, code, 0));
                 if (at.Controller == TurnPlayer)
                     _summonedThisTurn.Add(at.Key);
                 _summonWindow = true;
@@ -671,6 +676,9 @@ internal sealed partial class DuelHost : IDisposable
                 var from = r.Loc();
                 var to = r.Loc();
                 uint reason = r.U32();
+                if (from.Controller == 1 && from.Location == Ocg.LocSZone && to.Location != Ocg.LocSZone &&
+                    ResolvingChainEffect is { Player: 0 } clearing)
+                    SummonsAndBackrowClears.Add((Turn, false, clearing.Code, code));
                 if (_attack is { } currentBattle && currentBattle.Attacker.Key == from.Key && to.Location != Ocg.LocMZone)
                     _attack = null;
                 if (_attackedThisTurn.Remove(from.Key) && to.Location == Ocg.LocMZone)

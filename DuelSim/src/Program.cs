@@ -509,7 +509,7 @@ public static class Program
                                   $"{outcome.TreeVisits} in the tree, depth {outcome.Depth}, {tree.Decisions} decisions indexed, " +
                                   $"{outcome.Failures} failed{(outcome.FirstFailure != null ? $" ({outcome.FirstFailure})" : "")}");
                 console.WriteLine(DuelSim.Engine.SearchTimings.Report());
-                console.WriteLine($"  transpositions merged: {BotTest.Game.AI.Search.Mcts.Transpositions}, damaged nodes: {BotTest.Game.AI.Search.Mcts.DamagedNodes}");
+                console.WriteLine($"  transpositions merged: {BotTest.Game.AI.Search.Mcts.Transpositions}");
                 if (BotTest.Game.AI.Search.SearchBrain.Decisions + BotTest.Game.AI.Search.SearchBrain.Failures > 0)
                     console.WriteLine($"  our brain in the lines: {BotTest.Game.AI.Search.SearchBrain.Decisions} decisions, " +
                         $"{BotTest.Game.AI.Search.SearchBrain.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, BotTest.Game.AI.Search.SearchBrain.Decisions):0.00} ms each, " +

@@ -45,6 +45,14 @@ internal static class ScoringTable
             TuningProfile.Use(profile);
     }
 
+    /// <summary>Loads the deck's numbers into a throwaway brain: throws when a row this build needs is missing.</summary>
+    internal static void Check(string deck, object brain)
+    {
+        using var scope = Use(deck);
+        if (brain is DeckBotBrain deckBrain)
+            deckBrain.ApplyTuning();
+    }
+
     internal static void Detach(DuelBotWrapper bot) => Bots.Remove(bot);
 
     private static IReadOnlyDictionary<string, TuningProfile> Load()

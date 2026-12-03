@@ -30,6 +30,15 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Miracle Fusion activated this turn with no Battle Phase entered after it yet.</summary>
         public bool FusionWithoutBattle { get; init; }
 
+        /// <summary>Our effect cleared a spell/trap of theirs before any summon of ours but that effect's monster (LineRules.RemovalBeforeBigPlayBonus).</summary>
+        public bool RemovalFirst { get; init; }
+
+        /// <summary>Our summons this turn whose effect didn't clear a spell/trap of theirs (card codes).</summary>
+        public IReadOnlyList<int> SummonsBefore { get; init; } = Array.Empty<int>();
+
+        /// <summary>A big play was made this turn after that removal: the bonus is earned.</summary>
+        public bool BigPlayAfterRemoval { get; init; }
+
         /// <summary>What the brain's holds charged for moves we really made this turn against them (card units).</summary>
         public double HoldCosts { get; init; }
     }

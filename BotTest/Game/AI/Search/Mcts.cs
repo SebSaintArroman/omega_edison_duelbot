@@ -612,8 +612,6 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Lines that met a position another order of moves had reached (transpositions), for the bench and the log.</summary>
         public static long Transpositions;
-        /// <summary>Nodes whose best line's value fell outside 0-1 (MctsNode.LineValue): should stay 0.</summary>
-        public static long DamagedNodes;
 
         // One writer per worker. The watchdog only needs a snapshot when a worker has stalled.
         private sealed class LineProgress
@@ -899,6 +897,9 @@ namespace BotTest.Game.AI.Search
         public static readonly Tuned<double> PressuringReserveWeight = new(1);
 
         // ---------------------------------------------------------------- the search
+
+        [Tunable("How much a big threat's attack gains are discounted by the chance their set cards stop it (1 = in full: a 40% chance counts 60% of them). Per strategic state: Desperate 0 (user, 2026-12-03: \"it should expect big threats to be removed by backrow\").", StateDefaults = "Desperate=0")]
+        public static readonly Tuned<double> ThreatGainFear = new(1);
 
         private int _maxDepth;
         /// <summary>A test of a finished search: lines on fresh deals that follow its plan from this root answer (our best answer at every decision
@@ -1499,11 +1500,43 @@ namespace BotTest.Game.AI.Search
             };
             penalty += tally.Start;
             Cost("Brain rules our turn already broke", tally.Start);
+            penalty -= tally.StartBonus;
+            Cost("Backrow removal before the big play", -tally.StartBonus);
             tally.Charged = Cost;
             tally.GorzIsEarly = () => host.TurnPlayer == 1 && host.BattlingCards(0).Opponent is { } attacker && SearchMoveRules.GorzWaits(host, attacker);
             Action<string>? note = trace != null ? trace.Add : null;
+            // Our big threats' attacks: what each won, and the chances their set cards stop it. The sum of what the wipe traps would have
+            // stopped, and the most one single-card stopper would have.
+            (SideSummary Ours, SideSummary Theirs, int Sets, bool TrapsOff)? threatAttack = null;
+            double readAtAttack = 1; // the Mirror Force read as the last attack was declared
+            double wipeStopped = 0, wipeChance = 0, singleStopped = 0;
+            void SettleThreatAttack()
+            {
+                if (threatAttack is not { } before)
+                    return;
+                threatAttack = null;
+                double gain = _evaluator.AttackGain(before.Ours, before.Theirs, host.Summary(0), host.Summary(1));
+                if (gain <= 0)
+                    return;
+                var stops = _evaluator.AttackStopChances(before.Sets, before.TrapsOff, readAtAttack, MirrorForceFear, TorrentialFear, SingleRemovalFear);
+                wipeStopped += stops.Wipe * gain;
+                wipeChance = Math.Max(wipeChance, stops.Wipe);
+                singleStopped = Math.Max(singleStopped, stops.Single * gain);
+            }
+            void NoteThreatAttack(Prompt p, byte[] packet)
+            {
+                if (!rootReached || p.Player != 0 || host.Turn != SearchTurn || host.TurnPlayer != 0 || packet.Length < 4 ||
+                    p.Data is not BattleCmdData battle || BitConverter.ToUInt16(packet, 0) != (ushort)BattleAction.Attack)
+                    return;
+                var attacker = SearchActions.AttackerFor(battle, BitConverter.ToUInt16(packet, 2));
+                var (o, t) = (host.Summary(0), host.Summary(1));
+                int power = o.Monsters.Where(m => m.FaceUp && LineTally.Is(attacker.ID, new[] { m.Code })).Select(m => m.Attack).DefaultIfEmpty(attacker.Attack).Max();
+                if (attacker.ActionIndex != null && LineTally.IsBigPlay(attacker.ID, power, _evaluator.StrongMonsterAttack))
+                    threatAttack = (o, t, Math.Max(tally.FearedSets, BoardEvaluator.UnknownSetsIn(t)), BoardEvaluator.TrapsNegatedIn(o, t));
+            }
             void NoteOurMainMove(Prompt p, byte[] packet, List<Option>? knownOptions = null)
             {
+                NoteThreatAttack(p, packet);
                 if (trace != null && p.Player == 0 && p.Data is IdleCmdData or SelectChainData or SelectEffectYnData or SelectPositionData &&
                     OptionsFor(p, host.TurnPlayer == 0, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone()) is { Count: > 0 } traceOptions &&
                     MatchOption(traceOptions, packet, p.State) is { MandatoryReason: { } reason } required)
@@ -1585,8 +1618,16 @@ namespace BotTest.Game.AI.Search
                 var monsters = side.Monsters.Where(m => !left.Remove(m.Code)).ToList();
                 return monsters.Count == side.Monsters.Count ? side : side with { Monsters = monsters };
             }
+            // Their side with the unknown sets our play was made into: clearing one only after our summons doesn't make the play safer
+            // (user, 2026-12-03: "there's no reason to ever sequence it like that").
+            SideSummary Feared(SideSummary t)
+            {
+                int missing = tally.FearedSets - BoardEvaluator.UnknownSetsIn(t);
+                return missing <= 0 ? t : t with { SpellCodes = t.SpellCodes.Concat(Enumerable.Repeat((SearchView.InertCard, false), missing)).ToList() };
+            }
             void NoteLesser(SideSummary o, SideSummary t)
             {
+                t = Feared(t);
                 exposed.Add(('L', o, Own(o), t, 1));
                 peakSpot = Math.Max(peakSpot, _evaluator.SpotExposure(o, t));
                 peakIcarus = Math.Max(peakIcarus, _evaluator.IcarusExposure(o, t));
@@ -1614,7 +1655,8 @@ namespace BotTest.Game.AI.Search
             {
                 if (!rootReached || host.Turn != SearchTurn)
                     return;
-                var (o, t) = (host.Summary(0), host.Summary(1));
+                var (o, t) = (host.Summary(0), Feared(host.Summary(1)));
+                readAtAttack = mirrorRead;
                 exposed.Add(('M', o, Own(o), t, mirrorRead));
                 peakMirror = Math.Max(peakMirror, _evaluator.MirrorExposure(o, t, mirrorRead));
                 ownMirror = Math.Max(ownMirror, _evaluator.MirrorExposure(Own(o), t, mirrorRead));
@@ -1630,6 +1672,8 @@ namespace BotTest.Game.AI.Search
                 // Our monsters that turned up in our Main Phase 2: out of our clock (SearchView.Main2Summoned).
                 if (host.Turn == SearchTurn)
                 {
+                    if (rootReached && host.TurnPlayer == 0)
+                        penalty += tally.OnPlayEvents(host.SummonsAndBackrowClears, host.Turn, BoardEvaluator.UnknownSetsIn(host.Summary(1)), () => host.Summary(0), _evaluator.StrongMonsterAttack, note);
                     var codesNow = host.MonsterCodes(0); // not the whole side summary (its hand, graveyard and deck reads): line-time audit
                     // Track post-battle additions using the real phase, including rebuilt Main Phase 2 positions.
                     // The duel's first turn counts too because it has no Battle Phase.
@@ -1643,7 +1687,7 @@ namespace BotTest.Game.AI.Search
                 int now = host.CountIn(0, SearchPosition.LocMZone);
                 if (ourMonsters >= 0 && now > ourMonsters)
                 {
-                    var (o, t) = (host.Summary(0), host.Summary(1));
+                    var (o, t) = (host.Summary(0), Feared(host.Summary(1)));
                     exposed.Add(('T', o, Own(o), t, 1));
                     if (host.Turn == SearchTurn && !BoardEvaluator.TrapsNegatedIn(o, t))
                         summonedIntoTraps = true;
@@ -1697,6 +1741,8 @@ namespace BotTest.Game.AI.Search
                     progress.Record(host.Turn, host.Phase, prompt, prompts);
                     if (rootReached)
                         NoteBeforeEndPhase(prompt);
+                    if (prompt.Player == 0 && prompt.Data is IdleCmdData or BattleCmdData || host.Turn != SearchTurn)
+                        SettleThreatAttack();
                     if (_view.FirstTurnOfDuel && host.Turn == SearchTurn && host.TurnPlayer == 0 &&
                         prompt.Player == 0 && prompt.Data is IdleCmdData opening && !host.SearchNormalSummonOrSetUsed)
                     {
@@ -1787,7 +1833,7 @@ namespace BotTest.Game.AI.Search
                         drawsAtRoot = host.OurCardsDrawn;
                         host.HideUnseenDeckReveals();
                         ourCardsAtRoot = OurCards();
-                        tally.AtRoot(host.Summary(0));
+                        tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
                         (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                         CaptureLineStart(host);
                         long at = Stopwatch.GetTimestamp();
@@ -1883,7 +1929,7 @@ namespace BotTest.Game.AI.Search
                                 drawsAtRoot = host.OurCardsDrawn;
                                 host.HideUnseenDeckReveals();
                                 ourCardsAtRoot = OurCards();
-                                tally.AtRoot(host.Summary(0));
+                                tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
                                 (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                                 CaptureLineStart(host);
                                 long reachedAt = Stopwatch.GetTimestamp();
@@ -1899,7 +1945,7 @@ namespace BotTest.Game.AI.Search
                             drawsAtRoot = host.OurCardsDrawn;
                             host.HideUnseenDeckReveals();
                             ourCardsAtRoot = OurCards();
-                            tally.AtRoot(host.Summary(0));
+                            tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
                             (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                             CaptureLineStart(host);
                             CheckPosition(host);
@@ -2068,7 +2114,9 @@ namespace BotTest.Game.AI.Search
                             // broken holds) stay with the moves it made above it.
 
                             // The same legal prompt can have different search choices after entering the set window.
-                            string strictPosition = decision + "#" + host.Fingerprint() + "#" + (setWindowChosen ? "set" : "") + (PlanDone() ? "plan" : "") + (positionWindowPhase == host.Turn * 0x10000 + host.Phase ? "pos" : "");
+                            string strictPosition = decision + "#" + host.Fingerprint() + "#" + (setWindowChosen ? "set" : "") + (PlanDone() ? "plan" : "") + (positionWindowPhase == host.Turn * 0x10000 + host.Phase ? "pos" : "") +
+                                // Backrow cleared before or after the first summon: the bonus for "before" comes later in the line.
+                                tally.RemovalState;
                             // Only a node at the same depth (the same number of steps into the line): the same board can't be reached
                             // with a different number of moves, and a merge with one further down would make a loop in the tree.
                             if (FrozenRoot != null)
@@ -2441,6 +2489,11 @@ namespace BotTest.Game.AI.Search
             // A monster we took from them (Goyo Guardian, Brain Control) cost us nothing: no sitting duck for it,
             // as exposures are net of what they cost us.
             double sittingDuck = turnEnd is { } atEnd ? _evaluator.SittingDuckExposure(ownedAtTurnEnd ?? atEnd.Ours, atEnd.Theirs, lylaEffectUsed) : 0;
+            SettleThreatAttack();
+            // A big threat's attack gains, less the share their set cards would stop: a wipe all of them, a single stopper one.
+            double threatGainsStopped = ThreatGainFear * (wipeStopped + (1 - wipeChance) * singleStopped);
+            if (threatGainsStopped > 0.05)
+                trace?.Add($"  (big threat's attack gains their set cards would stop: {threatGainsStopped:0.00})");
             double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck;
             if (Math.Abs(exposure) > 0.05)
                 trace?.Add($"  (overexposure: Torrential {peakTorrential:0.00}, Mirror Force {peakMirror:0.00}, Heavy Storm {heavyExposure:0.00}, " +
@@ -2525,6 +2578,7 @@ namespace BotTest.Game.AI.Search
                 Add("Exposure to Heavy Storm", -heavyExposure * risk);
                 Add("Exposure to single removal", -peakSpot * risk);
                 Add("Exposure to Icarus Attack", -peakIcarus * risk);
+                Add("Big threat's gains if their set cards stop it", -threatGainsStopped * risk);
                 Add("Sitting duck (attackable monsters)", -sittingDuck * risk);
                 Add("Cards drawn", drawBonus);
             }
@@ -2537,7 +2591,7 @@ namespace BotTest.Game.AI.Search
             if (trace != null && _view.FirstTurnOfDuel)
                 trace.Add($"  (opening monster set available: {(applyMain2BodyDiscount ? "yes" : "no")}; " +
                     $"Main Phase 2 summon discount {(applyMain2BodyDiscount ? "applied normally" : "waived")})");
-            double value = _evaluator.Evaluate(host, penalty - advantage + exposure * _evaluator.RiskDiscount - drawBonus, turnEnd,
+            double value = _evaluator.Evaluate(host, penalty - advantage + (exposure + threatGainsStopped) * _evaluator.RiskDiscount - drawBonus, turnEnd,
                 winRisk: Math.Max(0, exposure), cardsSpent: ourCardsAtRoot >= 0 ? Math.Max(0, ourCardsAtRoot - OurCards()) : 0, length: prompts,
                 center: start.Center, noClock: main2Codes, activatedThisTurn: activatedInTurn,
                 parts: parts, centerParts: start.Parts, applyMain2BodyDiscount: applyMain2BodyDiscount, summonedIntoTraps: summonedIntoTraps);

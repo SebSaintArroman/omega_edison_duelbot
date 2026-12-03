@@ -52,6 +52,8 @@ app.MapPost("/api/duel/start", (BotControlService controlService) =>
 
 app.MapPost("/api/duel/auto", (bool enabled, BotControlService controlService) => Results.Ok(controlService.SetAuto(enabled)));
 
+app.MapPost("/api/think-time", (int seconds, BotControlService controlService) => Results.Ok(controlService.SetThinkSeconds(seconds)));
+
 app.MapPost("/api/duel/rematch", (BotControlService controlService) =>
 {
     var result = controlService.RequestRematch();

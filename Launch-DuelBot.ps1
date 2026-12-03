@@ -2,7 +2,8 @@
 # it's already running (so a fresh build is picked up), then opens the AI Room page, or reloads it if one is open already.
 # Omega starts in a maximized window.
 # The desktop shortcut "Duel Bot" runs this.
-#   -Build   rebuild first (default: start the last build as is; you rebuild yourself)
+# Rebuilds first when the code or the scoring table changed since the last build.
+#   -Build   rebuild even if nothing changed
 # The bot runs without a console window and stops when its last AI Room page is closed.
 # Every launch writes what it did to launcher.log next to this script.
 param([switch]$Build)
@@ -64,6 +65,23 @@ function Test-PageOpen($withinMs) {
         return [bool]$r.open
     } catch { return $null }
 }
+# The newest file the bot is built from (or the scoring table), if it changed after the last build; else $null.
+# The stamp file counts too: a build that changes nothing (only the table was edited) leaves BotTest.dll's time as it was.
+function Get-NewerSource($outDir) {
+    $builds = @((Join-Path $outDir 'BotTest.dll'), (Join-Path $outDir 'launcher-build.stamp')) | Where-Object { Test-Path $_ } |
+        ForEach-Object { (Get-Item $_).LastWriteTimeUtc } | Sort-Object
+    if (-not $builds) { return $null }
+    $builtAt = @($builds)[-1]
+    $folders = @('BotTest', 'OmegaBotWrapper', 'DuelSim\src\Native', 'DuelSim\src\Engine', 'DuelSim\src\Data') |
+        ForEach-Object { Join-Path $repo $_ } | Where-Object { Test-Path $_ }
+    $files = @(Get-ChildItem $folders -Recurse -File -Include '*.cs', '*.csproj' | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' })
+    foreach ($extra in 'Directory.Build.props', 'DuelSim\src\SimPaths.cs', 'DuelSim\vendor\ocgcore-x64\ocgcore.dll',
+        'BotTest\scoring-table.csv', 'BotTest\Game\AI\Brains\Data\edison-decks.json') {
+        $path = Join-Path $repo $extra
+        if (Test-Path $path) { $files += Get-Item $path }
+    }
+    $files | Where-Object { $_.LastWriteTimeUtc -gt $builtAt } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+}
 # Opens the page in its own window (Edge app mode: no tabs or address bar); a normal browser tab if Edge can't start.
 function Open-Page {
     try {
@@ -109,11 +127,18 @@ try {
     #    bot. Its errors (a crash while starting) go to bot-errors.log next to this script.
     # The Release build: optimised, so the play search runs much faster than in a Debug build.
     $exe = Join-Path $project 'bin\Release\net9.0\win-x64\BotTest.exe'
-    if ($Build -or -not (Test-Path $exe)) {
+    $newer = Get-NewerSource (Split-Path $exe)
+    if ($newer) { Log "changed since the last build: $($newer.FullName) ($($newer.LastWriteTime))" }
+    if ($Build -or $newer -or -not (Test-Path $exe)) {
         Log 'building (dotnet build -c Release)'
         $build = Start-Process -FilePath 'dotnet' -ArgumentList @('build', "`"$project`"", '-c', 'Release') -WorkingDirectory $project `
-            -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru -Wait
+            -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru
+        # Not -Wait: that also waits for the compiler's helper processes, which stay open for minutes.
+        $null = $build.Handle   # without this, ExitCode is empty
+        $build.WaitForExit()
         if ($build.ExitCode -ne 0) { Fail "The build failed. See $buildLog." }
+        # Marks the build as done even when it left BotTest.dll as it was.
+        Set-Content (Join-Path (Split-Path $exe) 'launcher-build.stamp') 'built by Launch-DuelBot.ps1' -Encoding ascii
         Log 'build done'
     }
     $env:ASPNETCORE_URLS = 'http://localhost:58966'

@@ -106,6 +106,38 @@ namespace BotTest.Game.AI.Brains
                         $"their hand {view.EnemyHandCount}, field {view.EnemyMonsters.Count}+{view.EnemySpells.Count}; LP {view.LifePoints[0]} / {view.LifePoints[1]}");
         }
 
+        // What Omega says about each face-up card beyond its stats, logged when it changes ("card facts"): the extra effect texts players see,
+        // why it is where it is, what caused that, what it negates and targets.
+        private readonly Dictionary<(int, int, int), string> _loggedCardFacts = new();
+
+        private async Task LogCardFactsAsync(DuelBotWrapper bot)
+        {
+            if (bot.DuelLog == null)
+                return;
+            static string At(CardCoordinate c) => $"{c.Controller}/{c.Location}/{c.Sequence}";
+            static string All(CardCoordinate[]? cs) => string.Join(" ", (cs ?? Array.Empty<CardCoordinate>()).Select(At));
+            var seen = new HashSet<(int, int, int)>();
+            foreach (bool own in new[] { true, false })
+                foreach (var zone in new[] { CardLocation.MonsterZone, CardLocation.SpellZone })
+                    foreach (var card in await CurrentField.GetBotCardsInZone(zone, own))
+                    {
+                        if (card.ID <= 0 || !card.IsFaceup())
+                            continue;
+                        var key = (own ? 0 : 1, (int)zone, (int)card.CurrentCoordinates.Sequence);
+                        seen.Add(key);
+                        string facts = $"{OmegaBotWrapper.Logging.CardNames.Get(card.ID)} at {At(card.CurrentCoordinates)}: texts [{string.Join(" | ", card.AdditionalTexts ?? Array.Empty<string>())}], " +
+                                       $"descs [{string.Join(" ", card.AdditionalDescs ?? Array.Empty<int>())}], reason 0x{card.Reason:x} by {At(card.ReasonCard)}, status 0x{card.Status:x}, " +
+                                       $"negator {At(card.Negator)}, negating {At(card.Negating)}, equips {All(card.EquipCards)}, targets own [{All(card.OwnTargets)}] chain [{All(card.ChainOnlyOwnTargets)}] " +
+                                       $"of it [{All(card.TargetCards)}] now [{All(card.CurrentChainTargets)}], special {card.IsSpecialSummoned}";
+                        if (_loggedCardFacts.TryGetValue(key, out var had) && had == facts)
+                            continue;
+                        _loggedCardFacts[key] = facts;
+                        bot.LogNote($"card facts: {facts}");
+                    }
+            foreach (var gone in _loggedCardFacts.Keys.Where(k => !seen.Contains(k)).ToList())
+                _loggedCardFacts.Remove(gone);
+        }
+
         // Both players' lasting effects over the whole duel, and how many of this turn's answers it has already read.
         private readonly EffectHistory _effectHistory = new();
 
@@ -266,6 +298,8 @@ namespace BotTest.Game.AI.Brains
                 _lastLoggedStrategicState = strategicState;
                 ApplyStateTuning();
 
+                try { await LogCardFactsAsync(bot); }
+                catch { /* a log only */ }
                 try { await TrackTemporaryMonstersAsync(); }
                 catch { /* tracking is best effort */ }
                 try { await TrackTheirAttackersAsync(header); }
@@ -617,6 +651,7 @@ namespace BotTest.Game.AI.Brains
                 (sent.Key.StartsWith($"{(int)MainAction.Activate}:") || sent.Key.StartsWith("chain:")) && SearchActions.KeyCardId(sent.Key) is > 0 and var activated)
             {
                 MarkCardActivated(activated);
+                RecordActivation(activated);
                 // Lyla's effect from a chain window (after her summon), before the Battle Phase: recorded like her idle activation.
                 if (sent.Key.StartsWith("chain:"))
                     RecordChainLyla(activated);
@@ -837,7 +872,7 @@ namespace BotTest.Game.AI.Brains
                 {
                     // The stopping loop's focus (ThinkUntilSureAsync: moves short of lines get the next run's
                     // lines) applies here too.
-                    var settings = new SearchSettings(BudgetMs: budgetOrNull ?? SearchBudgetMs, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
+                    var settings = new SearchSettings(BudgetMs: budgetOrNull ?? WithinThinkLimit(SearchBudgetMs), Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                         FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
                     var search = new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, SearchBrains(bot), holds)
                     {

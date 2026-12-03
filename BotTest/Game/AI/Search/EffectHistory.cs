@@ -84,6 +84,8 @@ namespace BotTest.Game.AI.Search
         {
             public bool Hand { get; init; }
             public bool Grave { get; init; }
+            /// <summary>Triggers as its card gets to the graveyard (Grave alone: used from there).</summary>
+            public bool OnLeaving { get; init; }
             public bool Field { get; init; }
             /// <summary>What it does that shows on the board (Signals).</summary>
             public Signals Shows { get; init; }
@@ -135,7 +137,7 @@ namespace BotTest.Game.AI.Search
                 var shows = Parts.Matches(part).Select(m => ShownBy(Body(m.Groups[1].Value).Value)).Aggregate(Signals.None, (x, y) => x | y);
                 found.Add(new(DescriptionIndex.Match(part) is { Success: true } d ? int.Parse(d.Groups[1].Value) : -1,
                     body.Success && (body.Value.Contains("RegisterEffect(") || body.Value.Contains("RegisterFlagEffect(")), part.Contains("EFFECT_FLAG_CARD_TARGET"))
-                    { Hand = hand, Grave = grave, Field = range.Contains("LOCATION_MZONE") || range == "" && !leaves, Shows = shows });
+                    { Hand = hand, Grave = grave, OnLeaving = leaves, Field = range.Contains("LOCATION_MZONE") || range == "" && !leaves, Shows = shows });
             }
             return found;
         });
@@ -334,7 +336,7 @@ namespace BotTest.Game.AI.Search
             var banishedGain = Gained(last.EnemyBanished, now.EnemyBanished).ToList();
             bool WasUp(int code) => last.EnemyMonsters.Any(m => m.Code > 0 && Canon(m.Code) == code);
             foreach (int code in graveGain.Distinct())
-                found.AddRange(Effects(code).Where(e => e.Lasting && !e.Targets && (e.Grave || e.Hand && !WasUp(code) && now.EnemyHandCount < last.EnemyHandCount))
+                found.AddRange(Effects(code).Where(e => e.Lasting && !e.Targets && (e.OnLeaving || e.Hand && !WasUp(code) && now.EnemyHandCount < last.EnemyHandCount))
                     .Select(e => (code, -1, e)));
             // Out of the graveyard: banished for its effect, or back on the field / in the hand.
             foreach (int code in Gained(now.EnemyGrave, last.EnemyGrave).Distinct())

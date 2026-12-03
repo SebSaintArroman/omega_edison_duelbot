@@ -37,6 +37,12 @@ public static class DeckCatalog
         return definition.Factory();
     }
 
+    /// <summary>Throws when the scoring table doesn't fit this build (a row the deck's brain needs is missing).</summary>
+    public static void CheckScoring(string formatId, string deckId) =>
+        Definitions.FirstOrDefault(item =>
+            item.FormatId.Equals(formatId, StringComparison.OrdinalIgnoreCase) &&
+            item.DeckId.Equals(deckId, StringComparison.OrdinalIgnoreCase))?.CheckScoring();
+
     private static DeckDefinition CreateBrain(
         string formatId,
         string formatName,
@@ -45,7 +51,8 @@ public static class DeckCatalog
         string deckHash,
         Func<IBotBrain> brainFactory) =>
         new(formatId, formatName, deckId, deckName, deckId,
-            () => ScoringTable.Attach(new DuelBotWrapper(deckName, deckHash, brainFactory()), deckId));
+            () => ScoringTable.Attach(new DuelBotWrapper(deckName, deckHash, brainFactory()), deckId),
+            () => ScoringTable.Check(deckId, brainFactory()));
 }
 
 public sealed record DeckDefinition(
@@ -54,4 +61,5 @@ public sealed record DeckDefinition(
     string DeckId,
     string DeckName,
     string AssetDeckId,
-    Func<DuelBotWrapper> Factory);
+    Func<DuelBotWrapper> Factory,
+    Action CheckScoring);

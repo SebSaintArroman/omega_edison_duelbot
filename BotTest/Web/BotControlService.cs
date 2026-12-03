@@ -1,4 +1,5 @@
 using BotTest.Decks;
+using BotTest.Game.AI.Brains;
 using BotTest.Utils;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Logging;
@@ -80,6 +81,20 @@ public sealed class BotControlService
         return CommandResult.Ok(enabled ? "Auto-start on." : "Auto-start paused.");
     }
 
+    // ---------------------------------------------------------------- max thinking time
+
+    private static int MaxThinkSeconds => Math.Max(1, DeckBotBrain.MaxThinkMs.Base / 1000);
+    private static int ThinkSeconds => DeckBotBrain.ThinkLimitOverrideMs is int ms ? Math.Min(ms / 1000, MaxThinkSeconds) : MaxThinkSeconds;
+
+    /// <summary>The most the bot thinks on a decision; from its next decision on, mid-duel too. The full time removes the limit.</summary>
+    public CommandResult SetThinkSeconds(int seconds)
+    {
+        seconds = Math.Clamp(seconds, 1, MaxThinkSeconds);
+        DeckBotBrain.ThinkLimitOverrideMs = seconds < MaxThinkSeconds ? seconds * 1000 : null;
+        AddLog($"Max thinking time: {seconds} s.", "system");
+        return CommandResult.Ok($"Max thinking time: {seconds} s.");
+    }
+
     /// <summary>
     /// Every few seconds: when nothing runs and auto-start is on, try to fill a waiting bot slot with the selected deck
     /// (Random draws a deck each duel). A duel over, the loop picks up the next slot by itself.
@@ -125,7 +140,9 @@ public sealed class BotControlService
                 _statusDetail,
                 _lastUpdated,
                 _logs.ToArray(),
-                _autoEnabled);
+                _autoEnabled,
+                ThinkSeconds,
+                MaxThinkSeconds);
         }
     }
 
@@ -297,6 +314,22 @@ public sealed class BotControlService
             CardNames.RegisterEnum(enumType);
     }
 
+    private string? _shownScoringProblem;
+
+    /// <summary>Why the scoring table can't be used with this build, or null when it fits.</summary>
+    private static string? ScoringProblem(DeckSelection selection)
+    {
+        try
+        {
+            DeckCatalog.CheckScoring(selection.FormatId, selection.DeckId);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return $"Scoring table doesn't match this build: rebuild and restart the bot. Not playing. ({ex.Message})";
+        }
+    }
+
     /// <param name="auto">Started by the auto-start loop: no free bot slot is the normal wait, not an error (nothing logged).</param>
     private async Task ExecuteDuelAsync(DeckSelection selection, bool requestRematch, CancellationToken ct = default, bool auto = false)
     {
@@ -323,6 +356,20 @@ public sealed class BotControlService
 
         try
         {
+            // Before anything goes to Omega: a table that doesn't fit this build means no duel.
+            if (ScoringProblem(selection) is { } problem)
+            {
+                UpdateStatus("Error", problem);
+                // Auto-start comes back every few seconds: say it once.
+                if (!auto || problem != _shownScoringProblem)
+                {
+                    AddLog(problem, "error");
+                    Console.WriteLine($"[Scoring table] {problem}");
+                }
+                _shownScoringProblem = problem;
+                return;
+            }
+
             if (requestRematch)
             {
                 UpdateStatus("Rematch", "Sending the rematch request to Omega...");
@@ -464,7 +511,9 @@ public sealed record BotStateResponse(
     string StatusDetail,
     DateTimeOffset LastUpdated,
     IReadOnlyList<LogEntry> Logs,
-    bool AutoEnabled = true);
+    bool AutoEnabled = true,
+    int ThinkSeconds = 30,
+    int MaxThinkSeconds = 30);
 
 public sealed record FormatOption(string Id, string Name, IReadOnlyList<DeckOptionDto> Decks);
 
