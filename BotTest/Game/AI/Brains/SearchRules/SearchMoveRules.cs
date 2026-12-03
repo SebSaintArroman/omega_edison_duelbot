@@ -166,9 +166,9 @@ namespace BotTest.Game.AI.Brains
         // ------------------------------------------------------------------ main phase
 
         /// <summary>The rules for one main-phase prompt: Allowed filters each (card, action), Finish forces what must be done.</summary>
-        public MainMoves ForMain(Prompt prompt, IdleCmdData idle, bool ourTurn, DuelHost? host, bool setWindowChosen, bool allowSetsBeforePlays,
+        public MainMoves ForMain(Prompt prompt, IdleCmdData idle, bool ourTurn, DuelHost? host, bool setWindowChosen,
             bool positionWindowChosen = false, bool setPlanDone = false) =>
-            new(this, prompt, idle, ourTurn, host, setWindowChosen, allowSetsBeforePlays, positionWindowChosen, setPlanDone);
+            new(this, prompt, idle, ourTurn, host, setWindowChosen, positionWindowChosen, setPlanDone);
 
         internal sealed class MainMoves
         {
@@ -176,13 +176,12 @@ namespace BotTest.Game.AI.Brains
             private readonly Prompt _prompt;
             private readonly IdleCmdData _idle;
             private readonly DuelHost? _host;
-            private readonly bool _setWindowChosen, _allowSetsBeforePlays, _positionWindowChosen, _setPlanDone;
+            private readonly bool _setWindowChosen, _positionWindowChosen, _setPlanDone;
             private readonly SideSummary? _own, _theirs;
             private readonly ThreatenedState.Assessment? _threatAssessment;
             private readonly TagRules.BotStrategicState _strategicState;
             private readonly int _phase;
             private readonly DynamicCard[] _repositionable;
-            private readonly bool _faceUpPositionChangeAvailable;
             private readonly DynamicCard[] _summons;
             private readonly int[]? _ownMonsterIds;
             private readonly int _opponentLp;
@@ -192,7 +191,7 @@ namespace BotTest.Game.AI.Brains
             private IReadOnlyList<BoardAssessment.Defender>? _threats;
             private Dictionary<(int Id, int Attack), bool>? _threatAnswers;
 
-            public MainMoves(SearchMoveRules rules, Prompt prompt, IdleCmdData idle, bool ourTurn, DuelHost? host, bool setWindowChosen, bool allowSetsBeforePlays,
+            public MainMoves(SearchMoveRules rules, Prompt prompt, IdleCmdData idle, bool ourTurn, DuelHost? host, bool setWindowChosen,
                 bool positionWindowChosen = false, bool setPlanDone = false)
             {
                 _setPlanDone = setPlanDone && ourTurn && prompt.Player == 0;
@@ -204,7 +203,6 @@ namespace BotTest.Game.AI.Brains
                 // Battle Phase away.
                 _setWindowChosen = setWindowChosen && ourTurn && prompt.Player == 0;
                 _positionWindowChosen = positionWindowChosen;
-                _allowSetsBeforePlays = allowSetsBeforePlays;
                 bool checkRules = ourTurn && prompt.Player == 0;
                 _own = checkRules ? host?.Summary(0) : null;
                 _theirs = checkRules ? host?.Summary(1) : null;
@@ -213,7 +211,6 @@ namespace BotTest.Game.AI.Brains
                 _strategicState = rules._state == TagRules.BotStrategicState.Desperate ? rules._state : _threatAssessment?.State ?? rules._state;
                 _phase = rules.RealPhase(host);
                 _repositionable = idle.ReposableCards ?? Array.Empty<DynamicCard>();
-                _faceUpPositionChangeAvailable = checkRules && _repositionable.Any(c => (c.Position & 0x5) != 0);
                 _summons = checkRules ? (idle.SummonableCards ?? Array.Empty<DynamicCard>())
                     .Concat(idle.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).ToArray() : Array.Empty<DynamicCard>();
                 _ownMonsterIds = _own?.Monsters.Select(monster => monster.Code).ToArray();
@@ -259,30 +256,28 @@ namespace BotTest.Game.AI.Brains
                     return false;
                 // The position window: once the line changed a face-up monster's position it has committed to what
                 // comes next: in Main Phase 1 the battle (more position changes, the Battle Phase or the end of the
-                // turn), in Main Phase 2 the end of the turn (more position changes, sets, the end of the turn).
+                // turn), in Main Phase 2 the end of the turn (more position changes, sets, the end of the turn). The sets come next in both.
                 // Sirocco's boost belongs to that window too: it's the last step before the battle.
-                if (_positionWindowChosen && !(action is MainAction.Repos or MainAction.ToEndPhase ||
+                if (_positionWindowChosen && !(action is MainAction.Repos or MainAction.ToEndPhase or MainAction.SetMonster or MainAction.SetSpell ||
                                                _phase == (int)DuelPhase.Main1 && action == MainAction.ToBattlePhase ||
-                                               _phase == (int)DuelPhase.Main1 && action == MainAction.Activate && SearchHost.Is(id, BlackwingSiroccoTheDawn) ||
-                                               _phase == (int)DuelPhase.Main2 && action is MainAction.SetMonster or MainAction.SetSpell))
+                                               _phase == (int)DuelPhase.Main1 && action == MainAction.Activate && SearchHost.Is(id, BlackwingSiroccoTheDawn)))
                     return false;
                 if (action == MainAction.Repos)
                 {
-                    int match = Array.FindIndex(_repositionable, c => SearchHost.Is(c.ID, id));
-                    if (match < 0) return false;
-                    var card = _repositionable[match];
-                    // Flip Summons stay available throughout Main Phase 1. Face-up position changes in either Main Phase; choosing
+                    // A Flip Summon is a summon, not a position change: before the position and set windows (Finish checks
+                    // the exact card, as a face-up copy can share its id). Face-up position changes in either Main Phase; choosing
                     // one opens the position window above (the other plays are declined).
-                    if ((card.Position & 0x5) == 0) return _phase == (int)DuelPhase.Main1;
+                    var copies = _repositionable.Where(c => SearchHost.Is(c.ID, id)).ToList();
+                    if (!copies.Any(c => (c.Position & 0x5) != 0))
+                        return copies.Count > 0 && FlipSummonAllowed;
                     if (_phase is not ((int)DuelPhase.Main1 or (int)DuelPhase.Main2)) return false;
                 }
                 if (action is MainAction.SetMonster or MainAction.SetSpell)
                 {
                     bool setWindowPhase = _phase == (int)DuelPhase.Main2 || _phase == (int)DuelPhase.Main1;
-                    // In Main Phase 1 (no Battle Phase) face-up position changes come first; in Main Phase 2 sets and position
-                    // changes go in either order (both are the end of the turn).
-                    if (!_rules.ClearingHandForAllure && !SetsAnytime(id, action) &&
-                        (!setWindowPhase || !_allowSetsBeforePlays && _faceUpPositionChangeAvailable && _phase == (int)DuelPhase.Main1)) return false;
+                    // The end of the turn is one window: position changes, then sets. Picking a set with position changes still on offer declines
+                    // them; it doesn't have to wait for one.
+                    if (!_rules.ClearingHandForAllure && !SetsAnytime(id, action) && !setWindowPhase) return false;
                 }
                 if (action == MainAction.Activate && SearchHost.Is(id, PlaguespreaderZombie) && own != null && theirs != null)
                     _plagueMayRevive ??= CardRules.PlaguespreaderMayRevive(own, theirs, _host!.ExtraDeckCodes(0), idle.CanBattlePhase);
@@ -426,6 +421,10 @@ namespace BotTest.Game.AI.Brains
                 return true;
             }
 
+            /// <summary>Flip Summons: either Main Phase (Main Phase 2: e.g. Ryko for a monster the battle failed to kill), before the position and set windows (the Allure check's sets don't close it).</summary>
+            private bool FlipSummonAllowed => (_phase is (int)DuelPhase.Main1 or (int)DuelPhase.Main2) && !_positionWindowChosen &&
+                (!_setWindowChosen || _rules.ClearingHandForAllure);
+
             /// <summary>
             /// A set the timing rules don't hold back: only the card the brain's routine plans to set.
             /// (Not AlwaysSet cards: Trap Dustshoot waits for the set window like any set)
@@ -446,6 +445,8 @@ namespace BotTest.Game.AI.Brains
                     !_own.Monsters.Any(monster => monster.FaceUp && monster.AttackPosition) &&
                     choices.Any(c => c.Response.Action is MainAction.SetSpell or MainAction.ToEndPhase))
                     choices.RemoveAll(c => c.Response.Action == MainAction.ToBattlePhase);
+                if (!FlipSummonAllowed)
+                    choices.RemoveAll(c => c.Response.Action == MainAction.Repos && SearchActions.IsFlipSummon(_idle, c.Response));
                 // Sets stay on offer beside the plays: the search sees the set window as one move
                 // (SearchActions.SetWindowKey) next to them, and monster sets next to the Normal Summon. Once the
                 // line's set plan is played out, no more spells/traps are set.

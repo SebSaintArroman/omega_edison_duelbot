@@ -17,6 +17,13 @@ internal sealed class TurnActivations
         _effects.Clear();
     }
 
+    /// <summary>Puts back what a bot that stopped mid-turn had recorded (RejoinMemory).</summary>
+    internal void Restore(IEnumerable<int> cards, IEnumerable<string> effects)
+    {
+        _cards.UnionWith(cards);
+        _effects.UnionWith(effects);
+    }
+
     internal void ClearCards() => _cards.Clear();
 
     internal void MarkCardActivated(int cardId)

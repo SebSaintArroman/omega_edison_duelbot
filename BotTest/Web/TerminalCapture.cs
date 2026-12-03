@@ -23,7 +23,24 @@ public static class TerminalCapture
                 return;
             _installed = true;
         }
+        OpenFile();
         Console.SetOut(new TeeWriter(Console.Out));
+    }
+
+    // The same lines on disk, so they outlast a crash: duel-logs/terminal.log (the run before: terminal-previous.log).
+    private static StreamWriter? _file;
+
+    private static void OpenFile()
+    {
+        try
+        {
+            string path = Path.Combine(OmegaBotWrapper.Logging.DuelLogOptions.Directory, "terminal.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path))
+                File.Move(path, Path.ChangeExtension(path, null) + "-previous.log", overwrite: true);
+            _file = new StreamWriter(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
+        }
+        catch { /* the page still shows them */ }
     }
 
     /// <summary>Lines numbered above <paramref name="after"/> (at most <paramref name="max"/>, the latest ones).</summary>
@@ -48,6 +65,8 @@ public static class TerminalCapture
     {
         lock (Sync)
         {
+            try { _file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {text}"); }
+            catch { _file = null; }
             Lines.AddLast(new TerminalLine(_next++, DateTimeOffset.Now, text));
             while (Lines.Count > MaxLines)
                 Lines.RemoveFirst();

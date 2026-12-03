@@ -386,6 +386,11 @@ namespace BotTest.Game.AI.Search
                     return null;
             }
         }
+        /// <summary>A "change position" of a face-down monster: a Flip Summon.</summary>
+        public static bool IsFlipSummon(IdleCmdData idle, IdleCmdResponse response) => response.Action == MainAction.Repos &&
+            (idle.ReposableCards ?? Array.Empty<DynamicCard>()).Any(card => card.ActionIndex != null &&
+                card.ActionIndex.Length > (int)MainAction.Repos && card.ActionIndex[(int)MainAction.Repos] == response.Index && (card.Position & 0x5) == 0);
+
         public static byte[] Packet(IdleCmdResponse response) => Packet((int)response.Action, response.Index);
         public static byte[] Packet(BattleCmdResponse response) => Packet((int)response.Action, response.Index);
 

@@ -68,7 +68,8 @@ namespace BotTest.Game.AI.Search
                                 MainAction.SpSummon => SummonWeight(CardFor(idle.SpecialSummonableCards, MainAction.SpSummon, c.Response.Index)),
                                 MainAction.Activate => 3,
                                 MainAction.SetMonster => canSummon ? 0.3 : 1,
-                                MainAction.SetSpell => 0.8,
+                                // Our sets share one weight: the set window is one move, however many cards could be set.
+                                MainAction.SetSpell => 0.8 / (prompt.Player == 0 ? Math.Max(1, choices.Count(o => o.Response.Action == MainAction.SetSpell)) : 1),
                                 MainAction.Repos => ReposWeight(CardFor(idle.ReposableCards, MainAction.Repos, c.Response.Index)),
                                 _ => 0,
                             };

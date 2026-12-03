@@ -143,7 +143,10 @@ try {
     }
     $env:ASPNETCORE_URLS = 'http://localhost:58966'
     $env:ASPNETCORE_ENVIRONMENT = 'Development'
-    Start-Process -FilePath $exe -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardError $errorLog
+    $bot = Start-Process -FilePath $exe -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardError $errorLog -PassThru
+    # Restarts the bot if it crashes (it then rejoins its duel by itself) and logs how it ended.
+    Start-Process -FilePath 'powershell' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        "`"$(Join-Path $repo 'Watch-DuelBot.ps1')`"", '-BotPid', $bot.Id, '-Exe', "`"$exe`"", '-Project', "`"$project`"")
     Log "started $exe (build from $((Get-Item $exe).LastWriteTime))"
     $deadline = (Get-Date).AddMinutes(3)
     while (-not (Test-Page)) {

@@ -119,6 +119,31 @@ namespace OmegaBotWrapper
             return accepted;
         }
 
+        /// <summary>Whether this bot took over a seat whose duel was already underway (Rejoin).</summary>
+        public bool Rejoined { get; private set; }
+
+        /// <summary>A seat of ours in the middle of a duel that waits for an answer, or null.</summary>
+        public static async Task<(int BotID, string DeckHash, int Turn, BotState State)?> FindUnansweredSeat(OmegaApiClient? api = null, CancellationToken ct = default)
+        {
+            api ??= OmegaApiClient.Default;
+            var list = await api.GetBotList(ct);
+            foreach (var bot in list.Bots ?? Array.Empty<BotInfo>())
+            {
+                var header = await api.GetBotStateHeader(bot.BotID, ct);
+                var state = (BotState)header.CurrentStateCode;
+                if (header.CurrentTurn > 0 && state is not (BotState.None or BotState.WaitingForDeck or BotState.RockPaperScissors))
+                    return (bot.BotID, bot.DeckHash ?? string.Empty, header.CurrentTurn, state);
+            }
+            return null;
+        }
+
+        /// <summary>Takes over a seat whose duel is underway: Omega already has the deck, so nothing is sent.</summary>
+        public void Rejoin(int botId)
+        {
+            BotID = botId;
+            Rejoined = true;
+        }
+
         /// <summary>Why the last Connect failed after finding a free slot (the deck was refused), or null.</summary>
         public string? LastConnectProblem { get; private set; }
         /// <summary>
@@ -284,6 +309,8 @@ namespace OmegaBotWrapper
                 _fieldGeneration++;
             CurrentStateHeader = await _api.GetBotStateHeader(BotID, ct);
             var state = (BotState)CurrentStateHeader.CurrentStateCode;
+            if (Rejoined && state == BotState.WaitingForDeck)
+                return false; // the duel we took over is over: the seat waits for a new bot
             // A new turn seen (the header is read every poll, prompt or not): the brain takes its turn-start snapshot before anything else.
             if (CurrentStateHeader.CurrentTurn > 0 && CurrentStateHeader.CurrentTurn != _lastTurnSeen)
             {

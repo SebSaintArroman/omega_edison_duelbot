@@ -86,7 +86,7 @@ namespace BotTest.Game.AI.Brains
                 .FirstOrDefault(card => card.IsCode(MysticalSpaceTyphoon));
             if (setMst.ID > 0 && !battleAhead && await HoldSetForHeavyStormAsync(context.Header.CurrentTurn, MysticalSpaceTyphoon) == null)
             {
-                context.Bot.LogNote("deck brain: set Mystical Space Typhoon as bait for the opponent's removal");
+                context.Bot.LogNote("deck brain: go to the set window (backup card: Mystical Space Typhoon, as bait for the opponent's removal)");
                 return setMst.SetSpellTrap();
             }
             return null;

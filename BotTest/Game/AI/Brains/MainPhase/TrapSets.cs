@@ -126,7 +126,7 @@ namespace BotTest.Game.AI.Brains
             }
             if (trap.ID > 0 && Rule(DeckRules.SetTraps))
             {
-                StapleNote(context, $"set trap {CardNames.Get(trap.ID)}");
+                StapleNote(context, $"go to the set window (backup card: {CardNames.Get(trap.ID)})");
                 return (trap.SetSpellTrap(), battleAhead, gorzLive);
             }
             return (null, battleAhead, gorzLive);

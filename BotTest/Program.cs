@@ -60,6 +60,12 @@ app.MapPost("/api/duel/rematch", (BotControlService controlService) =>
     return result.Success ? Results.Ok(result) : Results.BadRequest(result);
 });
 
+app.MapPost("/api/duel/rejoin", async (BotControlService controlService) =>
+{
+    var result = await controlService.RejoinDuel();
+    return result.Success ? Results.Ok(result) : Results.BadRequest(result);
+});
+
 app.MapPost("/api/duel/reset", (BotControlService controlService) =>
 {
     var result = controlService.ResetSelection();

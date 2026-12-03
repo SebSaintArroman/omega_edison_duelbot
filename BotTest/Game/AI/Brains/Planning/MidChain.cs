@@ -54,6 +54,7 @@ namespace BotTest.Game.AI.Brains
                 _sentBattleBoosts = null;
                 _battleFaderSentTurn = -1;
             }
+            SaveRejoinMemory(state, data, response);
             RecordCheckpointAnswer(state, data, response); // every turn, ours or theirs (DeckBotBrain.TurnLog)
             if (IsSearchTwin || !IsOwnTurn(_currentHeader))
                 return;

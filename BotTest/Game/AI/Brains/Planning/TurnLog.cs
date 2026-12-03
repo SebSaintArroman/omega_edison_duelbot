@@ -20,8 +20,9 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>The board as a turn began. BeforeDraw: taken before the turn player drew (the header still showed the last turn's
-        /// End Phase, or no phase on turn 1); otherwise Phase = the phase it was taken in, and the draw may be in the hand already.</summary>
-        internal sealed record TurnStartSnapshot(int Turn, bool BeforeDraw, int Phase, SearchView View);
+        /// End Phase, or no phase on turn 1); otherwise Phase = the phase it was taken in, and the draw may be in the hand already.
+        /// Rejoined: the board as a bot that took over mid-turn found it; only a board built at the decision can start from it.</summary>
+        internal sealed record TurnStartSnapshot(int Turn, bool BeforeDraw, int Phase, SearchView View, bool Rejoined = false);
 
         /// <summary>Whose turn: from the parity our main-phase prompts set (unknown on turn 1 until we get one, or it's theirs).</summary>
         private string TurnOwnerWord(int turn) => _ownTurnParity < 0 ? "whose: not known yet" : turn % 2 == _ownTurnParity ? "ours" : "theirs";
@@ -66,7 +67,10 @@ namespace BotTest.Game.AI.Brains
             }
             var pastLinks = _turnStart is { } over && over.Turn < header.CurrentTurn && _checkpoints.Count > 0
                 ? (over.Turn, Links: TurnReplay.GhostLinks(_checkpoints.Select(c => c.ToReplay()).ToList(), _checkpoints.Count)) : ((int, List<GhostLink> Links)?)null;
+            bool rejoined = bot.Rejoined && _rejoinedBot != bot;
             _currentHeader = header;
+            if (rejoined)
+                RestoreRejoinMemory(bot, header);
             // Our hand / their hand size as last seen (the last snapshot or prompt): what this turn's draw is measured against (UndoDraw).
             var lastHand = _lastSeenOwnHand?.ToList();
             int lastTheirHand = _lastSeenTheirHand;
@@ -85,9 +89,12 @@ namespace BotTest.Game.AI.Brains
             // The first poll of a new turn still shows the last turn's End Phase (or no phase on turn 1): nothing drawn yet.
             // Turn 1 has no draw at all, so its snapshot is always a "before the draw" one.
             bool beforeDraw = header.CurrentTurn == 1 || header.CurrentPhase == 0 || (DuelPhase)header.CurrentPhase == DuelPhase.End;
+            // Taken over mid-turn: whatever the phase says, the turn is underway.
+            if (rejoined)
+                beforeDraw = false;
             // Live Omega's first view of a turn is usually its Draw Phase, the card already drawn. The draw is
             // taken back out (the plan's late snapshot), so the rebuilt turn draws it again.
-            if (!beforeDraw && (DuelPhase)header.CurrentPhase == DuelPhase.Draw)
+            if (!rejoined && !beforeDraw && (DuelPhase)header.CurrentPhase == DuelPhase.Draw)
             {
                 bool oursNow = header.CurrentPlayer == 0;
                 if (_ownTurnParity < 0)
@@ -99,8 +106,9 @@ namespace BotTest.Game.AI.Brains
             // Turn 1 too when it reads Draw Phase (no draw on turn 1): the opening hand is what turn 2's draw is measured against.
             if ((DuelPhase)header.CurrentPhase != DuelPhase.Draw || header.CurrentTurn == 1)
                 (_lastSeenOwnHand, _lastSeenTheirHand) = (view.OwnHand.ToList(), view.EnemyHandCount);
-            _turnStart = new TurnStartSnapshot(header.CurrentTurn, beforeDraw, header.CurrentPhase, view);
-            RecordPosition(bot, header, view, beforeDraw);
+            _turnStart = new TurnStartSnapshot(header.CurrentTurn, beforeDraw, header.CurrentPhase, view, rejoined);
+            if (!rejoined)
+                RecordPosition(bot, header, view, beforeDraw);
             bot.LogNote($"turn log: turn {header.CurrentTurn} ({TurnOwnerWord(header.CurrentTurn)}) starts; snapshot {SnapshotWhen(_turnStart)}: " +
                         $"our hand {view.OwnHand.Count}, field {view.OwnMonsters.Count}+{view.OwnSpells.Count}; " +
                         $"their hand {view.EnemyHandCount}, field {view.EnemyMonsters.Count}+{view.EnemySpells.Count}; LP {view.LifePoints[0]} / {view.LifePoints[1]}");
@@ -816,7 +824,7 @@ namespace BotTest.Game.AI.Brains
         private async Task<SearchOutcome?> TurnStartSearchAsync(DuelBotWrapper bot, BotState rootState, List<string> options, string brainKey, CancellationToken ct,
             int? checkBudgetMs = null, bool onlyAtDecision = false)
         {
-            if (!SearchHost.Available || _turnStart is not { BeforeDraw: true } start || start.Turn != _currentHeader.CurrentTurn || _ownTurnParity < 0 ||
+            if (!SearchHost.Available || _turnStart is not { } start || !(start.BeforeDraw || start.Rejoined) || start.Turn != _currentHeader.CurrentTurn || _ownTurnParity < 0 ||
                 _checkpoints.Count == 0 || _checkpoints[^1].Answer != null || !Mcts.SameKind(_checkpoints[^1].State, rootState))
             {
                 if (!onlyAtDecision)
@@ -825,16 +833,18 @@ namespace BotTest.Game.AI.Brains
             }
             bool ours = start.Turn % 2 == _ownTurnParity;
             var checkpoints = _checkpoints.Select(c => c.ToReplay()).ToList();
-            var replay = TurnReplay.Prepare(start.View, ours, start.Turn, checkpoints, options);
-            replay.Start.BlankNextDraw = !ours;
+            // Taken over mid-turn: the turn's start is unknown, so there's nothing to replay from it (and its tree is never kept).
+            var replay = start.Rejoined ? null : TurnReplay.Prepare(start.View, ours, start.Turn, checkpoints, options);
+            if (replay != null)
+                replay.Start.BlankNextDraw = !ours;
             var now = _checkpoints[^1].View;
             string rootKey = DecisionKey.Of(rootState, now, options);
-            string dealt = replay.DescribeStart();
+            string dealt = replay?.DescribeStart() ?? $"rejoined, prompt {checkpoints.Count}";
             // The board built at the decision itself (only the chain or attack in progress replayed); none reaches it: from the turn's start.
             var found = await AtDecisionAsync(bot, rootState, options, rootKey, checkpoints, start.View, ours, quiet: checkBudgetMs != null);
             if (found != null)
                 replay = found;
-            else if (onlyAtDecision)
+            else if (onlyAtDecision || replay == null)
                 return null;
             else if (checkBudgetMs == null)
                 bot.LogNote($"search: from the turn's start: replaying {checkpoints.Count - 1} prompt(s) of ours this turn to this {rootState}, " +

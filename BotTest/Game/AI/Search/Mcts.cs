@@ -1755,7 +1755,7 @@ namespace BotTest.Game.AI.Search
                         openingSetAvailable = false;
                         if (candidates.Count > 0)
                         {
-                            var rules = MoveRules.ForMain(prompt, opening, true, host, setWindowChosen, allowSetsBeforePlays: true);
+                            var rules = MoveRules.ForMain(prompt, opening, true, host, setWindowChosen);
                             var blocked = brain?.BlockedIdleMoves(prompt, opening);
                             openingSetAvailable = candidates.Any(card => rules.Allowed(card.ID, MainAction.SetMonster) &&
                                 blocked?.Contains((MainAction.SetMonster, card.ActionIndex[(int)MainAction.SetMonster])) != true);
@@ -2059,7 +2059,7 @@ namespace BotTest.Game.AI.Search
                         }
                         routineNext = routine.Steps.Count; // a step not on offer: the routine breaks off here
                     }
-                    if (rootReached && inTree && OptionsFor(prompt, ours, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, allowSetsBeforePlays: node == _start, brain: brain, setPlanDone: PlanDone())
+                    if (rootReached && inTree && OptionsFor(prompt, ours, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone())
                             is { Count: > 0 } rawOptions &&
                         (node == _start && _rootState == BotState.SelectChain && prompt.Data is IdleCmdData && !chainWindowPassed
                             ? ChainWindowFromIdle(rawOptions, LiveRootKeys ?? RootOptionKeys())
@@ -2200,8 +2200,8 @@ namespace BotTest.Game.AI.Search
                         {
                             var packet = brain.Decide(prompt);
                             string? prior = packet == null ? null : MatchKey(options, packet, prompt.State);
-                            if (prior != null && spellSets.Count > 0 && prior.StartsWith(SearchActions.SetSpellPrefix, StringComparison.Ordinal))
-                                prior = SearchActions.SetWindowKey; // the brain's set: its way into the set window
+                            if (packet is { Length: >= 2 } && spellSets.Count > 0 && BitConverter.ToUInt16(packet, 0) == (ushort)MainAction.SetSpell)
+                                prior = SearchActions.SetWindowKey; // the brain's set, whichever card: go to the set window
                             // ...and the moves it held back here: the brain's rules as penalties on the lines that break them.
                             var holds = brain.HoldsFor(options.Concat(treeOptions).Select(o => o.Key).Distinct());
                             Interlocked.Add(ref HoldsMatched, holds.Count);
@@ -2353,7 +2353,7 @@ namespace BotTest.Game.AI.Search
                         // A rollout brain is a proposal, not permission to bypass a hard search rule or phase window.
                         // Let the brain enter the set window when it has declined the other plays.
                         if (prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd or BotState.SelectChain or BotState.SelectPosition &&
-                            OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, allowSetsBeforePlays: true, brain: brain, setPlanDone: PlanDone())
+                            OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone())
                                 is { Count: > 0 } offered)
                         {
                             legal = offered;
@@ -3376,7 +3376,7 @@ namespace BotTest.Game.AI.Search
                         if (rootReached && next < steps.Count && prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd)
                         {
                             var step = steps[next];
-                            var options = OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, allowSetsBeforePlays: next == 0, brain: brain) ?? new List<Option>();
+                            var options = OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain) ?? new List<Option>();
                             var key = step.State == prompt.State ? match(step, options.Select(o => o.Key).ToList()) : null;
                             if (key != null && !MoveRules.PlanStepAllowed(key, host))
                                 key = null;
@@ -3398,7 +3398,7 @@ namespace BotTest.Game.AI.Search
                             ? new byte[] { 1, gardna }
                             : brain?.Decide(prompt) ?? MctsPolicy.Answer(prompt, rng, line, host);
                         if (prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd or BotState.SelectPosition &&
-                            OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, allowSetsBeforePlays: true, brain: brain)
+                            OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain)
                                 is { Count: > 0 } legal)
                         {
                             var matched = brain != null ? AskAgainIfRefused(brain, prompt, legal, answer).Proposed : MatchOption(legal, answer, prompt.State);
@@ -3468,13 +3468,13 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         /// <param name="ourTurn">Our own decision in our turn: drop field effects we already used this turn, and moves the deck bans.</param>
         private List<Option>? OptionsFor(Prompt prompt, bool ourTurn, Random rng, DuelHost? host = null, bool setWindowChosen = false, bool positionWindowChosen = false,
-            bool allowSetsBeforePlays = false, SearchBrain? brain = null, bool setPlanDone = false)
+            SearchBrain? brain = null, bool setPlanDone = false)
         {
             switch (prompt.Data)
             {
                 case IdleCmdData idle:
                 {
-                    var rules = MoveRules.ForMain(prompt, idle, ourTurn, host, setWindowChosen, allowSetsBeforePlays && ourTurn, positionWindowChosen, setPlanDone);
+                    var rules = MoveRules.ForMain(prompt, idle, ourTurn, host, setWindowChosen, positionWindowChosen, setPlanDone);
                     var choices = SearchActions.Idle(idle, ourTurn && UsedEffects == null ? _usedThisTurn : null, rules.Allowed)
                         .Where(c => !ourTurn || UsedEffects == null || c.Response.Action != MainAction.Activate || !(c.Key.Contains("@0.4.") || c.Key.Contains("@0.8.")) ||
                                     !long.TryParse(c.Key[(c.Key.LastIndexOf(':') + 1)..], out long desc) || !EffectUsed(SearchActions.KeyCardId(c.Key), desc))

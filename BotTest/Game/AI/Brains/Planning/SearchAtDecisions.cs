@@ -309,15 +309,17 @@ namespace BotTest.Game.AI.Brains
             // turn; no more spell/trap sets once its set plan is played out.
             bool inSetWindow = !IsSearchTwin && InSetWindow(context.Header), setPlanDone = inSetWindow && SetPlanDone(context.Header);
             if (inSetWindow)
-                choices = choices.Where(c => c.Response.Action is MainAction.SetMonster or MainAction.Repos or MainAction.ToEndPhase ||
+                choices = choices.Where(c => c.Response.Action is MainAction.SetMonster or MainAction.ToEndPhase ||
+                                             c.Response.Action == MainAction.Repos && !SearchActions.IsFlipSummon(data, c.Response) ||
                                              c.Response.Action == MainAction.SetSpell && !setPlanDone).ToList();
             var brainKey = choices.FirstOrDefault(c => c.Response.Action == brainChoice.Action && c.Response.Index == brainChoice.Index)?.Key;
-            // The spell/trap sets are one move, the set window (SearchActions.SetWindowKey): the brain's set is its way in.
+            // The spell/trap sets are one move, the set window (SearchActions.SetWindowKey). A brain's set means "go to the set window", whichever
+            // card it names (even a forbidden one); the card is only the backup when the search has no result or no set plan.
             var spellSets = choices.Where(c => c.Response.Action == MainAction.SetSpell).ToList();
             var keys = choices.Where(c => c.Response.Action != MainAction.SetSpell).Select(c => c.Key).ToHashSet();
             if (spellSets.Count > 0)
                 keys.Add(SearchActions.SetWindowKey);
-            string? searchBrainKey = brainKey != null && spellSets.Count > 0 && brainKey.StartsWith(SearchActions.SetSpellPrefix, StringComparison.Ordinal)
+            string? searchBrainKey = spellSets.Count > 0 && brainChoice.Action == MainAction.SetSpell
                 ? SearchActions.SetWindowKey : brainKey;
             if (searchBrainKey == null && inSetWindow && keys.Contains("end"))
             {
@@ -341,7 +343,7 @@ namespace BotTest.Game.AI.Brains
             var outcome = await SearchUntilSureAsync(context.Bot, BotState.SelectIdleCmd, searchBrainKey, all.Select(c => c.Key).ToList(), keys, summonUsed,
                 battleDone: phase == DuelPhase.Main2, inBattle: false, ct);
             if (outcome == null)
-                return searchBrainKey == SearchActions.SetWindowKey ? brainChoice : ResponseFor(searchBrainKey);
+                return searchBrainKey == SearchActions.SetWindowKey ? (brainKey != null ? brainChoice : spellSets[0].Response) : ResponseFor(searchBrainKey);
             var better = Better(context.Bot, outcome, searchBrainKey, keys, "main", turn);
             string chosenKey = better?.Key ?? searchBrainKey;
             if (chosenKey == SearchActions.SetWindowKey)

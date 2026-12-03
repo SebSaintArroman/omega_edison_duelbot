@@ -165,6 +165,7 @@ function updateState(state) {
   startButton.textContent = autoEnabled ? "Pause auto-start" : "Resume auto-start";
   startButton.className = autoEnabled ? "button button-secondary" : "button button-primary";
   deckSelect.disabled = state.isBusy;
+  rejoinButton.disabled = duelRunning;
   // Not while it's being typed in.
   if (state.thinkSeconds && (document.activeElement !== thinkSeconds || !thinkSeconds.value) && !thinkSecondsSaving) {
     thinkSeconds.max = state.maxThinkSeconds;
@@ -1158,6 +1159,8 @@ deckSelect.addEventListener("change", () => {
   renderDeckCarousel();
   saveSelection().catch(showError);
 });
+const rejoinButton = document.getElementById("rejoinButton");
+rejoinButton.addEventListener("click", () => postAction("/api/duel/rejoin").catch(showError));
 startButton.addEventListener("click", () => postAction(`/api/duel/auto?enabled=${!autoEnabled}`).catch(showError));
 thinkSeconds.addEventListener("change", async () => {
   const seconds = Math.round(Number(thinkSeconds.value));

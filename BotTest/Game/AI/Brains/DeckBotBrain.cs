@@ -174,6 +174,8 @@ namespace BotTest.Game.AI.Brains
             if (context.StateData is IdleCmdData or BattleCmdData)
                 _ownTurnParity = header.CurrentTurn % 2;
             ResetForNewDuelOrTurn(header);
+            if (context.StateData is IdleCmdData rejoinedIdle)
+                InferNormalSummonAfterRejoin(context.Bot, header, rejoinedIdle);
 
             // The first prompt of every turn: get the play search ready (cards scored, engines loaded).
             if (!IsSearchTwin)

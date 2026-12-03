@@ -52,7 +52,7 @@ public static class DeckCatalog
         Func<IBotBrain> brainFactory) =>
         new(formatId, formatName, deckId, deckName, deckId,
             () => ScoringTable.Attach(new DuelBotWrapper(deckName, deckHash, brainFactory()), deckId),
-            () => ScoringTable.Check(deckId, brainFactory()));
+            () => ScoringTable.Check(deckId, brainFactory()), deckHash);
 }
 
 public sealed record DeckDefinition(
@@ -62,4 +62,5 @@ public sealed record DeckDefinition(
     string DeckName,
     string AssetDeckId,
     Func<DuelBotWrapper> Factory,
-    Action CheckScoring);
+    Action CheckScoring,
+    string DeckHash);

@@ -39,6 +39,8 @@ public sealed class BotControlService
     public BotControlService()
     {
         RegisterCardNamesForLogs();
+        Directory.CreateDirectory(DuelLogOptions.Directory);
+        DeckBotBrain.RejoinMemoryPath = Path.Combine(DuelLogOptions.Directory, "rejoin-memory.json");
         // Master Duel only, with "Random deck" first.
         _formatOptions = DeckCatalog.Definitions
             .GroupBy(deck => new { deck.FormatId, deck.FormatName })
@@ -108,6 +110,11 @@ public sealed class BotControlService
                 await Task.Delay(AutoPollMs);
                 if (!_autoEnabled)
                     continue;
+                if (!IsBusyNow() && await TryRejoinAsync(auto: true) is { } rejoined)
+                {
+                    await rejoined;
+                    continue;
+                }
                 Task run;
                 lock (_sync)
                 {
@@ -123,6 +130,61 @@ public sealed class BotControlService
                 // The loop must never stop: a failed attempt waits for the next poll.
             }
         }
+    }
+
+    // ---------------------------------------------------------------- rejoin
+
+    // The auto-start's takeovers of one and the same prompt: it gives up after a few (the button still works).
+    private (int Turn, OmegaBotWrapper.Enum.BotState State) _rejoinedAt;
+    private int _rejoinsThere;
+    private const int MaxAutoRejoins = 3;
+
+    private bool IsBusyNow()
+    {
+        lock (_sync)
+            return _isBusy;
+    }
+
+    /// <summary>The run of a duel underway whose seat waits for an answer nobody gives, taken over with its own deck; null: there's none.</summary>
+    private async Task<Task?> TryRejoinAsync(bool auto)
+    {
+        (int BotID, string DeckHash, int Turn, OmegaBotWrapper.Enum.BotState State)? found;
+        try { found = await DuelBotWrapper.FindUnansweredSeat(); }
+        catch { return null; }
+        if (found is not { } seat || string.IsNullOrEmpty(seat.DeckHash))
+            return null;
+        var deck = DeckCatalog.Definitions.FirstOrDefault(d => d.DeckHash.ToSafeB64() == seat.DeckHash.ToSafeB64());
+        if (deck is null)
+            return null;
+        lock (_sync)
+        {
+            if (_isBusy)
+                return null;
+            if (auto)
+            {
+                _rejoinsThere = _rejoinedAt == (seat.Turn, seat.State) ? _rejoinsThere + 1 : 1;
+                _rejoinedAt = (seat.Turn, seat.State);
+                if (_rejoinsThere > MaxAutoRejoins)
+                {
+                    if (_rejoinsThere == MaxAutoRejoins + 1)
+                        AddLog($"Stopped rejoining by itself: {MaxAutoRejoins} tries at the same decision failed. Press Rejoin duel to try again.", "error");
+                    return null;
+                }
+            }
+            string note = $"Rejoining the duel underway (turn {seat.Turn}, {seat.State}) with {deck.DeckName}.";
+            AddLog(note, "system");
+            Console.WriteLine($"[Rejoin] {note}");
+            return StartDuelLocked(new DeckSelection(deck.FormatId, deck.DeckId, deck.DeckName), requestRematch: false, rejoinBotId: seat.BotID);
+        }
+    }
+
+    public async Task<CommandResult> RejoinDuel()
+    {
+        if (IsBusyNow())
+            return CommandResult.Fail("The bot is already dueling or connecting. Try again in a moment.");
+        return await TryRejoinAsync(auto: false) is null
+            ? CommandResult.Fail("No duel to rejoin: no bot seat is mid-duel and waiting for a move with one of these decks.")
+            : CommandResult.Ok("Rejoining the duel.");
     }
 
     public OptionsResponse GetOptions() => new(_formatOptions, _selectedFormat, _selectedDeckId);
@@ -228,12 +290,12 @@ public sealed class BotControlService
         return CommandResult.Ok("Rematch requested.");
     }
 
-    private Task StartDuelLocked(DeckSelection selection, bool requestRematch, bool auto = false)
+    private Task StartDuelLocked(DeckSelection selection, bool requestRematch, bool auto = false, int? rejoinBotId = null)
     {
         _isBusy = true;
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
-        return Task.Run(() => ExecuteDuelAsync(selection, requestRematch, token, auto));
+        return Task.Run(() => ExecuteDuelAsync(selection, requestRematch, token, auto, rejoinBotId));
     }
 
     public CommandResult ResetSelection()
@@ -331,7 +393,8 @@ public sealed class BotControlService
     }
 
     /// <param name="auto">Started by the auto-start loop: no free bot slot is the normal wait, not an error (nothing logged).</param>
-    private async Task ExecuteDuelAsync(DeckSelection selection, bool requestRematch, CancellationToken ct = default, bool auto = false)
+    private async Task ExecuteDuelAsync(DeckSelection selection, bool requestRematch, CancellationToken ct = default, bool auto = false,
+        int? rejoinBotId = null)
     {
         DuelBotWrapper? bot = null;
 
@@ -387,7 +450,11 @@ public sealed class BotControlService
 
             if (!auto)
                 UpdateStatus("Connecting", $"Trying to connect the bot using {selection.DeckName}...");
-            var connected = await bot.Connect(ct: ct);
+            bool connected = true;
+            if (rejoinBotId is int seat)
+                bot.Rejoin(seat);
+            else
+                connected = await bot.Connect(ct: ct);
 
             if (!connected && bot.LastConnectProblem is string refused)
             {
