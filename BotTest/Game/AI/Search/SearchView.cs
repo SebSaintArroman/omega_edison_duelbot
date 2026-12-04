@@ -41,7 +41,7 @@ namespace BotTest.Game.AI.Search
         /// The rebuild restores what its activation set up (the script's rebuild hook); without them its Standby
         /// Phase summon never comes.</summary>
         int FutureFusionCounter = -1, int FutureFusionCode = 0,
-        /// <summary>Ours: its effects negated while it stays face-up (a synchro Vayu's graveyard effect summoned): the rebuild re-applies it.</summary>
+        /// <summary>Its effects negated while it stays face-up (a synchro Vayu's graveyard effect summoned): the rebuild re-applies it.</summary>
         bool Negated = false,
         /// <summary>Ours: banished when it leaves the field (Plaguespreader Zombie revived by its own effect): the rebuild re-applies it.</summary>
         bool BanishOnLeave = false,

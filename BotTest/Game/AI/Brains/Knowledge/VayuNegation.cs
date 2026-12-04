@@ -27,12 +27,14 @@ namespace BotTest.Game.AI.Brains
         private readonly HashSet<(int Side, int Sequence, int Id)> _vayuNegated = new();
 
         /// <summary>
-        /// Whether this monster's effects are negated. Omega never reports it (Status is always 0), so a Vayu-summoned
+        /// Whether this monster's effects are negated: read from the field (PublicStatus). Where that isn't known, a Vayu-summoned
         /// synchro is tracked from its summon: when a Vayu is banished together with a partner, the synchro it summons
         /// is the "Blackwing" Synchro of their total Level arriving on that side (this turn).
         /// </summary>
         protected bool IsEffectNegated(DynamicCard card) =>
-            card.IsDisabled() || (card.PublicStatus & (int)Status.Disabled) != 0 || _vayuNegated.Contains((card.CurrentCoordinates.Controller, card.CurrentCoordinates.Sequence, card.ID)) ||
+            // The field says (the opponent's view); what we remember only when it doesn't answer.
+            card.PublicKnown ? (card.PublicStatus & (int)Status.Disabled) != 0 :
+            card.IsDisabled() || _vayuNegated.Contains((card.CurrentCoordinates.Controller, card.CurrentCoordinates.Sequence, card.ID)) ||
             IsSummonNegated(card); // ours, summoned negated (Shura's summon from the deck too)
 
         private static bool IsBlackwing(DBCardInfo info)

@@ -483,7 +483,7 @@ namespace OmegaBotWrapper
             card.ActionIndex = new int[16];
             card.ActionActivateIndex = Array.Empty<ActivationCardIndex>();
             (card.SelectSeq, card.OpParam1, card.OpParam2) = (0, 0, 0);
-            (card.PublicStatus, card.Status) = (card.Status, 0);
+            (card.PublicStatus, card.PublicKnown, card.Status) = (card.Status, card.Reason != 0 || card.Status != 0, 0);
             return card;
         }
 
@@ -507,7 +507,7 @@ namespace OmegaBotWrapper
                 return;
             if (card.Reason == 0)
                 card.Reason = theirs.Reason;
-            card.PublicStatus = theirs.Status;
+            (card.PublicStatus, card.PublicKnown) = (theirs.Status, theirs.Reason != 0 || theirs.Status != 0);
             if (card.ReasonCard.Location == 0)
                 card.ReasonCard = FlipOne(theirs.ReasonCard);
             if ((card.AdditionalDescs?.Length ?? 0) == 0)

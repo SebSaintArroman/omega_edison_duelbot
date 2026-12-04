@@ -1472,6 +1472,15 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>What we know right now, for the search: the board as Omega shows it, our deck list, and the deck read.</summary>
+        private static readonly System.Text.RegularExpressions.Regex ContinuousNegationText = new(
+            @"effects of [^.]*monsters?[^.]*are negated|negate the effects of|its effects (are )?negated|negate(s)? its effects",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>Its effects stay negated on the rebuilt board: as the field says, or (not answered) as we remember its summon.</summary>
+        private bool NegatedInRebuild(DynamicCard card, bool negatorUp) =>
+            !card.PublicKnown ? IsSummonNegated(card) :
+            card.IsFaceup() && (card.PublicStatus & (int)Status.Disabled) != 0 && (!negatorUp || IsSummonNegated(card));
+
         // Which Ritual / Fusion / Synchro Monsters were properly summoned, as Omega remembers it (field, graveyards, banished cards): instead
         // of what SummonTracker worked out, wherever Omega says.
         private async Task ReadProperSummonsAsync(DuelBotWrapper bot, SearchView view)
@@ -1562,13 +1571,20 @@ namespace BotTest.Game.AI.Brains
                 BaseAttack: card.ID > 0 && (card.Position & 0x5) != 0 ? card.BaseAttack : -1, BaseDefense: card.ID > 0 && (card.Position & 0x5) != 0 ? card.BaseDefense : -1,
                 Attack: card.ID > 0 && (card.Position & 0x5) != 0 ? card.Attack : -1, Defense: card.ID > 0 && (card.Position & 0x5) != 0 ? card.Defense : -1);
 
+            // A face-up card negating others (Skill Drain) does it on the rebuilt board too, for as long as it is there: not made to last there.
+            bool negatorUp = false;
+            foreach (bool ours in new[] { true, false })
+                foreach (var zone in new[] { CardLocation.MonsterZone, CardLocation.SpellZone })
+                    foreach (var card in await CurrentField.GetBotCardsInZone(zone, ours))
+                        negatorUp |= card.ID > 0 && card.IsFaceup() && !IsEffectNegated(card) && CardDatabase.TryGetCached(card.ID, out var text) &&
+                                     ContinuousNegationText.IsMatch(text.CardText ?? "");
             foreach (var card in await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, true))
                 view.OwnMonsters.Add(ToView(card, card.ID) with { Improper = Summons.ImproperOnField(0, card.CurrentCoordinates.Sequence), ThisTurn = OwnCardThisTurn(true, card), NoAttack = await CannotAttackAfterOwnEffectAsync(card),
                     // Theirs, taken until the End Phase (Brain Control / Mind Control / Change of Heart activated
                     // this turn): it goes back in the rebuilt turn too and doesn't count toward our exposure (C1).
                     // Taken for good (Goyo): ours.
                     Borrowed = card.Owner == 1 && _activations.Cards.Overlaps(TemporaryControlIds),
-                    DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = IsSummonNegated(card), BanishOnLeave = IsBanishOnLeave(card), GladiatorSummoned = IsGladiatorSummoned(card, 0),
+                    DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = NegatedInRebuild(card, negatorUp), BanishOnLeave = IsBanishOnLeave(card), GladiatorSummoned = IsGladiatorSummoned(card, 0),
                     UsedEffectMask = UsedEffectMask(card) });
             foreach (var card in await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, true))
                 view.OwnSpells.Add(WithFutureFusion(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card),
@@ -1585,7 +1601,7 @@ namespace BotTest.Game.AI.Brains
                 if (faceUpMonsters.TryGetValue(z, out var up) && up.ID > 0)
                 {
                     view.EnemyMonsters.Add(ToView(up, up.ID) with { Improper = Summons.ImproperOnField(1, z), Battled = _battle.BattledThisTurn.Contains((_currentHeader.CurrentTurn, z, up.ID)),
-                        PositionLockEnds = PositionLockEnds(up), GladiatorSummoned = IsGladiatorSummoned(up, 1) });
+                        PositionLockEnds = PositionLockEnds(up), Negated = NegatedInRebuild(up, negatorUp), GladiatorSummoned = IsGladiatorSummoned(up, 1) });
                     continue;
                 }
                 var faceDown = new DynamicCard { CurrentCoordinates = new CardCoordinate { Controller = 1, Location = (byte)CardLocation.MonsterZone, Sequence = (byte)z } };

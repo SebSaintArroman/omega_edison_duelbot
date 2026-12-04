@@ -40,7 +40,7 @@ namespace BotTest.Game.AI.Brains
                 return null;
             var enemyMonsters = await GetEnemyMonsterCardsAsync();
             DynamicCard negator = default;
-            foreach (var card in enemyMonsters.Where(card => card.IsFaceup() && !card.IsDisabled()))
+            foreach (var card in enemyMonsters.Where(card => card.IsFaceup() && !IsEffectNegated(card)))
             {
                 if (await TextMatchesAsync(card.ID, DestructionNegatorText))
                 {
@@ -117,7 +117,7 @@ namespace BotTest.Game.AI.Brains
             if (target.ID <= 0)
                 return null;
             int oppLp = await CurrentField.GetBotLifePoints(isOwnSide: false);
-            foreach (var negator in (await GetEnemyMonsterCardsAsync()).Where(card => card.IsFaceup() && !card.IsDisabled() && card.ID > 0))
+            foreach (var negator in (await GetEnemyMonsterCardsAsync()).Where(card => card.IsFaceup() && !IsEffectNegated(card) && card.ID > 0))
             {
                 if (await CardDatabase.GetAsync(negator.ID) is not DBCardInfo info)
                     continue;

@@ -35,7 +35,7 @@ namespace BotTest.Game.AI.Brains
         protected async Task<List<DynamicCard>> AttackableTargetsAsync(List<DynamicCard> theirMonsters)
         {
             var locks = new List<DynamicCard>();
-            foreach (var card in theirMonsters.Where(card => card.ID > 0 && card.IsFaceup() && !card.IsDisabled()))
+            foreach (var card in theirMonsters.Where(card => card.ID > 0 && card.IsFaceup() && !IsEffectNegated(card)))
                 if (await CardDatabase.GetAsync(card.ID) is DBCardInfo info && AttackLockText.IsMatch(info.CardText ?? ""))
                     locks.Add(card);
             return locks.Count > 0 ? locks : theirMonsters;

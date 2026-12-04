@@ -175,5 +175,8 @@ namespace OmegaBotWrapper.Struct
         /// </summary>
         [Newtonsoft.Json.JsonIgnore]
         public int PublicStatus;
+        /// <summary>The opponent's view answered for this card: PublicStatus is the truth, a 0 included.</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public bool PublicKnown;
     }
 }
