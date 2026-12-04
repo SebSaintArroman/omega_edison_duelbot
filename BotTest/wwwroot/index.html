@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Omega Bot AI Room</title>
   <link rel="icon" type="image/png" href="/assets/yellow-gadget.png">
-  <link rel="stylesheet" href="/styles.css?v=21">
+  <link rel="stylesheet" href="/styles.css?v=22">
 </head>
 <body>
   <div class="scene scene-left"></div>
@@ -15,14 +15,14 @@
   <main class="shell">
     <section class="grid main-grid">
       <article class="panel panel-selection">
-        <div class="panel-head setup-head">
+        <div class="panel-head panel-head-inline setup-head">
           <span class="panel-kicker">Setup</span>
+          <span id="statusBadge" class="status-badge">Ready</span>
         </div>
 
         <div class="setup-row">
           <button id="startButton" class="button button-secondary" type="button">Pause auto-start</button>
           <button id="rejoinButton" class="button button-secondary" type="button" title="Take over a duel the bot dropped out of">Rejoin duel</button>
-          <span id="statusBadge" class="status-badge">Ready</span>
         </div>
 
         <label class="think-time">
@@ -107,6 +107,6 @@
 
   <div id="versionBadge" class="version-badge" aria-label="Installed version"></div>
 
-  <script src="/app.js?v=21" defer></script>
+  <script src="/app.js?v=22" defer></script>
 </body>
 </html>

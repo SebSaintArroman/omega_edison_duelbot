@@ -134,7 +134,7 @@ namespace BotTest.Game.AI.Brains
                         var key = (own ? 0 : 1, (int)zone, (int)card.CurrentCoordinates.Sequence);
                         seen.Add(key);
                         string facts = $"{OmegaBotWrapper.Logging.CardNames.Get(card.ID)} at {At(card.CurrentCoordinates)}: texts [{string.Join(" | ", card.AdditionalTexts ?? Array.Empty<string>())}], " +
-                                       $"descs [{string.Join(" ", card.AdditionalDescs ?? Array.Empty<int>())}], reason 0x{card.Reason:x} by {At(card.ReasonCard)}, status 0x{card.Status:x}, " +
+                                       $"descs [{string.Join(" ", card.AdditionalDescs ?? Array.Empty<int>())}], reason 0x{card.Reason:x} by {At(card.ReasonCard)}, status 0x{card.Status:x} public 0x{card.PublicStatus:x}, " +
                                        $"negator {At(card.Negator)}, negating {At(card.Negating)}, equips {All(card.EquipCards)}, targets own [{All(card.OwnTargets)}] chain [{All(card.ChainOnlyOwnTargets)}] " +
                                        $"of it [{All(card.TargetCards)}] now [{All(card.CurrentChainTargets)}], special {card.IsSpecialSummoned}";
                         if (_loggedCardFacts.TryGetValue(key, out var had) && had == facts)

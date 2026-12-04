@@ -5,6 +5,8 @@ using static BotTest.Game.AI.CardId;
 namespace BotTest.Game.AI.Search
 {
     /// <summary>A card on the field as the bot sees it. Code 0 = face-down and unknown.</summary>
+    internal readonly record struct EffectMark(int Side, bool Monster, int Zone, int Code, int Source, int Text);
+
     internal sealed record ViewCard(int Code, int Sequence, uint Position, int Owner, bool Attacked,
         (int Controller, int Location, int Sequence)? EquipTarget,
         List<(int Controller, int Location, int Sequence)> Targets,
@@ -85,6 +87,10 @@ namespace BotTest.Game.AI.Search
         /// <summary>Cards we know are in their hand (seen going back to it, revealed by Trap Dustshoot...): the search plays them.</summary>
         public List<int> EnemyKnownHand { get; } = new();
 
+        /// <summary>Effects other cards gave a face-up card, as Omega shows them on it (EffectHistory): side, whether a monster, zone, the card,
+        /// the card that gave it and the number of the text. Not copied to clones: read once, as the board is seen.</summary>
+        public List<EffectMark> EffectMarks { get; } = new();
+
         public int[] LifePoints { get; } = new int[2];
         public List<int> OwnHand { get; } = new();
         public List<int> OwnDeck { get; } = new();
@@ -101,6 +107,9 @@ namespace BotTest.Game.AI.Search
         /// <summary>Graveyard copies that weren't properly summoned (can't be revived), by id: ours, theirs.</summary>
         public Dictionary<int, int> OwnGraveImproper { get; } = new();
         public Dictionary<int, int> EnemyGraveImproper { get; } = new();
+        /// <summary>The same among the banished cards.</summary>
+        public Dictionary<int, int> OwnBanishedImproper { get; } = new();
+        public Dictionary<int, int> EnemyBanishedImproper { get; } = new();
         public List<ViewCard> EnemyMonsters { get; } = new();
         public List<ViewCard> EnemySpells { get; } = new();
         /// <summary>Their unknown face-down monsters, by zone: what the deck read says each likely is (card,
@@ -284,6 +293,8 @@ namespace BotTest.Game.AI.Search
             v.EnemyMonsters.AddRange(EnemyMonsters); v.EnemySpells.AddRange(EnemySpells);
             foreach (var kv in OwnGraveImproper) v.OwnGraveImproper[kv.Key] = kv.Value;
             foreach (var kv in EnemyGraveImproper) v.EnemyGraveImproper[kv.Key] = kv.Value;
+            foreach (var kv in OwnBanishedImproper) v.OwnBanishedImproper[kv.Key] = kv.Value;
+            foreach (var kv in EnemyBanishedImproper) v.EnemyBanishedImproper[kv.Key] = kv.Value;
             foreach (var kv in ArrivedThisTurn) v.ArrivedThisTurn[kv.Key] = kv.Value;
             foreach (var kv in EnemyArrivedThisTurn) v.EnemyArrivedThisTurn[kv.Key] = kv.Value;
             foreach (var kv in EnemySetMonsterOdds) v.EnemySetMonsterOdds[kv.Key] = kv.Value;
@@ -423,6 +434,19 @@ namespace BotTest.Game.AI.Search
             position.Allowed.AddRange(Allowed);
             position.SkipTurns = SkipTurns;
             position.OnlyAttackerZone = OnlyAttackerZone;
+            // Entries of one group are alternatives: at most one of them per line.
+            var rolls = new Dictionary<string, double>();
+            bool Drawn(double chance, string? group)
+            {
+                if (chance >= 1)
+                    return true;
+                if (group == null)
+                    return rng.NextDouble() < chance;
+                if (!rolls.TryGetValue(group, out double left))
+                    left = rng.NextDouble();
+                rolls[group] = left - chance;
+                return left >= 0 && left < chance;
+            }
             if (MidTurnPhase != 0)
             {
                 // Built at the decision: no turns are skipped, the duel starts in this turn (engine turn 1 + SkipTurns, as before).
@@ -431,21 +455,10 @@ namespace BotTest.Game.AI.Search
                 position.StartTurn = 1 + SkipTurns;
                 position.SkipTurns = 0;
                 position.TurnPlayerNormalSummonUsed = MidTurnPlayer == 0 ? NormalSummonUsed : EnemyNormalSummonUsed;
-                var rolls = new Dictionary<string, double>();
-                position.Ghosts.AddRange(Ghosts.Where(g =>
-                {
-                    if (g.Chance >= 1)
-                        return true;
-                    if (g.Group == null)
-                        return rng.NextDouble() < g.Chance;
-                    if (!rolls.TryGetValue(g.Group, out double left))
-                        left = rng.NextDouble();
-                    rolls[g.Group] = left - g.Chance;
-                    return left >= 0 && left < g.Chance;
-                }));
+                position.Ghosts.AddRange(Ghosts.Where(g => Drawn(g.Chance, g.Group)));
             }
             position.RealTurn = RealTurn;
-            position.History.AddRange(History.Where(h => h.Chance >= 1 || rng.NextDouble() < h.Chance));
+            position.History.AddRange(History.Where(h => Drawn(h.Chance, h.Group)));
 
             var placed = new Dictionary<(int, int, int), int>();
             var links = new List<(int Index, ViewCard Card, int Controller)>();
@@ -566,7 +579,7 @@ namespace BotTest.Game.AI.Search
             Pile(OwnHand.Concat(deck.Take(draws).Select((code, index) => index < knownTopCount ? code : InertCard)),
                 0, SearchPosition.LocHand, SearchPosition.PosFaceDown);
             Pile(OwnGrave, 0, SearchPosition.LocGrave, SearchPosition.PosFaceUp, OwnGraveImproper, ArrivedThisTurn);
-            Pile(OwnBanished, 0, SearchPosition.LocRemoved, SearchPosition.PosFaceUp, thisTurn: ArrivedThisTurn);
+            Pile(OwnBanished, 0, SearchPosition.LocRemoved, SearchPosition.PosFaceUp, OwnBanishedImproper, ArrivedThisTurn);
             Pile(OwnExtra, 0, SearchPosition.LocExtra, SearchPosition.PosFaceDown);
             // The deck in order, bottom first, each at sequence 0: the engine puts a sequence-0 card on top (push_back) and
             // shuffles the deck for any sequence of 2 or more, so the old 0,1,2... numbering lost the known top cards. A replay
@@ -575,7 +588,7 @@ namespace BotTest.Game.AI.Search
                 if (Known(deck[i]))
                     position.Add(deck[i], 0, SearchPosition.LocDeck, 0, SearchPosition.PosFaceDown).KnownDeckTop = i < knownTopCount;
             Pile(EnemyGrave, 1, SearchPosition.LocGrave, SearchPosition.PosFaceUp, EnemyGraveImproper, EnemyArrivedThisTurn);
-            Pile(EnemyBanished, 1, SearchPosition.LocRemoved, SearchPosition.PosFaceUp, thisTurn: EnemyArrivedThisTurn);
+            Pile(EnemyBanished, 1, SearchPosition.LocRemoved, SearchPosition.PosFaceUp, EnemyBanishedImproper, EnemyArrivedThisTurn);
             // No guessing at their unknown cards: only the cards we know are in their hand; their draws are inert
             // (Bubble Blaster, an equip only for Bubbleman), so their turn plays out with what we know. What their
             // unknown cards might do is the evaluator's threat term instead (BoardEvaluator.Threat).

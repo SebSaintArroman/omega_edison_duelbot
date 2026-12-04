@@ -32,7 +32,7 @@ namespace BotTest.Game.AI.Brains
         /// is the "Blackwing" Synchro of their total Level arriving on that side (this turn).
         /// </summary>
         protected bool IsEffectNegated(DynamicCard card) =>
-            card.IsDisabled() || _vayuNegated.Contains((card.CurrentCoordinates.Controller, card.CurrentCoordinates.Sequence, card.ID)) ||
+            card.IsDisabled() || (card.PublicStatus & (int)Status.Disabled) != 0 || _vayuNegated.Contains((card.CurrentCoordinates.Controller, card.CurrentCoordinates.Sequence, card.ID)) ||
             IsSummonNegated(card); // ours, summoned negated (Shura's summon from the deck too)
 
         private static bool IsBlackwing(DBCardInfo info)

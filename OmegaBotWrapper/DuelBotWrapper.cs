@@ -405,12 +405,117 @@ namespace OmegaBotWrapper
 
             async Task<DynamicCard> FetchCardAsync()
             {
+                // Their face-up field cards: their own view (in the graveyard its facts are left over from the field), which holds more (one request). With an activation possibly on the chain
+                // both are read, below: the bot's view has the chain's targets.
+                if (controller == 1 && location is 4 or 8 && _api.GetType() == typeof(OmegaApiClient) &&
+                    (BotState)CurrentStateHeader.CurrentStateCode is BotState.SelectIdleCmd or BotState.SelectBattleCmd &&
+                    await PublicIdAsync(location, sequence) is > 0 and var id &&
+                    await PublicViewAsync(1, location, sequence) is { } seen && seen.ID == id && seen.IsFaceup())
+                {
+                    CardDatabase.RegisterAlias(seen.ID, seen.Alias);
+                    return FromTheirView(seen);
+                }
+                // The opponent's view of the same card, asked for at the same time (live only: offline boards have no such view).
+                var other = location is 4 or 8 && _api.GetType() == typeof(OmegaApiClient)
+                    ? PublicViewAsync(controller, location, sequence) : null;
                 var card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
+                if (other != null && card.ID > 0 && card.IsFaceup() && await other is { } theirs)
+                    AddPublicFacts(ref card, theirs);
                 // Visible cards carry their official id as Alias: lets the card database resolve server-only ids.
                 if (card.ID > 0)
                     CardDatabase.RegisterAlias(card.ID, card.Alias);
                 return card;
             }
+        }
+
+        private readonly Dictionary<(int, int, int), Task<bool?>> _properCache = new();
+        private int _properCacheGeneration = -1;
+
+        /// <summary>
+        /// Whether the card there (field, graveyard, banished) was properly summoned, as the opponent's view remembers it. Null: not known
+        /// (offline board, no answer, another card, or nothing filled in).
+        /// </summary>
+        public Task<bool?> ProperlySummonedAsync(int controller, int location, int sequence, int id)
+        {
+            if (_api.GetType() != typeof(OmegaApiClient))
+                return Task.FromResult<bool?>(null);
+            lock (_fieldCacheLock)
+            {
+                if (_properCacheGeneration != _fieldGeneration)
+                {
+                    _properCache.Clear();
+                    _properCacheGeneration = _fieldGeneration;
+                }
+                var key = (controller, location, sequence);
+                return _properCache.TryGetValue(key, out var cached) ? cached : _properCache[key] = Read();
+            }
+
+            async Task<bool?> Read() =>
+                await PublicViewAsync(controller, location, sequence) is { } seen && seen.ID == id && seen.IsFaceup() && (seen.Reason != 0 || seen.Status != 0)
+                    ? (seen.Status & (int)Status.ProcComplete) != 0 : null;
+        }
+
+        // Their card there as the bot's own board list names it (0: empty or hidden): their view is only used for that card.
+        private async Task<int> PublicIdAsync(int location, int sequence)
+        {
+            var side = (await GetBotFieldInfo()).EnemySide;
+            var zones = location == 4 ? side.MonsterZones : side.SpellZones;
+            return zones != null && sequence < zones.Length && zones[sequence].Cards is { Length: > 0 } cards ? cards[0] : 0;
+        }
+
+        // Their view counts the players the other way round.
+        private static CardCoordinate FlipOne(CardCoordinate c) =>
+            c.Location == 0 ? c : new CardCoordinate { Controller = (byte)(1 - Math.Min((int)c.Controller, 1)), Location = c.Location, Sequence = c.Sequence };
+        private static CardCoordinate[] Flip(CardCoordinate[]? list) => (list ?? Array.Empty<CardCoordinate>()).Where(c => c.Location != 0).Select(FlipOne).ToArray();
+
+        /// <summary>
+        /// A card of theirs from their own view, as the bot's would show it: players the other way round, none of their moves, Status kept
+        /// apart (PublicStatus), and no chain targets (how their view numbers those isn't known yet).
+        /// </summary>
+        internal static DynamicCard FromTheirView(DynamicCard card)
+        {
+            card.CurrentCoordinates = FlipOne(card.CurrentCoordinates);
+            card.Owner = (byte)(1 - Math.Min((int)card.Owner, 1));
+            (card.ReasonCard, card.EquipTarget, card.Negator, card.Negating) =
+                (FlipOne(card.ReasonCard), FlipOne(card.EquipTarget), FlipOne(card.Negator), FlipOne(card.Negating));
+            (card.EquipCards, card.TargetCards) = (Flip(card.EquipCards), Flip(card.TargetCards));
+            card.OwnTargets = card.ChainOnlyOwnTargets = card.CurrentChainTargets = Array.Empty<CardCoordinate>();
+            card.ActionIndex = new int[16];
+            card.ActionActivateIndex = Array.Empty<ActivationCardIndex>();
+            (card.SelectSeq, card.OpParam1, card.OpParam2) = (0, 0, 0);
+            (card.PublicStatus, card.Status) = (card.Status, 0);
+            return card;
+        }
+
+        private async Task<DynamicCard?> PublicViewAsync(int controller, int location, int sequence)
+        {
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
+                return await _api.GetPlayerFieldCardInfo(1 - controller, location, sequence, limit.Token);
+            }
+            catch { return null; } // best effort: the bot's own view stands
+        }
+
+        /// <summary>
+        /// Omega leaves facts both players can see (why a card is there, what it targets, effects other cards gave it, its status) empty in a
+        /// bot's view and fills them in for the player. Taken over only for a face-up card both views agree on; nothing hidden is read.
+        /// </summary>
+        internal static void AddPublicFacts(ref DynamicCard card, in DynamicCard theirs)
+        {
+            if (theirs.ID != card.ID || theirs.Position != card.Position || !theirs.IsFaceup())
+                return;
+            if (card.Reason == 0)
+                card.Reason = theirs.Reason;
+            card.PublicStatus = theirs.Status;
+            if (card.ReasonCard.Location == 0)
+                card.ReasonCard = FlipOne(theirs.ReasonCard);
+            if ((card.AdditionalDescs?.Length ?? 0) == 0)
+                card.AdditionalDescs = theirs.AdditionalDescs ?? Array.Empty<int>();
+            if ((card.AdditionalTexts?.Length ?? 0) == 0)
+                card.AdditionalTexts = theirs.AdditionalTexts ?? Array.Empty<string>();
+            if ((card.TargetCards?.Length ?? 0) == 0)
+                card.TargetCards = Flip(theirs.TargetCards);
         }
 
         public static async Task<DeckData> GetPlayerDeck() =>

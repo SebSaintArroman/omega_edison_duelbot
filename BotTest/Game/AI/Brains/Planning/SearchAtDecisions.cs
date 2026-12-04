@@ -1472,6 +1472,58 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>What we know right now, for the search: the board as Omega shows it, our deck list, and the deck read.</summary>
+        // Which Ritual / Fusion / Synchro Monsters were properly summoned, as Omega remembers it (field, graveyards, banished cards): instead
+        // of what SummonTracker worked out, wherever Omega says.
+        private async Task ReadProperSummonsAsync(DuelBotWrapper bot, SearchView view)
+        {
+            if (IsSearchTwin)
+                return;
+            static bool Needs(int id) => id > 0 && CardDatabase.TryGetCached(id, out var info) &&
+                (info.Type & ((int)CardType.Ritual | (int)CardType.Fusion | (int)CardType.Synchro)) != 0;
+            async Task Field(List<ViewCard> cards, int side)
+            {
+                for (int i = 0; i < cards.Count; i++)
+                    if (Needs(cards[i].Code) && (cards[i].Position & 0x5) != 0 &&
+                        await bot.ProperlySummonedAsync(side, (int)CardLocation.MonsterZone, cards[i].Sequence, cards[i].Code) is { } proper)
+                    {
+                        if (cards[i].Improper == proper)
+                            bot.LogNote($"deck brain: {OmegaBotWrapper.Logging.CardNames.Get(cards[i].Code)} was {(proper ? "" : "not ")}properly summoned (Omega; our own tracking said otherwise)");
+                        cards[i] = cards[i] with { Improper = !proper };
+                    }
+            }
+            // (The sequence is the one in Omega's own list; a hole in it, 0, was left out of the view's.)
+            async Task Pile(int[]? codes, CardLocation location, int side, Dictionary<int, int> improper)
+            {
+                var read = new Dictionary<int, (int Improper, bool All)>();
+                for (int i = 0; i < (codes?.Length ?? 0); i++)
+                    if (Needs(codes![i]))
+                    {
+                        var had = read.GetValueOrDefault(codes[i], (0, true));
+                        var proper = await bot.ProperlySummonedAsync(side, (int)location, i, codes[i]);
+                        read[codes[i]] = (had.Item1 + (proper == false ? 1 : 0), had.Item2 && proper != null);
+                    }
+                foreach (var (id, (count, all)) in read.Where(x => x.Value.All))
+                {
+                    if (improper.GetValueOrDefault(id) != count)
+                        bot.LogNote($"deck brain: {OmegaBotWrapper.Logging.CardNames.Get(id)} ({location}): {count} not properly summoned (Omega; our own tracking said {improper.GetValueOrDefault(id)})");
+                    improper.Remove(id);
+                    if (count > 0)
+                        improper[id] = count;
+                }
+            }
+            try
+            {
+                var field = await CurrentField.GetBotField();
+                await Field(view.OwnMonsters, 0);
+                await Field(view.EnemyMonsters, 1);
+                await Pile(field.OwnSide.Grave, CardLocation.Grave, 0, view.OwnGraveImproper);
+                await Pile(field.EnemySide.Grave, CardLocation.Grave, 1, view.EnemyGraveImproper);
+                await Pile(field.OwnSide.Banish, CardLocation.Removed, 0, view.OwnBanishedImproper);
+                await Pile(field.EnemySide.Banish, CardLocation.Removed, 1, view.EnemyBanishedImproper);
+            }
+            catch { /* best effort: our own tracking stands */ }
+        }
+
         private async Task<SearchView> BuildSearchViewAsync(DuelBotWrapper bot)
         {
             var field = await CurrentField.GetBotField();
@@ -1577,6 +1629,7 @@ namespace BotTest.Game.AI.Brains
             foreach (int id in view.EnemyGrave.Distinct())
                 if (Summons.ImproperInGrave(1, id) is > 0 and var n)
                     view.EnemyGraveImproper[id] = n;
+            await ReadProperSummonsAsync(bot, view);
             view.EnemyHandCount = enemy.Hand?.Length ?? 0;
             // Honest known or suspected in their hand (Sirocco's lethal check).
             lock (OpponentDeck)
@@ -1600,6 +1653,12 @@ namespace BotTest.Game.AI.Brains
             FillArrivedThisTurn(view);
             FlagMissingCards(bot, view);
             view.History.AddRange(_effectHistory.Entries);
+            if (!IsSearchTwin)
+                foreach (bool ours in new[] { true, false })
+                    foreach (var zone in new[] { CardLocation.MonsterZone, CardLocation.SpellZone })
+                        foreach (var card in await CurrentField.GetBotCardsInZone(zone, ours))
+                            foreach (int desc in (card.AdditionalDescs ?? Array.Empty<int>()).Where(d => d > 0 && card.IsFaceup()))
+                                view.EffectMarks.Add(new(ours ? 0 : 1, zone == CardLocation.MonsterZone, card.CurrentCoordinates.Sequence, card.ID, desc >> 4, desc & 0xF));
             return view;
         }
     }

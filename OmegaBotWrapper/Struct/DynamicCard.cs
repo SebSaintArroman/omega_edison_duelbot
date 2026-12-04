@@ -169,5 +169,11 @@ namespace OmegaBotWrapper.Struct
         /// ID of the cover (sleeve) of this card
         /// </summary>
         public int Cover;
+        /// <summary>
+        /// Status as the opponent's own view reports it (0: not known). Kept apart from Status, which Omega never fills in for a bot:
+        /// code that skips cards with a Disabled Status would ignore negated monsters in battle.
+        /// </summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public int PublicStatus;
     }
 }

@@ -41,6 +41,7 @@ namespace BotTest.Game.AI.Search
             _entries.Clear();
             _open.Clear();
             _last = null;
+            _marks.Clear();
             Notes.Clear();
         }
 
@@ -206,6 +207,7 @@ namespace BotTest.Game.AI.Search
                 if (ourAnswerCodes.Count == 0)
                     Unseen(last, now, turn, turnPlayer, phase);
             }
+            Marks(now, turn, turnPlayer, ourAnswerCodes);
             _last = now.Clone();
             _lastPhase = phase;
         }
@@ -260,6 +262,76 @@ namespace BotTest.Game.AI.Search
 
         private const int Ritual = 0x80, Fusion = 0x40, Synchro = 0x2000;
 
+        private readonly HashSet<EffectMark> _marks = new();
+
+        // What Omega shows on a face-up card: the card that gave it an effect. Settles the guesses, and names targets nothing else showed.
+        private void Marks(SearchView now, int turn, int turnPlayer, IReadOnlyCollection<int> ours)
+        {
+            foreach (var mark in now.EffectMarks)
+            {
+                int source = Canon(mark.Source);
+                if (source == Canon(mark.Code))
+                    continue; // its own effect
+                bool fresh = !_marks.Contains(mark);
+                bool OnIt(PastEffect e) => Canon(e.Code) == source &&
+                    (e.Material ? mark.Monster && e.Player == mark.Side && e.HostZone == mark.Zone && Canon(e.HostCode) == Canon(mark.Code)
+                                : e.Targets.Any(t => Canon(t) == Canon(mark.Code)));
+                // A guess it agrees with: what the same activation could have been instead is out.
+                foreach (var e in _entries.Where(e => e.Chance < 1 && OnIt(e)).ToList())
+                {
+                    _entries.RemoveAll(o => o != e && (e.Group != null && o.Group == e.Group && !OnIt(o)));
+                    var same = e.Group == null ? new List<PastEffect> { e } : _entries.Where(o => o.Group == e.Group).ToList();
+                    double total = same.Sum(o => o.Chance);
+                    // (Several of them still fit, the card's own effects: together certain.)
+                    foreach (var o in same)
+                        if (_entries.IndexOf(o) is >= 0 and var at)
+                            _entries[at] = o with { Chance = same.Count == 1 ? 1 : o.Chance / total, Group = same.Count == 1 ? null : o.Group };
+                    Notes.Add($"lasting effect confirmed (shown on {Name(mark.Code)}): {e.Label}");
+                }
+                if (!fresh || _entries.Any(OnIt) || _open.Any(o => OnIt(o.Entry)) || ours.Any(c => Canon(c) == source) || !Of(source).Lasting)
+                    continue;
+                bool In(IEnumerable<int> codes) => codes.Any(c => c > 0 && Canon(c) == source);
+                bool theirs = In(now.EnemyGrave) || In(now.EnemyBanished) || In(now.EnemyMonsters.Select(c => c.Code)) || In(now.EnemySpells.Select(c => c.Code));
+                bool mine = In(now.OwnGrave) || In(now.OwnBanished) || In(now.OwnMonsters.Select(c => c.Code)) || In(now.OwnSpells.Select(c => c.Code));
+                int type = SearchHost.Type(Canon(mark.Code));
+                var lasting = Effects(source).Where(e => e.Lasting).ToList();
+                if (mark.Monster && Of(source).Material && lasting.Count == 0 && (type & MaterialFor(source)) != 0 && (mark.Side == 1 ? theirs : mine))
+                    Add(new PastEffect(turn, turnPlayer, mark.Side, source, true, mark.Code, mark.Zone, 0, Array.Empty<int>(), 1,
+                        $"{Name(source)} as material for {(mark.Side == 0 ? "our" : "their")} {Name(mark.Code)} (shown on it, turn {turn})"));
+                // Only theirs that targets one card, with one effect it can be (ours: the answers we sent).
+                else if (theirs && !mine && Of(source).Targets && ((SearchHost.Type(source) & 0x6) != 0 || lasting is [{ Targets: true, Index: >= 0 }]))
+                    Add(new PastEffect(turn, turnPlayer, 1, source, false, 0, -1, lasting.Count == 1 ? source * 16L + lasting[0].Index : 0,
+                        new[] { mark.Code }, 1, $"their {Name(source)} on {Name(mark.Code)} (shown on it, turn {turn})"));
+                else
+                    Notes.Add($"{Name(mark.Code)} shows an effect of {Name(source)} (text {mark.Text}) that isn't recreated");
+            }
+            _marks.Clear();
+            _marks.UnionWith(now.EffectMarks);
+        }
+
+        private static readonly ConcurrentDictionary<int, int> MaterialKinds = new();
+
+        /// <summary>The summons the card's "used as material" effect reacts to, from the reasons its script names there (none named: any).</summary>
+        private static int MaterialFor(int code) => MaterialKinds.GetOrAdd(Canon(code), id =>
+        {
+            const int any = Ritual | Fusion | Synchro;
+            if (SearchHost.Scripts.Read($"c{id}.lua") is not { } bytes)
+                return any;
+            string text = Encoding.UTF8.GetString(bytes);
+            int kinds = 0;
+            foreach (string part in text.Split("Effect.CreateEffect(").Skip(1).Where(p => p.Contains("EVENT_BE_MATERIAL")))
+            {
+                var name = Regex.Match(part, @":SetCondition\(s\.(\w+)\)");
+                string condition = name.Success
+                    ? Regex.Match(text, $@"^function s\.{name.Groups[1].Value}\(.*?^end", RegexOptions.Multiline | RegexOptions.Singleline).Value
+                    : Regex.Match(part, @":SetCondition\(function.*").Value;
+                int named = (condition.Contains("REASON_RITUAL") ? Ritual : 0) | (condition.Contains("REASON_FUSION") ? Fusion : 0) |
+                            (condition.Contains("REASON_SYNCHRO") ? Synchro : 0);
+                kinds |= named == 0 ? any : named;
+            }
+            return kinds == 0 ? any : kinds;
+        });
+
         // A Ritual / Fusion / Synchro Monster that just arrived, and the cards that reached that side's graveyard / banished pile with it.
         private void Materials(SearchView last, SearchView now, int turn, int turnPlayer, int player)
         {
@@ -272,9 +344,16 @@ namespace BotTest.Game.AI.Search
                                      : Gained(last.EnemyGrave, now.EnemyGrave).Concat(Gained(last.EnemyBanished, now.EnemyBanished)))
                 .Where(code => Of(code).Material).ToList();
             foreach (int code in moved)
-                foreach (var host in arrived)
-                    Add(new PastEffect(turn, turnPlayer, player, code, true, host.Code, host.Sequence, 0, Array.Empty<int>(), 1.0 / arrived.Count,
-                        $"{Name(code)} as material for {(player == 0 ? "our" : "their")} {Name(host.Code)} (turn {turn})"));
+            {
+                // Only the summons its script reacts to (Djinn: a Ritual Summon).
+                int kinds = MaterialFor(code);
+                var hosts = arrived.Where(m => (SearchHost.Type(Canon(m.Code)) & kinds) != 0).ToList();
+                foreach (var host in hosts)
+                    Add(new PastEffect(turn, turnPlayer, player, code, true, host.Code, host.Sequence, 0, Array.Empty<int>(), 1.0 / hosts.Count,
+                        $"{Name(code)} as material for {(player == 0 ? "our" : "their")} {Name(host.Code)} (turn {turn})")
+                        // (Several fit: alternatives, exactly one of them per line.)
+                        { Group = hosts.Count > 1 ? $"{turn}:material:{player}:{Canon(code)}" : null });
+            }
         }
 
         // Their spells / traps: seen face-up = activated. Straight to the graveyard from a set zone or the hand, with nothing of ours that could

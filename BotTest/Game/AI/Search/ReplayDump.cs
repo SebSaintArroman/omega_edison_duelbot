@@ -184,6 +184,8 @@ namespace BotTest.Game.AI.Search
             public List<int> EnemyBanished { get; set; } = new();
             public Dictionary<int, int> OwnGraveImproper { get; set; } = new();
             public Dictionary<int, int> EnemyGraveImproper { get; set; } = new();
+            public Dictionary<int, int> OwnBanishedImproper { get; set; } = new();
+            public Dictionary<int, int> EnemyBanishedImproper { get; set; } = new();
             public List<CardDto> EnemyMonsters { get; set; } = new();
             public List<CardDto> EnemySpells { get; set; } = new();
             public Dictionary<int, List<double[]>> EnemySetMonsterOdds { get; set; } = new();
@@ -229,6 +231,7 @@ namespace BotTest.Game.AI.Search
                 EnemyHandCount = v.EnemyHandCount, EnemyExtraCount = v.EnemyExtraCount,
                 EnemyGrave = v.EnemyGrave.ToList(), EnemyBanished = v.EnemyBanished.ToList(),
                 OwnGraveImproper = new(v.OwnGraveImproper), EnemyGraveImproper = new(v.EnemyGraveImproper),
+                OwnBanishedImproper = new(v.OwnBanishedImproper), EnemyBanishedImproper = new(v.EnemyBanishedImproper),
                 EnemyMonsters = v.EnemyMonsters.Select(CardDto.Of).ToList(), EnemySpells = v.EnemySpells.Select(CardDto.Of).ToList(),
                 EnemySetMonsterOdds = v.EnemySetMonsterOdds.ToDictionary(kv => kv.Key, kv => kv.Value.Select(o => new[] { o.Id, o.Chance }).ToList()),
                 NormalSummonUsed = v.NormalSummonUsed, EnemyNormalSummonUsed = v.EnemyNormalSummonUsed, BattlePhaseDone = v.BattlePhaseDone, FirstTurnOfDuel = v.FirstTurnOfDuel, RealTurn = v.RealTurn,
@@ -268,6 +271,8 @@ namespace BotTest.Game.AI.Search
                 v.EnemyGrave.AddRange(EnemyGrave); v.EnemyBanished.AddRange(EnemyBanished);
                 foreach (var kv in OwnGraveImproper) v.OwnGraveImproper[kv.Key] = kv.Value;
                 foreach (var kv in EnemyGraveImproper) v.EnemyGraveImproper[kv.Key] = kv.Value;
+                foreach (var kv in OwnBanishedImproper) v.OwnBanishedImproper[kv.Key] = kv.Value;
+                foreach (var kv in EnemyBanishedImproper) v.EnemyBanishedImproper[kv.Key] = kv.Value;
                 v.EnemyMonsters.AddRange(EnemyMonsters.Select(c => c.ToCard())); v.EnemySpells.AddRange(EnemySpells.Select(c => c.ToCard()));
                 foreach (var kv in EnemySetMonsterOdds)
                     v.EnemySetMonsterOdds[kv.Key] = kv.Value.Where(o => o.Length == 2).Select(o => ((int)o[0], o[1])).ToList();

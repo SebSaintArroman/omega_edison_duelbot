@@ -343,6 +343,46 @@ internal static class MidTurnSelfTest
         history.Observe(after, 7, 1, OmegaBotWrapper.Enum.BotState.SelectChain, Array.Empty<int>());
         check("effect history: Djinn noted as Relinquished's material", history.Entries.Count == 1 && history.Entries[0] is { Material: true, Code: DjinnReleaser, HostZone: 1 },
             string.Join("; ", history.Entries.Select(e => e.Label).Concat(history.Notes)));
+        // Goyo arrives in the same look: Djinn only reacts to a Ritual Summon, so it is certain (and no note for Goyo).
+        const int Goyo = 7391448, SecondRitual = 5405694; // Black Luster Soldier
+        BotTest.Game.AI.Search.EffectHistory WithOther(int other)
+        {
+            var h = new BotTest.Game.AI.Search.EffectHistory();
+            var both = after.Clone();
+            both.EnemyMonsters.Add(Card(other, 2, 0x1));
+            h.Observe(before, 7, 1, null, Array.Empty<int>());
+            h.Observe(both, 7, 1, OmegaBotWrapper.Enum.BotState.SelectChain, Array.Empty<int>());
+            return h;
+        }
+        var withGoyo = WithOther(Goyo);
+        check("effect history: Djinn is certainly Relinquished's, not Goyo's", withGoyo.Entries.Count == 1 && withGoyo.Entries[0] is { HostZone: 1, Chance: >= 1 },
+            string.Join("; ", withGoyo.Entries.Select(e => $"{e.Label} {e.Chance:0.00}")));
+        var twoRituals = WithOther(SecondRitual);
+        var dealtRituals = after.Clone();
+        dealtRituals.History.AddRange(twoRituals.Entries);
+        check("effect history: two Ritual Monsters are alternatives, exactly one per line", twoRituals.Entries.Count == 2 &&
+            Enumerable.Range(0, 200).All(i => dealtRituals.Determinize(new Random(i)).History.Count == 1), string.Join("; ", twoRituals.Entries.Select(e => $"{e.Label} {e.Chance:0.00} [{e.Group}]")));
+        // What Omega shows on a card: settles two that fit, and gives what no move showed.
+        var shown = after.Clone();
+        shown.EnemyMonsters.Add(Card(SecondRitual, 2, 0x1));
+        shown.EffectMarks.Add(new(1, true, 1, Relinquished, DjinnReleaser, 0));
+        var confirmed = new BotTest.Game.AI.Search.EffectHistory();
+        confirmed.Observe(before, 7, 1, null, Array.Empty<int>());
+        confirmed.Observe(shown, 7, 1, OmegaBotWrapper.Enum.BotState.SelectChain, Array.Empty<int>());
+        check("effect history: the text shown on Relinquished settles which of two", confirmed.Entries.Count == 1 && confirmed.Entries[0] is { HostZone: 1, Chance: >= 1 },
+            string.Join("; ", confirmed.Entries.Select(e => $"{e.Label} {e.Chance:0.00}").Concat(confirmed.Notes)));
+        var onlyShown = after.Clone();
+        onlyShown.EffectMarks.Add(new(1, true, 1, Relinquished, DjinnReleaser, 0));
+        var late = new BotTest.Game.AI.Search.EffectHistory();
+        late.Observe(onlyShown, 8, 0, null, Array.Empty<int>());
+        check("effect history: noted from the text alone", late.Entries.Count == 1 && late.Entries[0] is { Material: true, HostZone: 1, Chance: >= 1 },
+            string.Join("; ", late.Entries.Select(e => e.Label).Concat(late.Notes)));
+        // Not properly summoned: kept for the banished cards too, in a rebuilt board.
+        var banishedOne = Board(false);
+        banishedOne.EnemyBanished.Add(Relinquished);
+        banishedOne.EnemyBanishedImproper[Relinquished] = 1;
+        check("a banished monster that wasn't properly summoned stays so in the rebuilt board",
+            banishedOne.Clone().Determinize(new Random(1)).Cards.Any(c => c.Code == Relinquished && c.Location == 0x20 && !c.Proper), "");
         bool CanSummon(BotTest.Game.AI.Search.SearchView v)
         {
             using var engine = new PuzzleEngine(BotTest.Game.AI.Search.SearchHost.Cards, BotTest.Game.AI.Search.SearchHost.Scripts, 1);

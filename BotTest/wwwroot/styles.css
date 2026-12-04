@@ -1759,6 +1759,8 @@ kbd {
 
 .setup-head {
   margin-bottom: 0.6rem;
+  flex-direction: row;
+  align-items: center;
 }
 
 .setup-head h2 {
