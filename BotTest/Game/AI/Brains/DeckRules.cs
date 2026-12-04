@@ -74,6 +74,9 @@ namespace BotTest.Game.AI.Brains
         public const string CrashTrades = "deck.crash-trades";
         [BrainPick]
         public const string DDCrowChain = "deck.dd-crow-chain";
+        /// <summary>Our face-up Stardust Dragon negates their destruction effect. Chains/Rules/OurStardustNegates.cs.</summary>
+        [BrainPick]
+        public const string StardustNegates = "deck.stardust-negates";
         /// <summary>Banishing from their graveyard without a planned target: a card with a graveyard effect first,
         /// then a Fairy, then other monsters.</summary>
         [FollowBonus(HoldCosts.Light)]

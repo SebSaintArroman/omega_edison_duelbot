@@ -94,6 +94,9 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The deck brain's next-turn value of our side at the end of a line, given the cards we activated in our turn
         /// (DeckBotBrain.SearchNextTurnValue).</summary>
         public Func<SideSummary, IReadOnlyCollection<int>, double>? NextTurnValue { get; init; }
+        /// <summary>The deck brain's own line rules, judged on the line as a whole: (our banished at the line's start, at its end, their
+        /// graveyard at its start, at its end) to the rules broken and their costs (DeckBotBrain.SearchLineCost).</summary>
+        public Func<IReadOnlyList<int>, IReadOnlyList<int>, IReadOnlyList<int>, IReadOnlyList<int>, List<(string Rule, double Cost)>?>? DeckLineCost { get; init; }
         /// <summary>The deck brain's cards on our field lost later regardless as our turn ends (Future Fusion's Overdragon), given the cards
         /// we activated in our turn: which codes are lost, or null for none (DeckBotBrain.SearchFieldLostAfterTurn).</summary>
         public Func<SideSummary, IReadOnlyCollection<int>, Func<int, bool>?>? FieldLostAfterTurn { get; init; }
@@ -332,6 +335,87 @@ namespace BotTest.Game.AI.Brains
             if (SearchHost.Cards.Get(id) is not { } card || (card.Type & 0x1) == 0)
                 return 0;
             return PlusOneBonus * MonsterCardValue + MonsterBase + AtkValue(card.Attack) + MonsterFieldEffect(id, _values.Get(id, 0).Field) + Bonus(id, CardPlace.Field, 0);
+        }
+
+        [Tunable("Their trap used up or removed in a line (fired on a lesser monster, destroyed): the line earns this share of the worth of our best monster it could have hit and didn't (on the field, in hand, or able to come back from the GY). Their traps only: ours are scored as before. User, 2026-12-04.")]
+        public static readonly Tuned<double> TrapDrainCredit = new(0.75);
+
+        [Tunable("Relative value: our total card value (card advantage score plus board score, card units) at which our cards count at face value. Below it they count more (careful), above it less (riskier). User, 2026-12-04.")]
+        public static readonly Tuned<double> RelativeValueReference = new(5.5);
+        [Tunable("Relative value: how strongly our cards' worth follows (reference / our total). 0 turns relative value off; 1 is fully proportional.")]
+        public static readonly Tuned<double> RelativeValuePower = new(0.5);
+        [Tunable("Relative value: the lowest our cards' worth is scaled to (plenty spare).")]
+        public static readonly Tuned<double> RelativeValueMin = new(0.7);
+        [Tunable("Relative value: the highest our cards' worth is scaled to (little left).")]
+        public static readonly Tuned<double> RelativeValueMax = new(1.5);
+
+        /// <summary>Our side's whole worth at a position: its card advantage score (CardAdvantageScores) plus its board score.</summary>
+        internal double OurTotalValue(SideSummary ours, SideSummary theirs) =>
+            CardAdvantageScores(ours, theirs).Ours + OurBoardValue(ours, theirs);
+
+        /// <summary>Our board score as Evaluate counts it.</summary>
+        internal double OurBoardValue(SideSummary ours, SideSummary theirs) => BoardScore(ScoringSide(ours), 0, theirs);
+
+        /// <summary>
+        /// Relative value (user, 2026-12-04): the factor on our own cards' worth at a decision, from how much we have:
+        /// (reference / total)^power, clamped. Fixed for the decision, so a line can't change its own scaling.
+        /// </summary>
+        internal double OurValueScale(double total) =>
+            RelativeValuePower <= 0 ? 1
+                : Math.Clamp(Math.Pow(RelativeValueReference / Math.Max(0.5, total), RelativeValuePower), RelativeValueMin, RelativeValueMax);
+
+        /// <summary>What a removal trap of theirs could hit: the lowest ATK it reaches, and whether our monsters already on the
+        /// field count (user, 2026-12-04: Bottomless and Torrential hit summons, so removing them protects only what's still
+        /// to come, in hand or GY; Mirror Force, D-Prison and the rest hit monsters already out too). Null when it isn't one.</summary>
+        private static (int MinAtk, bool Field)? TrapReach(int code) =>
+            SearchHost.Is(code, MirrorForce) || SearchHost.Is(code, SakuretsuArmor) || SearchHost.Is(code, RaigekiBreak) ||
+            SearchHost.Is(code, IcarusAttack) || SearchHost.Is(code, DimensionalPrison) || SearchHost.Is(code, CompulsoryEvacuationDevice) ? (0, true)
+            : SearchHost.Is(code, BottomlessTrapHole) ? (1500, false)
+            : SearchHost.Is(code, TorrentialTribute) ? (0, false)
+            : null;
+
+        /// <summary>
+        /// The credit for their removal traps gone from their field during the line (fired, or destroyed, whatever stopped
+        /// them, Stardust Dragon included: it's gone for next turn; not bounced to their hand or deck): each earns the worth
+        /// (FieldWorth) of our best monster it could have hit that is still ours at the end (on the field where the trap reaches
+        /// it, in hand, or in the GY able to come back); each monster credited once.
+        /// </summary>
+        internal double TrapDrainValue(SideSummary theirStart, SideSummary theirEnd, SideSummary oursEnd, List<string>? why)
+        {
+            if (TrapDrainCredit <= 0)
+                return 0;
+            var left = theirEnd.SpellCodes.Where(s => !s.FaceUp).Select(s => s.Code).ToList();
+            // Bounced back to their hand or deck (Brionac, Compulsory on a set card): not gone, they can set it again.
+            var back = theirEnd.HandCodes.Concat(theirEnd.DeckCodes).ToList();
+            foreach (int code in theirStart.HandCodes.Concat(theirStart.DeckCodes))
+                back.Remove(code);
+            var drained = new List<int>();
+            foreach (var (code, faceUp) in theirStart.SpellCodes)
+                if (!faceUp && TrapReach(code) != null && !left.Remove(code) && !back.Remove(code))
+                    drained.Add(code);
+            if (drained.Count == 0)
+                return 0;
+            var candidates = new List<(int Code, int Atk, double Worth, string Where)>();
+            foreach (var m in oursEnd.Monsters)
+                if ((m.Type & 0x4000) == 0)
+                    candidates.Add((m.Code, m.Attack, FieldWorth(m.Code), "field"));
+            foreach (int code in oursEnd.HandCodes.Where(IsMonster))
+                candidates.Add((code, SearchHost.Cards.Get(code)!.Attack, FieldWorth(code), "hand"));
+            foreach (int code in oursEnd.GraveCodes.Where(IsMonster))
+                if (OmegaBotWrapper.CardDatabase.TryGetCached(code, out var data) && data.CardText is { } text && EffectEvaluator.HasGraveyardPlay(text))
+                    candidates.Add((code, SearchHost.Cards.Get(code)!.Attack, FieldWorth(code), "GY"));
+            double total = 0;
+            foreach (int trap in drained)
+            {
+                var (minAtk, field) = TrapReach(trap)!.Value;
+                var best = candidates.Where(c => c.Atk >= minAtk && (field || c.Where != "field")).OrderByDescending(c => c.Worth).FirstOrDefault();
+                if (best.Code == 0 || best.Worth <= 0)
+                    continue;
+                candidates.Remove(best);
+                total += best.Worth;
+                why?.Add($"  (their {CardNames.Get(trap)} used up: credit {best.Worth * TrapDrainCredit:0.00} for {CardNames.Get(best.Code)} ({best.Where}), safe from it)");
+            }
+            return total * TrapDrainCredit;
         }
 
         // A zone without one copy of this card (it can't fetch or pay with itself).

@@ -372,6 +372,10 @@ public static class Program
                 return 0;
             }
 
+            case "rule-coverage":
+                // DuelSim rule-coverage [deck ...] [--logs DIR]: cards with effects no brain rule mentions, and (from duel logs) ones never used.
+                return DuelSim.Tools.RuleCoverage.Run(args, paths, console);
+
             case "texel":
                 return Tuning.TexelFitter.Run(args, paths, console);
 
@@ -467,6 +471,7 @@ public static class Program
                         RewardGladiatorBattles = deckBrain?.RewardGladiatorBattles == true,
                         BackrowDoomRule = deckBrain?.SearchBackrowDoomRule,
                         NextTurnValue = deckBrain == null ? null : deckBrain.SearchNextTurnValue,
+                        DeckLineCost = deckBrain == null ? null : deckBrain.SearchLineCost,
                         // As live (DeadTimeSearch): damage dealt / taken counts from the life points at the decision.
                         TheirStartLp = view.LifePoints[1],
                         OurStartLp = view.LifePoints[0],

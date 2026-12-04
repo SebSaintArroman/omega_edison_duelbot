@@ -34,6 +34,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         public static readonly Tuned<double> FlipThreatChance = new(0.25);
         [Tunable("Tag-out value: Murmillo's kill counts this share when Raigeki Break in hand could do it too.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagMurmilloOtherAnswerShare = new(0.5);
+        [Tunable("glads.summon-clears-bottomless: the share of a set card's Bottomless chance left once a 1500+ ATK Gladiator Beast came out after it was set and it stayed down.", Group = TableGroups.OpponentModeling)]
+        public static readonly Tuned<double> NotBottomlessShare = new(0.1);
         [Tunable("Tag-out value: Bestiari destroying a spell/trap of theirs (card units).", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> TagBestiariValue = new(1);
         [Tunable("Tag-out value: Bestiari's extra when they have 2+ spells/traps to choose from.", Group = TableGroups.CardEvaluation)]
@@ -85,6 +87,52 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         private static void Note<T>(DecisionContext<T> context, string message) => context.Bot.LogNote($"glads: {message}");
 
         private static bool IsGlad(DynamicCard card) => card.ID > 0 && card.IsCode(CardId.GladMonsters);
+
+        // glads.summon-clears-bottomless: their set zones and our face-up 1500+ ATK Gladiator Beasts (zone, card) at the last decision.
+        private HashSet<int>? _lastSetZones;
+        private HashSet<(int Zone, int Id)>? _lastBottomlessBait;
+
+        protected override double NotBottomlessResidual => NotBottomlessShare;
+
+        /// <summary>
+        /// RULE glads.bestiari-into-bottomless (user, 2026-12-04): a line where our Bestiari got banished by their Bottomless Trap Hole
+        /// pays the rule's cost (Gyzarus material gone). Lines meet Bottomless as often as the read says, so the chance is weighed
+        /// in like everything else; no tag-in is ranked or held for it.
+        /// </summary>
+        internal override List<(string Rule, double Cost)>? SearchLineCost(IReadOnlyList<int> ourBanishedStart, IReadOnlyList<int> ourBanishedEnd,
+            IReadOnlyList<int> theirGraveStart, IReadOnlyList<int> theirGraveEnd)
+        {
+            static int Count(IReadOnlyList<int> pile, int id) => pile.Count(code => code > 0 && Search.SearchHost.Is(code, id));
+            bool bestiariBanished = Count(ourBanishedEnd, CardId.GladiatorBeastBestiari) > Count(ourBanishedStart, CardId.GladiatorBeastBestiari);
+            bool bottomlessUsed = Count(theirGraveEnd, BottomlessTrapHole) > Count(theirGraveStart, BottomlessTrapHole);
+            return bestiariBanished && bottomlessUsed
+                ? new List<(string, double)> { (GladRules.BestiariIntoBottomless, HoldCost(GladRules.BestiariIntoBottomless)) }
+                : null;
+        }
+
+        /// <summary>
+        /// RULE glads.summon-clears-bottomless: a 1500+ ATK Gladiator Beast of ours came out (summoned or tagged in) since the last
+        /// decision, while their card was already set, and it's still down: they'd have used a Bottomless on it, so it probably
+        /// isn't one.
+        /// </summary>
+        protected override async Task ResolveDeckEvidenceAsync<T>(DecisionContext<T> context, HashSet<int> setZones)
+        {
+            var bait = (await GetBotMonsterCardsAsync()).Where(m => m.IsFaceup() && IsGlad(m) && m.Attack >= 1500)
+                .Select(m => ((int)m.CurrentCoordinates.Sequence, m.ID)).ToHashSet();
+            if (_lastSetZones != null && _lastBottomlessBait != null && bait.Except(_lastBottomlessBait).Any())
+            {
+                var stayed = setZones.Where(_lastSetZones.Contains).ToList();
+                if (stayed.Count > 0 && Rule(GladRules.SummonClearsBottomless))
+                {
+                    foreach (int zone in stayed)
+                        MarkNotBottomless(zone);
+                    if (!IsSearchTwin)
+                        context.Bot.LogNote($"deck brain: a 1500+ ATK Gladiator Beast came out and their set card(s) in {string.Join(", ", stayed.Select(z => $"S{z + 1}"))} stayed down: probably not Bottomless Trap Hole");
+                }
+            }
+            _lastSetZones = setZones.ToHashSet();
+            _lastBottomlessBait = bait;
+        }
 
         // Shield Warrior works from the graveyard (banish it: our monsters survive a battle): set, it bluffs a Ryko
         // and gets there by being destroyed. Ryko too (the shared default). The MCTS's card values for this deck:
@@ -752,13 +800,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
                         (value, why) = (value + 100, "the Bestiari planned for Gyzarus");
                     valued.Add((x, value, why));
                 }
-                int exposedPower = enemyMonsters.Select(monster => monster.IsAttack() ? monster.Attack : monster.Defense)
-                    .DefaultIfEmpty(0).Min();
-                bool setTrap = enemySpells.Any(card => !card.IsFaceup() &&
-                    (card.ID <= 0 || card.HasType(CardType.Trap)));
-                int preferredTag = CardRules.PreferredGladiatorTag(indexed.Select(x => x.Card.ID), setTrap, exposedPower);
-                valued = valued.OrderByDescending(v => v.X.Card.IsCode(preferredTag))
-                    .ThenByDescending(v => dariusWorth || !v.X.Card.IsCode(CardId.GladiatorBeastDarius))
+                // Each tag-in by its value on this board (no fixed "preferred" tag first: user, 2026-12-04).
+                valued = valued.OrderByDescending(v => dariusWorth || !v.X.Card.IsCode(CardId.GladiatorBeastDarius))
                     .ThenByDescending(v => v.Value).ToList();
                 var ordered = valued.Select(v => v.X).ToList();
                 if (valued.Count > 0)

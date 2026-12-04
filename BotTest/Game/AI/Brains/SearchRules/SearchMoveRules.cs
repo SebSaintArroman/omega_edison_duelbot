@@ -663,17 +663,7 @@ namespace BotTest.Game.AI.Brains
                     picks = theirsOrAllowed;
             }
             var allowedTargets = CardRuleRegistry.AllowedTargets(currentId, ruleContext, availableTargets);
-            if (select.Minimum == 1 && select.Maximum == 1 && (DHint)select.SelectionHint == DHint.SPSUMMON &&
-                CardRules.IsGladiatorBeast(currentId) && select.SelectableCards!.All(card =>
-                    card.CurrentCoordinates.Location == (byte)CardLocation.Deck && CardRules.IsGladiatorBeast(card.ID)))
-            {
-                bool setTrap = enemySide.SpellCodes.Any(card => !card.FaceUp &&
-                    (SearchHost.Is(card.Code, SearchView.InertCard) || card.Code == SearchView.HarmlessSetCard || (SearchHost.Type(card.Code) & (int)CardType.Trap) != 0));
-                int weakest = enemySide.Monsters.Select(card => card.AttackPosition ? card.Attack : card.Defense).DefaultIfEmpty(0).Min();
-                int preferred = CardRules.PreferredGladiatorTag(availableTargets, setTrap, weakest);
-                if (preferred > 0)
-                    allowedTargets = new[] { preferred };
-            }
+            // (Gladiator Beast tag-ins are no longer forced to one "preferred" card: the search weighs every tag-in. User, 2026-12-04.)
             if (CardRuleRegistry.RequiresGoodDiscardDeckSend(currentId) &&
                 (DHint)select.SelectionHint == DHint.TOGRAVE &&
                 select.SelectableCards!.All(card => card.CurrentCoordinates.Location == (byte)CardLocation.Deck))

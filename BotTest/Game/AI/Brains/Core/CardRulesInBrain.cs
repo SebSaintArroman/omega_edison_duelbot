@@ -318,6 +318,8 @@ namespace BotTest.Game.AI.Brains
                     return -1;
                 }
             }
+            if (OurStardustNegates(context, brainIndex) is int stardust) // Chains/Rules/OurStardustNegates.cs
+                return stardust;
             var phase = (DuelPhase)context.Header.CurrentPhase;
             bool ourTurn = IsOwnTurn(context.Header);
             int FirstOffered(params int[] ids) => Array.FindIndex(cards, card =>

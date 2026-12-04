@@ -202,6 +202,10 @@ namespace BotTest.Game.AI.Brains
             return 1 - survive;
         }
 
+        /// <summary>A deck brain's own evidence about their set cards, after the staple evidence (setZones: their set spell/trap zones
+        /// now). Default: none.</summary>
+        protected virtual Task ResolveDeckEvidenceAsync<T>(DecisionContext<T> context, HashSet<int> setZones) => Task.CompletedTask;
+
         /// <summary>Recomputes the chance the opponent has Mirror Force / Torrential Tribute among their set cards.</summary>
         protected async Task RefreshBackrowOddsAsync<T>(DecisionContext<T> context)
         {
@@ -229,6 +233,7 @@ namespace BotTest.Game.AI.Brains
                 _clearedSetZones.Remove(zone);
 
             await ResolveStapleEvidenceAsync(context, setZones);
+            await ResolveDeckEvidenceAsync(context, setZones);
 
             // With the Edison deck lists, each set card gets its own chance from the lists their cards fit (copies they run,
             // minus those already seen; a card set after we saw their hand is likely one we saw). Without them, a flat

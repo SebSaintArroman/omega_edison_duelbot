@@ -67,6 +67,11 @@ namespace BotTest.Game.AI.Brains
         /// Normal Summon). Card units; 0 by default.</summary>
         internal virtual double SearchNextTurnValue(DuelSim.Engine.SideSummary own, IReadOnlyCollection<int> activatedThisTurn) => 0;
 
+        /// <summary>The deck's own line rules, judged on the line as a whole (our banished cards and their graveyard at the line's start
+        /// and end): the rules broken and what each costs (its BreakCost row). None by default.</summary>
+        internal virtual List<(string Rule, double Cost)>? SearchLineCost(IReadOnlyList<int> ourBanishedStart, IReadOnlyList<int> ourBanishedEnd,
+            IReadOnlyList<int> theirGraveStart, IReadOnlyList<int> theirGraveEnd) => null;
+
         /// <summary>Our field cards lost later regardless, read as our turn ends, given the cards we activated this turn (Future Fusion's
         /// Overdragon): which codes are lost (the board scorer costs each at its value), or null for none (the default).</summary>
         internal virtual Func<int, bool>? SearchFieldLostAfterTurn(DuelSim.Engine.SideSummary ownAtTurnEnd, IReadOnlyCollection<int> activatedThisTurn) => null;
@@ -1132,14 +1137,16 @@ namespace BotTest.Game.AI.Brains
         /// <summary>
         /// Points the coming attack-target selection, for the attack move actually played (<paramref name="chosenKey"/>):
         ///  - the search replaced the attacker: its target;
-        ///  - the brain's target was committed or chosen for a reason of its own: it stands;
-        ///  - the brain's target only came from the battle logic's step order (a fallback): the search's target
-        ///  replaces it when its lines say so clearly, by the same bar as a whole move.
+        ///  - the brain's target was committed earlier this turn: it stands;
+        ///  - otherwise (a fallback or a rule's deliberate pick) the brain's target is one target among the others:
+        ///  the search's replaces it by the same rule as a whole move.
         /// </summary>
         private void AimAttack(DuelBotWrapper bot, SearchOutcome outcome, string chosenKey, bool overriding)
         {
             var picks = outcome.FollowUps?.GetValueOrDefault(chosenKey);
-            var best = picks?.FirstOrDefault(p => TargetFromKey(p.Key) != null);
+            // Chosen like a whole move (SearchVerdictCandidate): the best score among the targets with their lines, else the top pick.
+            var best = picks?.Where(p => TargetFromKey(p.Key) != null && HasItsLines(p)).OrderByDescending(p => p.Mean).FirstOrDefault()
+                       ?? picks?.FirstOrDefault(p => TargetFromKey(p.Key) != null);
             string? bestKey = best?.Key ?? (chosenKey == outcome.Root.FirstOrDefault()?.Key ? outcome.FollowUpKey : null);
             if (TargetFromKey(bestKey) is not DynamicCard target)
             {
@@ -1157,27 +1164,29 @@ namespace BotTest.Game.AI.Brains
                 return;
             }
             string brainZone = $"zone {brainTarget.CurrentCoordinates.Sequence + 1}";
-            if (_aimKind != AimKind.Fallback)
+            // A commitment made earlier this turn is honoured (as a protected engine play is for a whole move).
+            if (_aimKind == AimKind.Committed)
             {
-                bot.LogNote($"search: it would attack {name} in zone {sequence + 1}; the brain's target in {brainZone} stands ({_aimKind.ToString().ToLowerInvariant()})");
+                bot.LogNote($"search: it would attack {name} in zone {sequence + 1}; the brain's target in {brainZone} stands (committed)");
                 return;
             }
+            // The brain's target is a target like any other (user, 2026-12-04), whether a fallback or a rule's deliberate
+            // pick: the same rule as a whole move (SearchOverrides): a better score wins, and a target with its lines beats
+            // one without them.
+            string kind = _aimKind.ToString().ToLowerInvariant();
             var mine = picks?.FirstOrDefault(p => TargetFromKey(p.Key) is DynamicCard t && t.CurrentCoordinates.Sequence == brainTarget.CurrentCoordinates.Sequence);
-            if (best == null || mine == null)
+            if (best == null)
+                return;
+            if (mine == null ? HasItsLines(best) : best.Mean > mine.Mean || HasItsLines(best) && !HasItsLines(mine))
             {
-                bot.LogNote($"search: it would attack {name} in zone {sequence + 1}; the brain's target in {brainZone} stands (no lines behind it to compare)");
+                string against = mine == null ? "no lines" : $"score {BoardEvaluator.CuPm(mine.Mean, mine.StdErr)} over {mine.Visits} lines";
+                AimAt(bot, target, AimKind.Search, $"attack target {name} in zone {sequence + 1}: the search's lines beat the brain's {kind} target in {brainZone} " +
+                                                   $"(score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines vs {against})");
                 return;
             }
-            // The same rule as a whole move: a better score with enough lines behind it wins, no bias to the brain's target.
-            if (best.Mean > mine.Mean && HasItsLines(best))
-            {
-                AimAt(bot, target, AimKind.Search, $"attack target {name} in zone {sequence + 1}: the search's lines beat the brain's fallback target in {brainZone} " +
-                                                   $"(score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines vs {BoardEvaluator.CuPm(mine.Mean, mine.StdErr)} over {mine.Visits})");
-                return;
-            }
-            bot.LogNote($"search: it would attack {name} in zone {sequence + 1} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)}, {best.Visits} lines); the brain's target in {brainZone} " +
-                        $"(score {BoardEvaluator.CuPm(mine.Mean, mine.StdErr)}, {mine.Visits} lines) stands: " +
-                        (best.Mean <= mine.Mean ? "not better" : $"too few lines to count ({best.Visits}; {MinPlayLines} needed)"));
+            bot.LogNote($"search: it would attack {name} in zone {sequence + 1} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)}, {best.Visits} lines); the brain's {kind} target in {brainZone} " +
+                        (mine == null ? "stands (no lines behind either)" :
+                            $"(score {BoardEvaluator.CuPm(mine.Mean, mine.StdErr)}, {mine.Visits} lines) stands: not better"));
         }
 
         private async Task<SearchOutcome?> SearchAsync(DuelBotWrapper bot, BotState rootState, string brainKey, IReadOnlyList<string> offered,

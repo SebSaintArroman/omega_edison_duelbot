@@ -2665,6 +2665,19 @@ namespace BotTest.Game.AI.Search
             double theirAdvantage = (theirHand + theirHandAdjustment + BoardEvaluator.MonsterCardValue * theirMonstersDelta + theirSpellsDelta + theirSetTrapAdjustment +
                 theirGrave) * weight;
             double advantage = ourAdvantage + theirAdvantage;
+            // Their removal traps used up in the line: worth our best monster each could have hit and didn't (user, 2026-12-04).
+            double trapDrain = _evaluator.TrapDrainValue(start.Theirs, endTheirs, endOurs, trace);
+            // Relative value (user, 2026-12-04): our own cards' gains and losses in this line count (scale - 1) more, the scale set by
+            // how much we had at the decision. Damage, clocks, their side and the rules' costs are left as they are.
+            double ourTotal = _evaluator.OurTotalValue(start.Ours, start.Theirs);
+            double valueScale = _evaluator.OurValueScale(ourTotal);
+            double relativeValue = 0;
+            if (valueScale != 1)
+            {
+                double ourBoardChange = _evaluator.OurBoardValue(endOurs, endTheirs) - _evaluator.OurBoardValue(start.Ours, start.Theirs);
+                relativeValue = (valueScale - 1) * (ourAdvantage + ourBoardChange + drawBonus + trapDrain - exposure * _evaluator.RiskDiscount);
+                trace?.Add($"  (relative value: our total {ourTotal:0.00} at the decision, our cards x{valueScale:0.00}: {relativeValue:+0.00;-0.00})");
+            }
             trace?.Add($"  ({BoardEvaluator.OurAdvantageDelta}: {ourAdvantage:+0.##;-0.##;0}; {BoardEvaluator.TheirAdvantageDelta}: {theirAdvantage:+0.##;-0.##;0})");
             if (trace != null)
             {
@@ -2675,6 +2688,15 @@ namespace BotTest.Game.AI.Search
                 trace.Add($"  (pressuring reserves: hand {pressuringHand * weight:+0.###;-0.###;0}; graveyard {pressuringGrave * weight:+0.###;-0.###;0})");
             // The line rules counted at the end of the line (LineTally.AtLineEnd).
             penalty += tally.AtLineEnd(host.Summary(0), host.SurvivingAttackers.Skip(previousBattles), _evaluator.RewardGladiatorBattles, trace);
+            // The deck brain's own line rules, judged on what happened between the line's start and end (Gladiator Beasts: a Bestiari
+            // banished by their Bottomless).
+            if (_evaluator.DeckLineCost?.Invoke(start.OurPiles.Banished, host.BanishedCodes(0), start.Theirs.GraveCodes, endTheirs.GraveCodes) is { Count: > 0 } deckCosts)
+                foreach (var (rule, cost) in deckCosts)
+                {
+                    penalty += cost;
+                    Cost($"Brain rule {rule}", cost);
+                    trace?.Add($"  (brain rule {rule} on the line: -{cost:0.##})");
+                }
 
             // The breakdown's line parts beside the rules: what's left of penalty unnamed, card advantage, overexposure by kind, draws.
             Dictionary<string, double>? parts = null;
@@ -2717,6 +2739,8 @@ namespace BotTest.Game.AI.Search
                 Add("Sitting duck (attackable monsters)", -sittingDuck * risk);
                 Add("Next turn: our threats past their answers", nextTurn);
                 Add("Cards drawn", drawBonus);
+                Add("Their traps used up: our best monster each could have hit", trapDrain);
+                Add("Relative value: our cards' gains and losses rescaled", relativeValue);
             }
             // A direct rebuild made after the Normal Summon may lack its earlier prompt. A useful monster
             // still in hand is the remaining evidence that the opening set was available.
@@ -2727,10 +2751,13 @@ namespace BotTest.Game.AI.Search
             if (trace != null && _view.FirstTurnOfDuel)
                 trace.Add($"  (opening monster set available: {(applyMain2BodyDiscount ? "yes" : "no")}; " +
                     $"Main Phase 2 summon discount {(applyMain2BodyDiscount ? "applied normally" : "waived")})");
-            double value = _evaluator.Evaluate(host, penalty - advantage + (exposure + threatGainsStopped) * _evaluator.RiskDiscount - drawBonus - nextTurn, turnEnd,
+            double value = _evaluator.Evaluate(host, penalty - advantage + (exposure + threatGainsStopped) * _evaluator.RiskDiscount - drawBonus - nextTurn - trapDrain - relativeValue, turnEnd,
                 winRisk: Math.Max(0, exposure), cardsSpent: ourCardsAtRoot >= 0 ? Math.Max(0, ourCardsAtRoot - OurCards()) : 0, length: prompts,
                 center: start.Center, noClock: main2Codes, activatedThisTurn: activatedInTurn,
                 parts: parts, centerParts: start.Parts, applyMain2BodyDiscount: applyMain2BodyDiscount, summonedIntoTraps: summonedIntoTraps);
+            if (trace != null && parts != null)
+                foreach (var (name, v) in parts.Where(p => Math.Abs(p.Value) >= 0.005).OrderBy(p => p.Key))
+                    trace.Add($"  [part] {name}: {v:+0.00;-0.00}");
             bool lostRollout = host.Result is { Winner: 1 };
             if (rootKey != null)
             {

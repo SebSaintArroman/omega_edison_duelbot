@@ -39,7 +39,15 @@ namespace BotTest.Game.AI.Brains
             public bool NotMirror;
             public bool NotTorrential;
             public bool NotDPrison;
+            /// <summary>A deck brain's evidence (Gladiator Beasts: a 1500+ ATK Gladiator came out after it was set, and it stayed down).</summary>
+            public bool NotBottomless;
         }
+
+        /// <summary>How much of a set card's Bottomless chance remains once a deck brain marked it NotBottomless (1: no deck does).</summary>
+        protected virtual double NotBottomlessResidual => 1;
+
+        /// <summary>Marks their set card in this zone as probably not Bottomless Trap Hole (a deck brain's own evidence).</summary>
+        protected void MarkNotBottomless(int zone) => EvidenceFor(zone).NotBottomless = true;
 
         // Opponent set spell/trap zones (sequence) and what we've learned they probably aren't.
         private readonly Dictionary<int, StapleEvidence> _clearedSetZones = new();

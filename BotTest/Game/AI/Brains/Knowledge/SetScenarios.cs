@@ -40,7 +40,8 @@ namespace BotTest.Game.AI.Brains
                     _clearedSetZones.TryGetValue(zone, out var e);
                     double Evidence(int id) =>
                         id == MirrorForce && e?.NotMirror == true || id == TorrentialTribute && e?.NotTorrential == true ||
-                        id == DimensionalPrison && e?.NotDPrison == true ? EvidenceResidual : 1;
+                        id == DimensionalPrison && e?.NotDPrison == true ? EvidenceResidual :
+                        id == BottomlessTrapHole && e?.NotBottomless == true ? NotBottomlessResidual : 1;
                     var odds = OpponentDeckPredictor.Stoppers.Select(id => (Id: id, Chance: (OpponentDeck.SetZoneChance(zone, id) ?? 0) * Evidence(id) * fear))
                         .Where(x => x.Chance > 0 && SearchHost.Knows(x.Id)).OrderByDescending(x => x.Chance).ToList();
                     var own = odds.Where(x => x.Chance >= ScenarioCardChance).ToList();

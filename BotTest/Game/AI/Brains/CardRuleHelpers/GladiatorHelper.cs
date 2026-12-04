@@ -11,16 +11,6 @@ namespace BotTest.Game.AI.Brains
             (Search.SearchHost.Type(id) & 0x1) != 0 &&
             Search.SearchHost.Cards.Get(id)?.SetCodes().Any(code => (code & 0x0fff) == 0x19) == true;
 
-        internal static int PreferredGladiatorTag(IEnumerable<int> choices, bool opponentHasSetTrap, int weakestMonsterPower)
-        {
-            if (!opponentHasSetTrap)
-                return 0;
-            if (weakestMonsterPower < 800 && choices.Any(id => Search.SearchHost.Is(id, GladiatorBeastMurmillo)))
-                return GladiatorBeastMurmillo;
-            return weakestMonsterPower < 1200 && choices.Any(id => Search.SearchHost.Is(id, GladiatorBeastRetiari))
-                ? GladiatorBeastRetiari : 0;
-        }
-
         internal static bool GladiatorWouldBeDestroyed(DynamicCard own, DynamicCard opponent)
         {
             if (!IsGladiatorBeast(own.ID) || (opponent.Position & (byte)CardPosition.FaceUpAttack) == 0)

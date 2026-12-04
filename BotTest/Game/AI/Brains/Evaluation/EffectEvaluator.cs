@@ -167,6 +167,23 @@ namespace BotTest.Game.AI.Brains
         // The sentence holding an effect, to read its trigger. Built once per rule and reused: compiling a regex
         // per card and rule made scoring a card take milliseconds.
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<Regex, Regex> Sentences = new();
+        private static readonly Regex BulletStart = new(@"^\s*[●•]", RegexOptions.Compiled);
+
+        /// <summary>For a "●" choice, the sentence it sits under (the last sentence before it that isn't a choice); null otherwise.</summary>
+        private static string? BulletHeader(string text, string sentence)
+        {
+            if (!BulletStart.IsMatch(sentence))
+                return null;
+            int at = text.IndexOf(sentence, StringComparison.Ordinal);
+            if (at <= 0)
+                return null;
+            var before = text[..at].Split('.');
+            for (int i = before.Length - 1; i >= 0; i--)
+                if (!string.IsNullOrWhiteSpace(before[i]) && !BulletStart.IsMatch(before[i]))
+                    return before[i];
+            return null;
+        }
+
         private static Regex SentenceWith(Regex rule) => Sentences.GetOrAdd(rule, r => R($@"[^.]*(?:{r})[^.]*"));
         // Triggers only when the opponent destroys it (floaters like Giant Rat): the opponent can usually just not.
         private static readonly Regex OnDestroyedTrigger = R(@"(destroyed|sent (from the field )?to the (graveyard|gy))");
@@ -328,7 +345,10 @@ namespace BotTest.Game.AI.Brains
                 if (onField && isMonster)
                 {
                     bool hadAny = sentences.Count > 0;
-                    var notSpent = sentences.Where(s => !OnSummonTrigger.IsMatch(s) && !(rule.Name == "special summons" && SelfSummonProcedure.IsMatch(s))).ToList();
+                    // A "●" choice belongs to the sentence it sits under (Stratos: "When this card is Normal or Special
+                    // Summoned: You can activate 1 of these effects. ● ... ● Add 1 HERO monster"): spent with it.
+                    var notSpent = sentences.Where(s => !OnSummonTrigger.IsMatch(s) && !(BulletHeader(text, s) is { } header && OnSummonTrigger.IsMatch(header)) &&
+                                                        !(rule.Name == "special summons" && SelfSummonProcedure.IsMatch(s))).ToList();
                     // Graveyard effects (Vayu, Necro Gardna) can't be used while it's on the field, nor hand-only
                     // ones (D.D. Crow's "discard this card").
                     var notGrave = notSpent.Where(s => !GraveyardEffect.IsMatch(s)).ToList();
