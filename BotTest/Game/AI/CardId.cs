@@ -41,6 +41,7 @@
         public const int BrainControl = 87910978;
         public const int BrionacDragonOfTheIceBarrier = 50321796;
         public const int BrionacDragonOfTheIceBarrierPreErrata = 50321816;
+        public const int BlackLusterRitual = 55761792;
         public const int BubbleBlaster = 53586134;
         public const int BurialFromADifferentDimension = 48976825;
         public const int CaiusTheShadowMonarch = 9748752;

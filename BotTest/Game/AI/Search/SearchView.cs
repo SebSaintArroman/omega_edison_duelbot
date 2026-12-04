@@ -84,6 +84,13 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         public const int InertCard = BubbleBlaster;
 
+        /// <summary>A scenario's "nothing that stops us" set card of theirs (Mcts.Scenarios): a Ritual Spell for a monster nobody has, so it
+        /// can never be activated. Worth what an unknown set card is, but it isn't charged as a possible trap.</summary>
+        public const int HarmlessSetCard = BlackLusterRitual;
+
+        /// <summary>One of the stand-ins for cards we don't know (InertCard, HarmlessSetCard).</summary>
+        public static bool IsStandIn(int code) => code == InertCard || code == HarmlessSetCard;
+
         /// <summary>Cards we know are in their hand (seen going back to it, revealed by Trap Dustshoot...): the search plays them.</summary>
         public List<int> EnemyKnownHand { get; } = new();
 
@@ -415,10 +422,12 @@ namespace BotTest.Game.AI.Search
                 .Concat(EnemyGrave).Concat(EnemyBanished)
                 .Concat(EnemyMonsters.Select(c => c.Code)).Concat(EnemySpells.Select(c => c.Code))
                 .Concat(EnemyKnownHand).Concat(EnemyKnownExtra).Concat(EnemyDeckTop).Concat(EnemyDeckKnown).Concat(EnemyDeckRest).Concat(EnemySetMonsterOdds.Values.SelectMany(odds => odds.Select(o => o.Id)))
-                .Append(UnknownSetMonster).Append(InertCard);
+                .Append(UnknownSetMonster).Append(InertCard).Append(HarmlessSetCard);
 
         /// <summary>One complete position: our deck shuffled, their hidden cards dealt from the deck read.</summary>
-        public SearchPosition Determinize(Random rng)
+        /// <param name="setCards">A scenario's cards for their unknown set spells/traps, by zone (Mcts.Scenarios); the zones it leaves out
+        /// get the harmless stand-in.</param>
+        public SearchPosition Determinize(Random rng, IReadOnlyDictionary<int, int>? setCards = null)
         {
             bool Known(int id) => SearchHost.Knows(id);
 
@@ -526,8 +535,9 @@ namespace BotTest.Game.AI.Search
                 int code = card.Code;
                 if (code <= 0)
                 {
-                    // Unknown: an inert card holds the zone (removal still has it to hit; it never does anything).
-                    code = InertCard;
+                    // Unknown: an inert card holds the zone (removal still has it to hit; it never does anything). In a scenario
+                    // (Mcts.Scenarios): its card, or the harmless stand-in, which the evaluator doesn't charge as an unknown set card.
+                    code = setCards == null ? InertCard : setCards.TryGetValue(card.Sequence, out int dealt) && Known(dealt) ? dealt : HarmlessSetCard;
                 }
                 Field(card, 1, SearchPosition.LocSZone, code);
             }

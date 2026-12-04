@@ -135,7 +135,9 @@ namespace BotTest.Game.AI.Brains
             Suggestions = PlanSuggestions,
         };
 
-        private BoardEvaluator MakeEvaluator(SearchView view)
+        /// <param name="scenarios">The search deals their set cards as scenarios (BuildSetScenarios): those cards' risk is played out in the
+        /// lines, so it isn't charged as well.</param>
+        private BoardEvaluator MakeEvaluator(SearchView view, bool scenarios = false)
         {
             // Their cards the lines don't play (no guessing): the unknown part of their hand, and their unknown set spells/traps,
             // whose Mirror Force / Torrential / other stopper odds (the brain's backrow read) are charged to the line's board.
@@ -219,11 +221,11 @@ namespace BotTest.Game.AI.Brains
                 TheirHonestKnown = honestKnown,
                 LockHosts = _lockHosts,
                 UnknownSets = view.EnemySpells.Count(c => c.Code <= 0),
-                MirrorForceChance = _unknownMirror,
+                MirrorForceChance = scenarios ? 0 : _unknownMirror,
                 MirrorReadResidual = EvidenceResidual,
-                TorrentialChance = _unknownTorrential,
-                OtherStopChance = _otherStopChance,
-                QuickPlayStopChance = _quickStopChance,
+                TorrentialChance = scenarios ? 0 : _unknownTorrential,
+                OtherStopChance = scenarios ? 0 : _otherStopChance,
+                QuickPlayStopChance = scenarios ? 0 : _quickStopChance,
                 HonestChance = lightOut ? InHand(Honest) : 0,
                 KalutChance = blackwingOut ? InHand(BlackwingKalutTheMoonShadow) : 0,
                 GorzChance = Math.Max(InHand(GorzTheEmissaryOfDarkness), BrainGorzChance(view)),
@@ -231,7 +233,13 @@ namespace BotTest.Game.AI.Brains
                 // Herald needs another Fairy in hand to send with it.
                 OrangeLightChance = view.EnemyHandCount >= 2 ? InHand(HeraldOfOrangeLight) : 0,
                 HeavyStormChance = _heavyChance,
-                IcarusChance = _unknownIcarus,
+                IcarusChance = scenarios ? 0 : _unknownIcarus,
+                // Next-turn threats (NextTurnThreats): each unknown set card's stop chance (none in scenarios: their cards are dealt), and
+                // each unknown hand card's chance to answer a monster.
+                SetStopPerCard = scenarios || view.EnemySpells.Count(c => c.Code <= 0) == 0 ? 0
+                    : 1 - Math.Pow(1 - Math.Clamp(_unknownMirror + _unknownTorrential + _otherStopChance + _unknownIcarus, 0, 0.999), 1.0 / view.EnemySpells.Count(c => c.Code <= 0)),
+                HandAnswerPerCard = answers is double expected && unknownHand > 0 ? expected / unknownHand : BoardEvaluator.TypicalAnswerShare,
+                ThreatReady = ThreatReady,
                 RiskPress = RiskPressNow,
                 TheirStartLp = view.LifePoints[1],
                 OurStartLp = view.LifePoints[0],

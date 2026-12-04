@@ -221,6 +221,9 @@ namespace BotTest.Game.AI.Brains
 
         internal static bool IsStopper(int id) => StopperIds.Contains(id);
 
+        /// <summary>Every card the lists mark as stopping a push (Mirror Force, Bottomless, Book of Moon...).</summary>
+        internal static IReadOnlyCollection<int> Stoppers => StopperIds;
+
         private static double DealWeight(int id, bool? monster) => monster switch { true => MonsterSetWeight(id), false => SetWeight(id), _ => 1 };
 
         /// <summary>A believable card for a hidden place of theirs (monster: a set monster; not: a set spell/trap; null: the hand), dealt from the deck read. 0: none.</summary>

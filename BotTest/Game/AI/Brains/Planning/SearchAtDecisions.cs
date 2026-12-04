@@ -39,16 +39,6 @@ namespace BotTest.Game.AI.Brains
         /// <summary>This brain's thinking time per decision (ms); 0 = no search.</summary>
         public int SearchBudgetMs { get; set; } = DefaultSearchBudgetMs;
 
-        /// <summary>How much better (position score, 0-1) another action must look before it replaces the brain's choice.</summary>
-        [Tunable("How much better (position score, 0-1) another action must look before it replaces the brain's choice.", Section = "Search")]
-        public double SearchOverrideMargin { get; set; } = 0.02;
-
-        /// <summary> Standard errors of the search's best move the gap must clear on top of the margin. Lowered: at
-        /// 2 a 5-point preference needed 13-17 points at 2 s of lines and never got through.
-        /// </summary>
-        [Tunable("Standard errors of the search's best move the gap must clear on top of the margin (was 2). Lowered (user, 2026-11-13: \"maybe we should lower the limit for the planner to overwrite? seems like the planner is doing relatively well while the brain keeps throwing up dumb things\"): at 2 a 5-point preference needed 13-17 points at 2 s of lines and never got through.", Section = "Search")]
-        public double OverrideNoiseFactor { get; set; } = 1.0;
-
         /// <summary>
         /// Deck-specific setups for the search's position score, on our side of where a line ends (added to the generic
         /// terms: card effects, graveyard cards that work from there, tribute fodder for a hand monster). In card units
@@ -177,6 +167,9 @@ namespace BotTest.Game.AI.Brains
         }
         private int _searchSeed = Environment.TickCount;
         private Random? _simulationRandom;
+
+        // This decision's scenarios for their set cards (BuildSetScenarios), null when none.
+        private List<SetScenario>? _scenarios;
 
         internal void SetSimulationSeed(int seed)
         {
@@ -565,17 +558,6 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Whether our side of the search's lines is played by our own brain (else the quick policy). From DUELBOT_SEARCH_BRAIN (default on).</summary>
         public static bool PlaySearchWithBrain { get; set; } = Environment.GetEnvironmentVariable("DUELBOT_SEARCH_BRAIN") != "0";
 
-        /// <summary>Fewest lines behind the MCTS's best move before it may replace the brain's.</summary>
-        [Tunable("Fewest lines behind the MCTS's best move before it may replace the brain's.", Section = "Search")]
-        public int MinOverrideLines { get; set; } = 50;
-
-        /// <summary> Fewest lines behind the brain's own pick. Lower than MinOverrideLines: the tree is biased
-        /// toward the brain's pick, so a pick it then barely explores is one it found bad. The 2-sigma noise term
-        /// still covers the small sample.
-        /// </summary>
-        [Tunable("Fewest lines behind the brain's own pick. Lower than MinOverrideLines: the tree is biased toward the brain's pick, so a pick it then barely explores is one it found bad (seen 2026-11-11: Goyo 85 over 712 lines vs the brain's end the turn 52 over 17 lines, kept). The 2-sigma noise term still covers the small sample.", Section = "Search")]
-        public int MinBrainPickLines { get; set; } = 15;
-
         /// <summary>
         /// Whether the brain's choice, made by these rules, is a deck engine play the MCTS must not replace. Default: none.
         /// </summary>
@@ -641,55 +623,16 @@ namespace BotTest.Game.AI.Brains
             return false;
         }
 
-        /// <summary> Lines the search's best move needs before it may replace the brain's, by the size of the gap:
-        /// a big gap needs fewer. 50 below 15 points, 35 from 15, 20 from 30.
-        /// </summary>
-        private int OverrideLinesNeeded(double gap) => gap >= OverrideBigGap ? OverrideBigGapLines : gap >= OverrideMidGap ? OverrideMidGapLines : MinOverrideLines;
-        [Tunable("A score gap (0-1) this big counts as clear: the search needs only OverrideBigGapLines lines to be sure.", Section = "Search")]
-        public static readonly Tuned<double> OverrideBigGap = new(0.30);
-        [Tunable("Lines needed to be sure of a clear (OverrideBigGap) lead.", Section = "Search")]
-        public static readonly Tuned<int> OverrideBigGapLines = new(20);
-        [Tunable("A score gap (0-1) this big counts as fair: OverrideMidGapLines lines to be sure.", Section = "Search")]
-        public static readonly Tuned<double> OverrideMidGap = new(0.15);
-        [Tunable("Lines needed to be sure of a fair (OverrideMidGap) lead.", Section = "Search")]
-        public static readonly Tuned<int> OverrideMidGapLines = new(35);
-
-        /// <summary>The noise in the best move's mean, from its own lines only: few lines on the brain's move mean
-        /// the search found it worse and stopped playing it, so they don't hold the override back.</summary>
-        private static double OverrideNoise(RootStat best) => Math.Sqrt(Math.Max(0.01, best.Mean * (1 - best.Mean)) / Math.Max(1, best.Visits));
-
-        /// <summary>Whether <paramref name="best"/> beats <paramref name="mine"/> clearly: enough lines for the gap, and the gap above
-        /// the margin plus two standard errors of the best move's mean.</summary>
-        private bool Confident(RootStat best, RootStat mine)
-        {
-            double gap = best.Mean - mine.Mean;
-            return best.Visits >= OverrideLinesNeeded(gap) && gap >= SearchOverrideMargin + OverrideNoiseFactor * OverrideNoise(best);
-        }
-
-        /// <summary> Round-robin 51b: the search prefers another move by more than the margin but isn't yet
-        /// confident. The caller searches on (the same tree): ThinkUntilSureAsync.
-        /// </summary>
-        private bool Unsure(SearchOutcome outcome, string brainKey, IReadOnlySet<string> legal)
-        {
-            // Continue while neither the brain's move nor the best alternative is significantly ahead.
-            var mine = outcome.Stat(brainKey);
-            var other = outcome.Root.Where(s => s.Key != brainKey && legal.Contains(s.Key)).OrderByDescending(s => s.Mean).FirstOrDefault();
-            // Two orders of the same play (a transposition) aren't a doubt worth thinking on.
-            bool sameplay = mine != null && other != null && (outcome.Transposed ?? Array.Empty<(string, string)>())
-                .Any(p => p.A == mine.Key && p.B == other.Key || p.A == other.Key && p.B == mine.Key);
-            return mine != null && other != null && !sameplay && !SearchMustKeep(_decisionRules) &&
-                   !Confident(other, mine) && !Confident(mine, other);
-        }
-
         /// <summary>
         /// The move the search plays: the best score among the legal moves with at least MinPlayLines
-        /// lines behind them (no bias to the brain's move). The brain's own move counts whatever its lines.
+        /// lines behind them (no bias to the brain's move: it needs its lines like any other).
         /// </summary>
         /// <summary> Whether a move has the lines behind it to count: the line count (MinPlayLines), or a score
         /// settled under SettledError after the ScreenLines fair look. One rule for stopping, for the move played
         /// and for replacing the brain's.
         /// </summary>
-        private bool HasItsLines(RootStat s) => s.Visits >= MinPlayLines || s.Visits >= ScreenLines && s.StdErr <= SettledError && ScoreBacked(s);
+        private bool HasItsLines(RootStat s) => (s.Visits >= MinPlayLines || s.Visits >= ScreenLines && s.StdErr <= SettledError && ScoreBacked(s)) &&
+            s.ScenarioLines >= ScenarioMinLines; // every scenario of their set cards (BuildSetScenarios) played enough
 
         /// <summary>
         /// Whether every line that reached the root left this move out by a rule (a search rule or the brain twin's block), never because
@@ -704,10 +647,6 @@ namespace BotTest.Game.AI.Brains
         /// few of its follow-ups, far above the average, isn't settled by it.
         /// </summary>
         private static bool ScoreBacked(RootStat s) => double.IsNaN(s.Average) || s.Mean - s.Average <= 2 * s.StdErr;
-
-        /// <summary>The most lines the brain's move needs to match the move replacing it while its score isn't backed (ScoreBacked).</summary>
-        [Tunable("The most lines the brain's move needs to match the move replacing it while its score isn't backed by its lines average.", Section = "Search")]
-        public static readonly Tuned<int> ReplacedMatchLines = new(1000);
 
         /// <summary>The real pick options with a card no line of a replaying search found selectable at its root (MctsNode.Offered). None
         /// when the root isn't a card pick (nothing recorded).</summary>
@@ -859,8 +798,6 @@ namespace BotTest.Game.AI.Brains
                     decidedBy = $"only {outcome.Root[0].Key} allowed by the rules";
                     break;
                 }
-                // Both sides of a replacement need the lines: the move it would replace too, not only the best one.
-                var replaced = top.Key != brainKey && legal.Contains(brainKey) ? outcome.Stat(brainKey) : null;
                 // Every move gets a fair look first: no decision until each legal move has ScreenLines lines.
                 var unscreened = outcome.Root.Where(s => legal.Contains(s.Key) && s.Visits < ScreenLines).Select(s => s.Key).ToList();
                 // A move has its lines when it has the count, or when its score has settled (its margin of error is
@@ -870,18 +807,15 @@ namespace BotTest.Game.AI.Brains
                 // too, and get a share of the focus until they have them. Two orders of the same play aren't a
                 // doubt.
                 var transposed = outcome.Transposed ?? Array.Empty<(string A, string B)>();
-                var challengers = outcome.Root.Where(s => legal.Contains(s.Key) && s.Key != top.Key && (replaced == null || s.Key != replaced.Key) &&
+                var challengers = outcome.Root.Where(s => legal.Contains(s.Key) && s.Key != top.Key &&
                         (top.Mean - s.Mean <= 2 * Math.Sqrt(top.StdErr * top.StdErr + s.StdErr * s.StdErr) ||
                          // Still scored on the average of all its follow-ups, while one of them already looks as
                          // good as the best: it needs its lines too.
                          !double.IsNaN(s.Unexplored) && s.Unexplored >= top.Mean - 2 * Math.Sqrt(top.StdErr * top.StdErr + s.StdErr * s.StdErr)) &&
                         !transposed.Any(p => p.A == top.Key && p.B == s.Key || p.A == s.Key && p.B == top.Key))
                     .ToList();
-                // The brain's move, while its score isn't backed by its lines (ScoreBacked), needs as many lines as
-                // the move replacing it (up to ReplacedMatchLines): the same justification on both sides, so a wide
-                // move isn't replaced on the average of its early, unconverged follow-ups.
-                int replacedNeed = replaced == null || ScoreBacked(replaced) ? 0 : Math.Min(top.Visits, ReplacedMatchLines);
-                bool hasEvidence = Met(top) && (replaced == null || Met(replaced) && replaced.Visits >= replacedNeed) && unscreened.Count == 0 && challengers.All(Met);
+                // The brain's move is a move like any other (user, 2026-12-04): it needs its lines only as a challenger.
+                bool hasEvidence = Met(top) && unscreened.Count == 0 && challengers.All(Met);
                 bool enough = elapsed >= floorMs && hasEvidence;
                 // The time limit.
                 if (!enough && elapsed >= maxMs)
@@ -898,16 +832,17 @@ namespace BotTest.Game.AI.Brains
                 }
                 // After TaperAfterMs: no stopping inside the uncertainty. The best move must be clearly ahead of
                 // the runner-up (more than 2 standard errors of the difference), or the uncertainty itself be down
-                // to TieCardUnits (a real tie: the best score is played, no bias), or MaxThinkMs be reached.
+                // to the tie bar (TieBar: TieCardUnits, rising to TieCardUnitsAtLimit by MaxThinkMs; a real tie: the best score is played, no bias), or MaxThinkMs be reached.
                 var runnerUp = outcome.Root.Where(s => legal.Contains(s.Key) && s.Key != top.Key &&
                         !transposed.Any(p => p.A == top.Key && p.B == s.Key || p.A == s.Key && p.B == top.Key))
                     .OrderByDescending(s => s.Mean).FirstOrDefault();
                 double tieMargin = runnerUp == null ? 0 : 2 * Math.Sqrt(top.StdErr * top.StdErr + runnerUp.StdErr * runnerUp.StdErr);
                 bool clearlyAhead = runnerUp == null || top.Mean - runnerUp.Mean > tieMargin;
-                bool tieSettled = runnerUp != null && BoardEvaluator.CardUnitsErr(top.Mean, tieMargin) <= TieCardUnits;
+                bool tieSettled = runnerUp != null && BoardEvaluator.CardUnitsErr(top.Mean, tieMargin) <= TieBar(elapsed, maxMs);
                 bool resolved = clearlyAhead || tieSettled;
                 bool canStop = hasEvidence &&
-                    (elapsed >= maxMs || (elapsed < TaperAfterMs ? !Unsure(outcome, brainKey, legal) : resolved));
+                    // Before TaperAfterMs: the best clearly ahead of the runner-up; after it, a settled tie also ends it.
+                    (elapsed >= maxMs || (elapsed < TaperAfterMs ? clearlyAhead : resolved));
                 // Legal moves with no lines, less those every line's rules left out (a search rule or the brain
                 // twin, in each line that reached the root): they never get lines, so waiting on them can't change
                 // the decision.
@@ -928,7 +863,7 @@ namespace BotTest.Game.AI.Brains
                     decidedBy = stopEarly ? "clear winner before the floor"
                         : elapsed >= Math.Min(TaperAfterMs, maxMs) && !resolved ? "time limit (still a close call)"
                         : elapsed >= TaperAfterMs && !clearlyAhead ? "a settled tie"
-                        : top.Visits >= need && (replaced == null || replaced.Visits >= need) ? "line count" : "settled score";
+                        : top.Visits >= need ? "line count" : "settled score";
                     if (!resolved && runnerUp != null)
                         bot.LogNote($"search: time limit ({maxMs / 1000} s) on a close call: {top.Label} {BoardEvaluator.CuPm(top.Mean, top.StdErr)} " +
                                     $"over {top.Visits} lines vs {runnerUp.Label} {BoardEvaluator.CuPm(runnerUp.Mean, runnerUp.StdErr)} over {runnerUp.Visits}");
@@ -939,8 +874,7 @@ namespace BotTest.Game.AI.Brains
                     nextNote += ProgressNoteMs;
                     string progress = $"search: still thinking ({elapsed / 1000.0:0} s): {outcome.TreeVisits} lines; best so far {top.Label} " +
                                       $"(score {BoardEvaluator.CuPm(top.Mean, top.StdErr)} over {top.Visits} lines)" +
-                                      (replaced != null ? $", the brain's {replaced.Label} {BoardEvaluator.CuPm(replaced.Mean, replaced.StdErr)} over {replaced.Visits}" : "") +
-                                      $"; each needs {need} lines" + (replaced != null && replaced.Visits < replacedNeed ? $" (the brain's move {replacedNeed}: its score isn't backed by its lines yet)" : "") + (unscreened.Count > 0 ? $", {unscreened.Count} move(s) still under {ScreenLines}" : "") +
+                                      $"; each needs {need} lines" + (unscreened.Count > 0 ? $", {unscreened.Count} move(s) still under {ScreenLines}" : "") +
                                       (challengers.Count(s => !Met(s)) is > 0 and var close ? $", {close} move(s) within error of the best still short" : "");
                     bot.LogNote(progress);
                     // Live too: notes reach the log only when the decision is made.
@@ -950,12 +884,9 @@ namespace BotTest.Game.AI.Brains
                 // first) until each has them, instead of spreading them over every root move.
                 var short_ = new List<string>();
                 if (!Met(top)) short_.Add(top.Key);
-                if (replaced != null && !Met(replaced)) short_.Add(replaced.Key);
                 short_.AddRange(challengers.Where(s => !Met(s)).Select(s => s.Key));
                 // The unscreened moves first, up to ScreenLines each; then the two being compared, up to the requirement.
                 _focusRoot = unscreened.Count > 0 ? (unscreened, ScreenLines) : short_.Count > 0 ? (short_, need)
-                    // The brain's move short of the replacing move's lines while its score isn't backed: it gets them.
-                    : replaced != null && replaced.Visits < replacedNeed ? (new List<string> { replaced.Key }, replacedNeed)
                     // All have their lines but the best isn't clearly ahead (past TaperAfterMs): the two being compared get the next run's lines.
                     : elapsed >= TaperAfterMs && !resolved && runnerUp != null ? (new List<string> { top.Key, runnerUp.Key }, Math.Max(top.Visits, runnerUp.Visits) + need)
                     : null;
@@ -1089,10 +1020,20 @@ namespace BotTest.Game.AI.Brains
         private static int WithinThinkLimit(int budgetMs) => ThinkLimitOverrideMs is int limit ? Math.Min(budgetMs, limit) : budgetMs;
 
         [Tunable("The least a decision with a real choice thinks (ms), however settled its scores look: early stops left moves with many follow-ups (the Battle Phase) scored on their average. User, 2026-11-19: \"seems like a lot of these bugs are from early stopping\".", Section = "Search")]
-        public static readonly Tuned<int> MinThinkMs = new(5000); // user, 2026-11-19: 5 s
+        public static readonly Tuned<int> MinThinkMs = new(0);
 
         [Tunable("Past TaperAfterMs a decision thinks on until the best move is clearly ahead of the runner-up (2 standard errors of the difference), or that uncertainty is down to this many card units (a real tie), or MaxThinkMs. User, 2026-11-19 (option 2).", Section = "Search")]
-        public static readonly Tuned<double> TieCardUnits = new(0.15);
+        public static readonly Tuned<double> TieCardUnits = new(0.2); // user, 2026-12-04: 0.15 -> 0.2
+
+        [Tunable("The settled-tie bar at the time limit (card units): from TieCardUnits at TaperAfterMs it rises in a straight line to this at MaxThinkMs. User, 2026-12-04 (option 3): the longer two moves stay close, the less picking either can matter (close calls past 6 s that flipped leaders ended at most 0.08 cu apart).", Section = "Search")]
+        public static readonly Tuned<double> TieCardUnitsAtLimit = new(0.4);
+
+        /// <summary>The settled-tie bar now (card units): TieCardUnits at TaperAfterMs, rising to TieCardUnitsAtLimit at the time limit.</summary>
+        private static double TieBar(long elapsedMs, int maxMs)
+        {
+            double t = maxMs <= TaperAfterMs ? 1 : Math.Clamp((elapsedMs - (double)TaperAfterMs) / (maxMs - TaperAfterMs), 0, 1);
+            return TieCardUnits + t * (TieCardUnitsAtLimit - TieCardUnits);
+        }
 
         // Extra runs in a row that added no lines to this decision's moves.
         private int _noProgressRuns;
@@ -1393,7 +1334,11 @@ namespace BotTest.Game.AI.Brains
             else
             {
                 await RefreshStopOddsAsync();
-                evaluator = MakeEvaluator(view);
+                _scenarios = BuildSetScenarios(view);
+                if (_scenarios != null)
+                    bot.LogNote($"search: their set cards as {_scenarios.Count} scenario(s), each played out: " +
+                                string.Join("; ", _scenarios.Select(s => $"{s.Label} {s.Weight:P0}")));
+                evaluator = MakeEvaluator(view, _scenarios != null);
                 // The brain's holds at this decision: what its lines pay for the moves it held back (the twin records the same at
                 // every later decision of a line).
                 rootHolds = HoldsFor(offered.Append(SearchActions.SetWindowKey));
@@ -1413,6 +1358,8 @@ namespace BotTest.Game.AI.Brains
                 LiveRootKeys = offered,
                 FromTurnStart = atDecision,
                 RootKey = atDecision == null ? null : key,
+                Scenarios = _scenarios,
+                ScenarioMinLines = ScenarioMinLines,
                 // A settled root move gets no more lines while another isn't: it has its lines and its score is backed by them.
                 RootSettled = IsSearchTwin ? null : (visits, score, average, err) =>
                 {
@@ -1430,6 +1377,8 @@ namespace BotTest.Game.AI.Brains
             try
             {
                 var outcome = await Task.Run(() => search.Run(seed, ct), ct);
+                if (!IsSearchTwin && search.ScenarioReport() is { } scenarioReport)
+                    bot.LogNote($"search: scenarios played: {scenarioReport}");
                 // Diagnostic: the decision's own node must be filed under the key the bot looks it up by, or no
                 // tree is ever reused (the next search of this very decision started a new tree). Logged once per
                 // duel when they differ.

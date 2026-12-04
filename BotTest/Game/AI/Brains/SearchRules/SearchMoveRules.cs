@@ -668,7 +668,7 @@ namespace BotTest.Game.AI.Brains
                     card.CurrentCoordinates.Location == (byte)CardLocation.Deck && CardRules.IsGladiatorBeast(card.ID)))
             {
                 bool setTrap = enemySide.SpellCodes.Any(card => !card.FaceUp &&
-                    (SearchHost.Is(card.Code, SearchView.InertCard) || (SearchHost.Type(card.Code) & (int)CardType.Trap) != 0));
+                    (SearchHost.Is(card.Code, SearchView.InertCard) || card.Code == SearchView.HarmlessSetCard || (SearchHost.Type(card.Code) & (int)CardType.Trap) != 0));
                 int weakest = enemySide.Monsters.Select(card => card.AttackPosition ? card.Attack : card.Defense).DefaultIfEmpty(0).Min();
                 int preferred = CardRules.PreferredGladiatorTag(availableTargets, setTrap, weakest);
                 if (preferred > 0)

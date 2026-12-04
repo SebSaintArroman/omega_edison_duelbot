@@ -16,7 +16,7 @@ namespace BotTest.Game.AI.Brains
     /// (a Treeborn Frog in the graveyard, Kalut in hand). Life points mostly at the low end. Runs on search
     /// threads: reads only card data and the line's end position.
     /// </summary>
-    internal sealed class BoardEvaluator
+    internal sealed partial class BoardEvaluator
     {
         internal bool RewardGladiatorBattles { get; init; }
         internal Func<bool, OmegaBotWrapper.Enum.DuelPhase, SideSummary, bool>? BackrowDoomRule { get; init; }
@@ -176,7 +176,7 @@ namespace BotTest.Game.AI.Brains
             void Card(string zone, int code, double value)
             {
                 if (value != 0)
-                    add(zone + SubPart + (code <= 0 || code == SearchView.InertCard ? "Unknown card" : CardNames.GetWithId(code)), value);
+                    add(zone + SubPart + (code <= 0 || SearchView.IsStandIn(code) ? "Unknown card" : CardNames.GetWithId(code)), value);
             }
             foreach (int code in side.HandCodes)
             {
@@ -209,7 +209,7 @@ namespace BotTest.Game.AI.Brains
         internal double HandCardValue(int code, int side, int? holderMonsters = null, bool normalSummonAvailable = true)
         {
             // Unknown opponent cards already count as one each. Keep their value at one until we know the card.
-            if (code <= 0 || code == SearchView.InertCard || SearchHost.Cards.Get(code) is not { } printed)
+            if (code <= 0 || SearchView.IsStandIn(code) || SearchHost.Cards.Get(code) is not { } printed)
                 return 1;
             int atk = (printed.Type & 0x1) != 0 ? printed.Attack : 0;
             var value = _values.Get(code, side);
@@ -353,17 +353,17 @@ namespace BotTest.Game.AI.Brains
                 .Sum(card => HandCardValue(card.Code, player) - 1);
 
         private static bool IsMonster(int code) =>
-            code > 0 && code != SearchView.InertCard && SearchHost.Cards.Get(code) is { } card && (card.Type & 0x1) != 0;
+            code > 0 && !SearchView.IsStandIn(code) && SearchHost.Cards.Get(code) is { } card && (card.Type & 0x1) != 0;
 
         private static bool IsKnownTrap(int code) =>
-            code > 0 && code != SearchView.InertCard && SearchHost.Cards.Get(code) is { } card && (card.Type & 0x4) != 0;
+            code > 0 && !SearchView.IsStandIn(code) && SearchHost.Cards.Get(code) is { } card && (card.Type & 0x4) != 0;
 
         private static SideSummary ScoringSide(SideSummary side)
         {
             if (!side.HandCodes.Contains(SearchView.InertCard) && !side.GraveCodes.Contains(SearchView.InertCard))
                 return side;
-            var hand = side.HandCodes.Where(code => code != SearchView.InertCard).ToList();
-            var grave = side.GraveCodes.Where(code => code != SearchView.InertCard).ToList();
+            var hand = side.HandCodes.Where(code => !SearchView.IsStandIn(code)).ToList();
+            var grave = side.GraveCodes.Where(code => !SearchView.IsStandIn(code)).ToList();
             return side with { Hand = hand.Count, HandCodes = hand, Grave = grave.Count, GraveCodes = grave };
         }
 
@@ -533,7 +533,7 @@ namespace BotTest.Game.AI.Brains
                     var atEnd = ourTurnEnd?.Ours ?? ours;
                     if (FieldLostAfterTurn(atEnd, activatedThisTurn ?? Array.Empty<int>()) is { } lost)
                         diff -= atEnd.Monsters.Where(m => lost(m.Code)).Sum(m => MonsterLoss(m, 0)) +
-                                atEnd.SpellCodes.Where(s => s.Code != SearchView.InertCard && lost(s.Code)).Sum(SpellLoss);
+                                atEnd.SpellCodes.Where(s => !SearchView.IsStandIn(s.Code) && lost(s.Code)).Sum(SpellLoss);
                 }
                 catch { /* a deck cost that fails counts nothing */ }
             }
@@ -1085,7 +1085,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Their face-down spells/traps we know nothing about at this point of a line (the inert stand-ins).</summary>
-        public static int UnknownSetsIn(SideSummary theirs) => theirs.SpellCodes.Count(c => !c.FaceUp && c.Code == SearchView.InertCard);
+        public static int UnknownSetsIn(SideSummary theirs) => theirs.SpellCodes.Count(c => !c.FaceUp && c.Code == SearchView.InertCard); // (not HarmlessSetCard: a scenario's, known not to stop us)
 
         /// <summary>
         /// What losing this monster to a wipe costs, in card units: its worth on the field minus what it's still worth in the
@@ -1155,7 +1155,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>The monsters in our hand, by what they'd be worth on the field: what we still have if their removal hits the field.</summary>
         private double ReserveWorth(SideSummary ours) => ReserveWeight *
-            ours.HandCodes.Where(c => c != SearchView.InertCard).Sum(code =>
+            ours.HandCodes.Where(c => !SearchView.IsStandIn(c)).Sum(code =>
                 SearchHost.Cards.Get(code) is { } r && (r.Type & 0x1) != 0 && !r.IsExtraDeckMonster
                     ? MonsterBase + AtkValue(r.Attack) + MonsterFieldEffect(code, _values.Get(code, 0).Field) : 0);
 
@@ -1224,7 +1224,7 @@ namespace BotTest.Game.AI.Brains
             if (!tribute)
                 return 0;
             var losses = ours.Monsters.Select(m => MonsterLoss(m, 0))
-                .Concat(ours.SpellCodes.Where(s => s.Code != SearchView.InertCard).Select(SpellLoss))
+                .Concat(ours.SpellCodes.Where(s => !SearchView.IsStandIn(s.Code)).Select(SpellLoss))
                 .OrderByDescending(v => v).ToList();
             if (losses.Count < 2)
                 return 0;
@@ -1241,7 +1241,7 @@ namespace BotTest.Game.AI.Brains
             if (HeavyStormChance <= 0)
                 return 0;
             // Bait (a set card worth chaining in response: Jar of Greed, Dust Tornado, MST...) isn't lost to it.
-            var set = ours.SpellCodes.Where(c => !c.FaceUp && c.Code != SearchView.InertCard && !BaitCodes.Contains(c.Code))
+            var set = ours.SpellCodes.Where(c => !c.FaceUp && !SearchView.IsStandIn(c.Code) && !BaitCodes.Contains(c.Code))
                 .Select(SpellLoss).ToList();
             // Each extra set card makes the wipe worse than one more card's worth.
             return HeavyStormChance * set.Sum() * Math.Max(1, set.Count * OversetCurve) + OverHalfTrapsExposure(ours, theirs);
@@ -1375,7 +1375,7 @@ namespace BotTest.Game.AI.Brains
                         best = Math.Max(best, MonsterLoss(m, 1));
                 if ((card.Removes & Removes.SpellTrap) != 0)
                     foreach (var (c, up) in theirs.SpellCodes)
-                        best = Math.Max(best, c == SearchView.InertCard || !up ? UnknownSetWorth : FaceUpSpellBase + FieldEffectWeight * Taper(_values.Get(c, 1).Field));
+                        best = Math.Max(best, SearchView.IsStandIn(c) || !up ? UnknownSetWorth : FaceUpSpellBase + FieldEffectWeight * Taper(_values.Get(c, 1).Field));
                 Add("Set cards with a removal target", RemoveThreatWeight * best);
             }
             // Bait (Jar of Greed, Dust Tornado...): their MST, Lyla or Ryko picking among our sets may take it instead of a better one.
@@ -1435,7 +1435,7 @@ namespace BotTest.Game.AI.Brains
         /// <summary>A set card's base worth by its kind: trap, quick-play spell, other spell (and an unknown card).</summary>
         internal static double SetBase(int code) =>
             // (An unknown set card, the stand-in: UnknownSetWorth, as before the split; not the set-spell base.)
-            code == SearchView.InertCard || SearchHost.Cards.Get(code) is not { } r ? UnknownSetWorth : (r.Type & 0x4) != 0 ? SetTrapBase : (r.Type & 0x2) != 0 && (r.Type & 0x10000) != 0 ? SetQuickPlayBase : SetSpellBase;
+            SearchView.IsStandIn(code) || SearchHost.Cards.Get(code) is not { } r ? UnknownSetWorth : (r.Type & 0x4) != 0 ? SetTrapBase : (r.Type & 0x2) != 0 && (r.Type & 0x10000) != 0 ? SetQuickPlayBase : SetSpellBase;
 
 
         /// <summary> What their unknown cards might do, since the lines don't guess at them: each is a card of
@@ -1549,8 +1549,8 @@ namespace BotTest.Game.AI.Brains
             // Set traps retain their hand value in CardAdvantageDelta. BoardScore measures the benefit of deploying them.
             // Face-up spells/traps are valued for their lasting effects.
             var (protectNeed, lpNeed) = side == 0 && other != null ? ProtectionNeed(s, other) : (0, 0);
-            var ourSets = side == 0 ? s.SpellCodes.Where(c => !c.FaceUp && c.Code != SearchView.InertCard).Select(c => c.Code).ToList() : new List<int>();
-            foreach (var (code, faceUp) in s.SpellCodes.Where(c => c.Code != SearchView.InertCard)) // stand-ins count in Threat
+            var ourSets = side == 0 ? s.SpellCodes.Where(c => !c.FaceUp && !SearchView.IsStandIn(c.Code)).Select(c => c.Code).ToList() : new List<int>();
+            foreach (var (code, faceUp) in s.SpellCodes.Where(c => !SearchView.IsStandIn(c.Code))) // stand-ins count in Threat
             {
                 double before = value;
                 var card = _values.Get(code, side);

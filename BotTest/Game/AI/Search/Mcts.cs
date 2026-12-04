@@ -37,8 +37,24 @@ namespace BotTest.Game.AI.Search
 
     /// <param name="Mean">The move's score: its line value (MctsNode.LineValue), 0-1.</param>
     /// <param name="Average">The plain average of every line through it, for the log.</param>
+    /// <param name="ScenarioLines">With scenarios for their set cards (Mcts.Scenarios): the fewest lines the move has in any one of
+    /// them; int.MaxValue without scenarios.</param>
     internal sealed record RootStat(string Key, string Label, int Visits, double Mean, double Average = double.NaN, double StdErr = 1,
-        double Unexplored = double.NaN);
+        double Unexplored = double.NaN, int ScenarioLines = int.MaxValue);
+
+    /// <summary> One guess at their unknown set spells/traps for a share of the lines (user, 2026-12-04): the card dealt into each set
+    /// zone (by zone; a zone left out stays the harmless stand-in) and how likely the guess is. The weights add up to 1.</summary>
+    /// <summary>One decision's lines per root move and scenario of their set cards, kept with the tree (MctsTree.ScenarioCountsFor).</summary>
+    internal sealed class ScenarioCounts(string signature, int count)
+    {
+        public string Signature { get; } = signature;
+        public int[] Dealt { get; } = new int[count];
+        public System.Collections.Concurrent.ConcurrentDictionary<(string Key, int Scenario), int> Lines { get; } = new();
+        public System.Collections.Concurrent.ConcurrentDictionary<(string Key, int Scenario), (double Sum, double SumSq)> Scores { get; } = new();
+        public System.Collections.Concurrent.ConcurrentDictionary<int, (int Lines, int Fired)> Fired { get; } = new();
+    }
+
+    internal sealed record SetScenario(IReadOnlyDictionary<int, int> Cards, double Weight, string Label);
 
     /// <summary>
     /// What this search's lines through one root choice ended in, averaged (for the log): how often they
@@ -182,7 +198,11 @@ namespace BotTest.Game.AI.Search
         public string LabelOf(string key, MctsNode child) => ChildLabels != null && ChildLabels.TryGetValue(key, out var label) ? label : child.Label;
 
         public int Visits;
+        /// <summary>The sum of its lines' scores, each times its line weight (Mcts.Scenarios; 1 without), plus the virtual losses in flight.</summary>
         public double Total;
+        /// <summary>The sum of its lines' weights (1 each without scenarios, and 1 for each line in flight): what Total is the sum over.
+        /// Visits stays the plain line count, for "has it had its lines".</summary>
+        public double Weight;
         internal int ScoredLines, LostLines;
         internal Dictionary<string, double>? ScoreParts;
         internal bool SharedPosition;
@@ -234,11 +254,13 @@ namespace BotTest.Game.AI.Search
         public MctsNode? Origin;
         /// <summary>Its parent's visits when it was created: Available over the parent's visits since then is how often its answer was on offer.</summary>
         public int ParentVisitsAtCreation;
-        public double Mean => Visits == 0 ? 0 : Total / Visits;
+        public double Mean => Weight <= 0 ? 0 : Total / Weight;
         /// <summary>Lines that answered this node's own kind of prompt (not the ones that went on in a "@" sub-node), and per child the lines that
         /// entered it from here (a transposition's Visits also count its other parents'). Under this node's lock.</summary>
         public int OwnArrivals;
         public Dictionary<string, int>? EdgeLines;
+        /// <summary>EdgeLines with each line counted at its weight (Mcts.Scenarios): how the averages here mix the children.</summary>
+        public Dictionary<string, double>? EdgeWeights;
         /// <summary>The parent's OwnArrivals when this node was created (Available over the arrivals since = how often its answer is on offer).</summary>
         public int ParentArrivalsAtCreation;
         /// <summary>This node's score (Backed), refreshed as each line backs up.</summary>
@@ -250,19 +272,21 @@ namespace BotTest.Game.AI.Search
         {
             EdgeLines ??= new();
             EdgeLines[key] = EdgeLines.GetValueOrDefault(key) + 1;
+            EdgeWeights ??= new();
+            EdgeWeights[key] = EdgeWeights.GetValueOrDefault(key) + 1;
         }
 
         /// <summary>Our answers here with lines enough to judge, best first by the score less its luck (one standard error; a thin answer's
         /// spread is filled in from all the lines here), each with how often it's on offer. Under this node's lock.</summary>
         internal List<(string Key, MctsNode Node, double Score, double Sure, double Share)> RankedAnswers()
         {
-            double spread = Visits < 2 ? 0.0625 : Math.Max(0.0004, SumSq / Visits - Mean * Mean);
+            double spread = Visits < 2 || Weight <= 0 ? 0.0625 : Math.Max(0.0004, SumSq / Weight - Mean * Mean);
             var list = new List<(string, MctsNode, double, double, double)>();
             foreach (var (key, c) in Children)
             {
                 if (key.StartsWith('@') || c.Visits < Mcts.ThinLines)
                     continue;
-                double own = Math.Max(0, c.SumSq / c.Visits - c.Mean * c.Mean);
+                double own = c.Weight <= 0 ? 0 : Math.Max(0, c.SumSq / c.Weight - c.Mean * c.Mean);
                 double err = Math.Sqrt((own * c.Visits + spread * Mcts.ThinLines) / (c.Visits + Mcts.ThinLines) / c.Visits);
                 double share = Math.Min(1, c.Available / (double)Math.Max(1, OwnArrivals - c.ParentArrivalsAtCreation));
                 list.Add((key, c, c.Score, c.Score - Mcts.UnexploredErrors * err, share));
@@ -278,11 +302,11 @@ namespace BotTest.Game.AI.Search
         {
             if (Children.Count == 0 || Visits == 0)
                 return Mean;
-            double kindLines = 0, kindSum = 0, sum = 0, lines = 0;
+            double kindLines = 0, kindSum = 0, sum = 0, lines = 0; // (line weights)
             foreach (var (key, c) in Children)
             {
-                int n = EdgeLines?.GetValueOrDefault(key) ?? 0;
-                if (n == 0)
+                double n = EdgeWeights?.GetValueOrDefault(key) ?? 0;
+                if (n <= 0)
                     continue;
                 if (key.StartsWith('@')) { kindLines += n; kindSum += n * c.Score; }
                 else { lines += n; sum += n * c.Score; }
@@ -326,6 +350,7 @@ namespace BotTest.Game.AI.Search
                 lock (node.Lock)
                 {
                     (node.Visits, node.Total, node.SumSq, node.Available, node.ParentVisitsAtCreation) = (0, 0, 0, 0, 0);
+                    (node.Weight, node.EdgeWeights) = (0, null);
                     (node.CachedScore, node.ScoreCachedAt) = (0, -1);
                     (node.OwnArrivals, node.EdgeLines, node.ParentArrivalsAtCreation, node.Value, node.HasValue) = (0, null, 0, 0, false);
                     (node.ScoredLines, node.LostLines, node.ScoreParts, node.SharedPosition) = (0, 0, null, false);
@@ -341,7 +366,7 @@ namespace BotTest.Game.AI.Search
         /// <summary>The sum of its lines' squared scores (for how settled its score is).</summary>
         public double SumSq;
         /// <summary>The margin of error of its lines' average score (the standard error, 0-1): small = settled, more lines won't move it.</summary>
-        public double StdErr => Visits < 2 ? 1 : Math.Sqrt(Math.Max(0, SumSq / Visits - Mean * Mean) / Visits);
+        public double StdErr => Visits < 2 || Weight <= 0 ? 1 : Math.Sqrt(Math.Max(0, SumSq / Weight - Mean * Mean) / Visits);
 
         /// <summary>
         /// What a line through this node reaches: each of our decisions at its best answer, everything unknown averaged (Backed).
@@ -394,6 +419,23 @@ namespace BotTest.Game.AI.Search
         public long Iterations;
 
         public string Label { get; init; } = "";
+
+        // Per decision node: its scenario counts, kept across the searches that continue it (Mcts.Counts).
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MctsNode, ScenarioCounts> _scenarioCounts = new();
+
+        /// <summary>The scenario counts for this decision node; fresh when the scenarios changed (a card revealed since).</summary>
+        internal ScenarioCounts ScenarioCountsFor(MctsNode start, IReadOnlyList<SetScenario> scenarios)
+        {
+            string signature = string.Join("|", scenarios.Select(s => $"{s.Label}:{s.Weight:R}"));
+            lock (_scenarioCounts)
+            {
+                if (_scenarioCounts.TryGetValue(start, out var counts) && counts.Signature == signature)
+                    return counts;
+                counts = new ScenarioCounts(signature, scenarios.Count);
+                _scenarioCounts.AddOrUpdate(start, counts);
+                return counts;
+            }
+        }
 
         /// <summary>
         /// The first search's root provides a common scoring baseline for all lines in the reused tree.
@@ -640,6 +682,70 @@ namespace BotTest.Game.AI.Search
         private sealed record Option(string Key, string Label, byte[] Packet, string? MandatoryReason = null);
 
         private readonly SearchView _view;
+
+        /// <summary> Guesses at their unknown set spells/traps, each played in its own lines (user, 2026-12-04): null or one = every line
+        /// the same. With more than one, each line deals the scenario with the fewest lines so far, and counts at its scenario's weight
+        /// (SetScenario.Weight) over its share of the lines, so every average in the tree is at the scenarios' weights however the lines
+        /// fell; a root move counts as having its lines only with ScenarioLines in each (RootStat.ScenarioLines).</summary>
+        public IReadOnlyList<SetScenario>? Scenarios { get; init; }
+
+        /// <summary>The lines a root move needs in each scenario before it can be set aside as settled (RootSettled).</summary>
+        public int ScenarioMinLines { get; init; }
+
+        // The scenario counts live with the kept tree (MctsTree.ScenarioCountsFor), not with this search: a decision runs several
+        // searches on the same tree, and its moves' lines carry over, so their counts per scenario must too.
+        private ScenarioCounts? _counts;
+        private ScenarioCounts Counts => _counts ??= _tree.ScenarioCountsFor(_start, Scenarios!);
+        private System.Collections.Concurrent.ConcurrentDictionary<(string Key, int Scenario), int> _scenarioLines => Counts.Lines;
+        // Per root move and scenario: the sum of its lines' scores and of their squares (for its error within each scenario).
+        private System.Collections.Concurrent.ConcurrentDictionary<(string Key, int Scenario), (double Sum, double SumSq)> _scenarioScores => Counts.Scores;
+
+        /// <summary> A root move's margin of error with scenarios: from the spread within each scenario only (each scenario at its weight). The
+        /// spread between scenarios isn't luck: every scenario is dealt by design, at a weight that's known. Null without scenarios or while a
+        /// scenario has fewer than 2 lines.</summary>
+        private double? ScenarioStdErr(string key)
+        {
+            if (Scenarios is not { Count: > 1 } scenarios)
+                return null;
+            double variance = 0;
+            for (int s = 0; s < scenarios.Count; s++)
+            {
+                int n = _scenarioLines.GetValueOrDefault((key, s));
+                if (n < 2)
+                    return null;
+                var (sum, sumSq) = _scenarioScores.GetValueOrDefault((key, s));
+                double mean = sum / n;
+                double w = scenarios[s].Weight;
+                variance += w * w * Math.Max(0, sumSq / n - mean * mean) / n;
+            }
+            return Math.Sqrt(variance);
+        }
+        private System.Collections.Concurrent.ConcurrentDictionary<int, (int Lines, int Fired)> _scenarioFired => Counts.Fired;
+
+        /// <summary>For the log: per scenario, the lines that played it and how many of them saw their dealt card activated. Null without scenarios.</summary>
+        public string? ScenarioReport() => Scenarios is not { Count: > 1 } scenarios ? null
+            : string.Join("; ", scenarios.Select((s, i) => (s, n: _scenarioFired.GetValueOrDefault(i)))
+                .Select(x => x.s.Cards.Values.All(c => c == SearchView.HarmlessSetCard) ? $"{x.s.Label}: {x.n.Lines} lines"
+                    : $"{x.s.Label}: went off in {x.n.Fired} of {x.n.Lines} lines"));
+
+        private int NextScenario(int count)
+        {
+            var dealt = Counts.Dealt;
+            lock (dealt)
+            {
+                int pick = 0;
+                for (int i = 1; i < count; i++)
+                    if (dealt[i] < dealt[pick])
+                        pick = i;
+                dealt[pick]++;
+                return pick;
+            }
+        }
+
+        /// <summary>The fewest lines this root move has in any scenario (int.MaxValue without scenarios).</summary>
+        private int ScenarioLinesOf(string key) =>
+            Scenarios is not { Count: > 1 } scenarios ? int.MaxValue
+            : Enumerable.Range(0, scenarios.Count).Min(s => _scenarioLines.GetValueOrDefault((key, s)));
         private readonly MctsTree _tree;
         private readonly MctsNode _start;
         private readonly BotState _rootState;
@@ -966,7 +1072,7 @@ namespace BotTest.Game.AI.Search
         {
             // Every line of this search reads the static numbers of the root's strategic state (StateTuning), its threads included.
             using var stateScope = StateTuning.Use(State);
-            SearchHost.Register(_view.AllKnownIds());
+            SearchHost.Register(_view.AllKnownIds().Concat(Scenarios?.SelectMany(s => s.Cards.Values) ?? Array.Empty<int>()));
             var clock = Stopwatch.StartNew();
             int threads = Math.Max(1, _settings.Threads);
             var iterations = new int[threads];
@@ -1081,7 +1187,7 @@ namespace BotTest.Game.AI.Search
         private readonly Dictionary<string, (int Lines, int Wins, int Losses, double OurLp, double TheirLp, double OurBoard, double TheirBoard, double Penalty)> _details = new();
         private sealed record LineStart(SideSummary Ours, SideSummary Theirs, CardPiles OurPiles, CardPiles TheirPiles,
             BoardEvaluator.AdvantageCounts Advantage, int OpponentNormalDraws, bool Pressuring,
-            IReadOnlyDictionary<string, double> Parts, double Center);
+            IReadOnlyDictionary<string, double> Parts, double Center, double NextTurn = 0);
 
         private LineStart? _lineStart;
         private readonly object _lineStartLock = new();
@@ -1109,7 +1215,8 @@ namespace BotTest.Game.AI.Search
                 double center = parts.Where(p => !p.Key.Contains(BoardEvaluator.SubPart)).Sum(p => p.Value);
                 // Their normal draws are counted in this search's own simulated duel (no draw of theirs falls between two decisions of one tree).
                 Volatile.Write(ref _lineStart, new(ours, theirs, baseline.OurPiles, baseline.TheirPiles,
-                    _evaluator.CountAdvantage(ours, theirs, pressuring), host.OpponentNormalDraws.Count, pressuring, parts, center));
+                    _evaluator.CountAdvantage(ours, theirs, pressuring), host.OpponentNormalDraws.Count, pressuring, parts, center,
+                    _evaluator.NextTurnThreats(ours, theirs)));
             }
         }
 
@@ -1139,7 +1246,7 @@ namespace BotTest.Game.AI.Search
                 }
             }
 
-            static string Card(int code) => code <= 0 || code == SearchView.InertCard ? "unknown card" : OmegaBotWrapper.Logging.CardNames.GetWithId(code);
+            static string Card(int code) => code <= 0 || SearchView.IsStandIn(code) ? "unknown card" : OmegaBotWrapper.Logging.CardNames.GetWithId(code);
             Compare("Monsters", start.Monsters, end.Monsters,
                 m => $"{Card(m.Code)} ({(m.FaceUp ? "face-up" : "set")}, {(m.AttackPosition ? "attack" : "defence")}, {m.Attack} ATK/{m.Defense} DEF, level {m.Level}{(m.Negated ? ", negated" : "")})", true);
             Compare("Spells/traps", start.SpellCodes, end.SpellCodes,
@@ -1156,9 +1263,9 @@ namespace BotTest.Game.AI.Search
         {
             List<(string Key, string Label, MctsNode Node)> MoveSnapshot(MctsNode parent) =>
                 parent.Children.Where(kv => IsMove(kv.Key)).Select(kv => (kv.Key, parent.LabelOf(kv.Key, kv.Value), kv.Value)).ToList();
-            static List<RootStat> ScoreMoves(List<(string Key, string Label, MctsNode Node)> moves) =>
+            List<RootStat> ScoreMoves(List<(string Key, string Label, MctsNode Node)> moves) =>
                 moves.Select(m => new RootStat(m.Key, m.Label, m.Node.Visits, m.Node.LineValue(),
-                    m.Node.Mean, m.Node.StdErr, m.Node.UnexploredBest(LineValueVisits)))
+                    m.Node.Mean, ScenarioStdErr(m.Key) ?? m.Node.StdErr, m.Node.UnexploredBest(LineValueVisits), ScenarioLinesOf(m.Key)))
                     .OrderByDescending(s => s.Visits).ThenByDescending(s => s.Mean).ToList();
             List<(string Key, string Label, MctsNode Node)> rootMoves;
             Dictionary<string, (double Cost, string Rule)>? rootHolds;
@@ -1353,6 +1460,10 @@ namespace BotTest.Game.AI.Search
                 for (int i = 0; i < 24; i++)
                     foreach (var g in _view.Determinize(rng).Cards.GroupBy(c => c.Code))
                         most[g.Key] = Math.Max(most.GetValueOrDefault(g.Key), g.Count());
+                // Every scenario's set cards too (SetScenarios).
+                foreach (var scenario in Scenarios ?? Array.Empty<SetScenario>())
+                    foreach (var g in _view.Determinize(rng, scenario.Cards).Cards.GroupBy(c => c.Code))
+                        most[g.Key] = Math.Max(most.GetValueOrDefault(g.Key), g.Count());
                 return _poolCards = most.Where(kv => kv.Key > 0).SelectMany(kv => Enumerable.Repeat((uint)kv.Key, kv.Value)).ToArray();
             }
         }
@@ -1361,7 +1472,16 @@ namespace BotTest.Game.AI.Search
         private string? Iterate(Random rng, PuzzleEngine engine, SearchBrain? brain, LineProgress progress, CancellationToken ct)
         {
             long start = Stopwatch.GetTimestamp();
-            var position = _view.Determinize(rng);
+            // Their set cards: the scenario with the fewest lines so far, its line counted at its weight over how often it's dealt
+            // (every scenario is dealt about as often, so each line counts for its scenario's share).
+            int scenario = -1;
+            double lineWeight = 1;
+            if (Scenarios is { Count: > 1 } scenarios)
+            {
+                scenario = NextScenario(scenarios.Count);
+                lineWeight = scenarios[scenario].Weight * scenarios.Count;
+            }
+            var position = _view.Determinize(rng, Scenarios is { Count: > 0 } scenarioList ? scenarioList[Math.Max(0, scenario)].Cards : null);
             // The pre-action anchor can already carry the live normal-summon marker.
             if (Replay?.Ours.FirstOrDefault() is { State: BotState.SelectIdleCmd, Key: var firstMove } &&
                 (firstMove.StartsWith($"{(int)MainAction.Summon}:", StringComparison.Ordinal) ||
@@ -1381,7 +1501,7 @@ namespace BotTest.Game.AI.Search
             try
             {
                 AttachBrain(brain, host);
-                var failure = Play(rng, host, position, brain, progress, ct);
+                var failure = Play(rng, host, position, brain, progress, ct, scenario, lineWeight);
                 if (CollectReplayMisses && host.MidTurn is { } built)
                 {
                     foreach (string problem in built.Problems)
@@ -1418,9 +1538,11 @@ namespace BotTest.Game.AI.Search
         private readonly ConcurrentQueue<string> _traces = new();
 
         // A step of the path: the node entered, and the virtual loss put on it while the line is played.
-        private readonly record struct PathStep(MctsNode Node, double VirtualLoss);
+        /// <param name="Key">The answer that entered this node from the step before (null: unknown).</param>
+        private readonly record struct PathStep(MctsNode Node, double VirtualLoss, string? Key = null);
 
-        private string? Play(Random rng, DuelHost host, SearchPosition position, SearchBrain? brain, LineProgress progress, CancellationToken ct)
+        private string? Play(Random rng, DuelHost host, SearchPosition position, SearchBrain? brain, LineProgress progress, CancellationToken ct,
+            int scenario = -1, double lineWeight = 1)
         {
             var trace = _settings.TraceLines > 0 ? new List<string>() : null;
             string? rootKey = null;
@@ -1711,6 +1833,7 @@ namespace BotTest.Game.AI.Search
                     lock (step.Node.Lock)
                     {
                         step.Node.Visits--;
+                        step.Node.Weight--;
                         step.Node.Total -= step.VirtualLoss;
                     }
             }
@@ -2075,10 +2198,11 @@ namespace BotTest.Game.AI.Search
                         // player's) at a node that already has answers goes on in a sub-node for that kind ("@"
                         // key, never a move).
                         MctsNode? kindNode = null;
+                        string? kindKey = null;
                         lock (node.Lock)
                             if (node != _start && node.Children.Count > 0 && (node.ChildState != prompt.State || node.ChildPlayer != prompt.Player))
                             {
-                                string kindKey = $"@{prompt.State}/{prompt.Player}";
+                                kindKey = $"@{prompt.State}/{prompt.Player}";
                                 if (!node.Children.TryGetValue(kindKey, out kindNode))
                                 {
                                     kindNode = new MctsNode { Label = $"({prompt.State})", Available = 1 };
@@ -2092,8 +2216,11 @@ namespace BotTest.Game.AI.Search
                         {
                             if (FrozenRoot == null)
                                 lock (kindNode.Lock)
+                                {
                                     kindNode.Visits++;
-                            path.Add(new PathStep(kindNode, 0));
+                                    kindNode.Weight++;
+                                }
+                            path.Add(new PathStep(kindNode, 0, kindKey));
                             node = kindNode;
                         }
                         if (node == _start && ours)
@@ -2144,7 +2271,10 @@ namespace BotTest.Game.AI.Search
                                         {
                                             same.Visits += node.Visits;
                                             same.Total += node.Total;
+                                            same.Weight += node.Weight;
                                             same.SumSq += node.SumSq;
+                                            foreach (var (edge, edgeWeight) in node.EdgeWeights ?? new())
+                                                (same.EdgeWeights ??= new())[edge] = same.EdgeWeights.GetValueOrDefault(edge) + edgeWeight;
                                             same.OwnArrivals += node.OwnArrivals;
                                             foreach (var (edge, edgeLines) in node.EdgeLines ?? new())
                                                 (same.EdgeLines ??= new())[edge] = same.EdgeLines.GetValueOrDefault(edge) + edgeLines;
@@ -2156,11 +2286,12 @@ namespace BotTest.Game.AI.Search
                                             // twice each time.
                                             node.Visits = 0;
                                             node.Total = 0;
+                                            node.Weight = 0;
                                             node.SumSq = 0;
                                             foreach (var kv in node.Children)
                                                 same.Children.TryAdd(kv.Key, kv.Value);
                                         }
-                                    path[^1] = new PathStep(same, path[^1].VirtualLoss);
+                                    path[^1] = new PathStep(same, path[^1].VirtualLoss, path[^1].Key);
                                     node = same;
                                     Interlocked.Increment(ref Transpositions);
                                 }
@@ -2221,7 +2352,7 @@ namespace BotTest.Game.AI.Search
                         }
                         var (child, key, isNew, loss) = chosenAnswer;
                         lastKey = key;
-                        path.Add(new PathStep(child, loss));
+                        path.Add(new PathStep(child, loss, key));
                         depth++;
                         if (node == _start)
                         {
@@ -2268,7 +2399,7 @@ namespace BotTest.Game.AI.Search
                                 child.Holds ??= planHolds;
                             var (planChild, planKey, planNew, planLoss) = Choose(child, plans, rng, prompt, line, host) ?? (new MctsNode(), plans[0].Key, true, 0);
                             lastKey = planKey;
-                            path.Add(new PathStep(planChild, planLoss));
+                            path.Add(new PathStep(planChild, planLoss, planKey));
                             depth++;
                             var planCards = SearchActions.SetPlanCards(planKey);
                             foreach (var cardKey in planCards)
@@ -2503,6 +2634,8 @@ namespace BotTest.Game.AI.Search
             var start = Volatile.Read(ref _lineStart)!;
             var endOurs = host.Summary(0);
             var endTheirs = host.Summary(1);
+            // A two-turn plan in one number: our threats left past their answers, as this line leaves them against the start (NextTurnThreats).
+            double nextTurn = BoardEvaluator.NextTurnThreatWeight * (_evaluator.NextTurnThreats(endOurs, endTheirs) - start.NextTurn);
             if (host.Turn > SearchTurn)
                 penalty += tally.OnSkippedNormalSummon(turnEnd?.Theirs ?? endTheirs, note);
             // Compare both positions at the decision's reserve prices so changing state doesn't revalue untouched cards.
@@ -2582,6 +2715,7 @@ namespace BotTest.Game.AI.Search
                 Add("Exposure to Icarus Attack", -peakIcarus * risk);
                 Add("Big threat's gains if their set cards stop it", -threatGainsStopped * risk);
                 Add("Sitting duck (attackable monsters)", -sittingDuck * risk);
+                Add("Next turn: our threats past their answers", nextTurn);
                 Add("Cards drawn", drawBonus);
             }
             // A direct rebuild made after the Normal Summon may lack its earlier prompt. A useful monster
@@ -2593,7 +2727,7 @@ namespace BotTest.Game.AI.Search
             if (trace != null && _view.FirstTurnOfDuel)
                 trace.Add($"  (opening monster set available: {(applyMain2BodyDiscount ? "yes" : "no")}; " +
                     $"Main Phase 2 summon discount {(applyMain2BodyDiscount ? "applied normally" : "waived")})");
-            double value = _evaluator.Evaluate(host, penalty - advantage + (exposure + threatGainsStopped) * _evaluator.RiskDiscount - drawBonus, turnEnd,
+            double value = _evaluator.Evaluate(host, penalty - advantage + (exposure + threatGainsStopped) * _evaluator.RiskDiscount - drawBonus - nextTurn, turnEnd,
                 winRisk: Math.Max(0, exposure), cardsSpent: ourCardsAtRoot >= 0 ? Math.Max(0, ourCardsAtRoot - OurCards()) : 0, length: prompts,
                 center: start.Center, noClock: main2Codes, activatedThisTurn: activatedInTurn,
                 parts: parts, centerParts: start.Parts, applyMain2BodyDiscount: applyMain2BodyDiscount, summonedIntoTraps: summonedIntoTraps);
@@ -2622,16 +2756,39 @@ namespace BotTest.Game.AI.Search
             lock (_start.Lock)
             {
                 _start.Visits++;
-                _start.Total += value;
-                _start.SumSq += value * value;
+                _start.Total += lineWeight * value;
+                _start.Weight += lineWeight;
+                _start.SumSq += lineWeight * value * value;
             }
-            foreach (var step in path)
+            if (rootKey != null && scenario >= 0)
+            {
+                _scenarioLines.AddOrUpdate((rootKey, scenario), 1, (_, n) => n + 1);
+                _scenarioScores.AddOrUpdate((rootKey, scenario), (value, value * value), (_, s) => (s.Sum + value, s.SumSq + value * value));
+                // Did their dealt card go off in this line (for the log: the scenarios really play out)?
+                var dealtCards = Scenarios![scenario].Cards.Values.Where(c => c != SearchView.HarmlessSetCard).ToList();
+                bool fired = Enumerable.Range(RootTurn, Math.Max(0, host.Turn - RootTurn + 1))
+                    .Any(t => host.ActivatedInTurn(1, t).Any(code => dealtCards.Any(c => SearchHost.Is(code, c))));
+                _scenarioFired.AddOrUpdate(scenario, fired ? (1, 1) : (1, 0), (_, n) => (n.Lines + 1, n.Fired + (fired ? 1 : 0)));
+            }
+            for (int i = 0; i < path.Count; i++)
+            {
+                var step = path[i];
+                // The edge into it counted 1 on the way down: now at the line's weight.
+                if (lineWeight != 1 && step.Key != null)
+                {
+                    var parent = i == 0 ? _start : path[i - 1].Node;
+                    lock (parent.Lock)
+                        if (parent.EdgeWeights != null && parent.EdgeWeights.ContainsKey(step.Key))
+                            parent.EdgeWeights[step.Key] += lineWeight - 1;
+                }
                 lock (step.Node.Lock)
                 {
-                    step.Node.Total += value - step.VirtualLoss; // its visit was counted on the way down
-                    step.Node.SumSq += value * value;
+                    step.Node.Total += lineWeight * value - step.VirtualLoss; // its visit was counted on the way down, at weight 1
+                    step.Node.Weight += lineWeight - 1;
+                    step.Node.SumSq += lineWeight * value * value;
                     step.Node.AddScoreParts(lostRollout ? null : parts, lostRollout || parts == null ? 0 : 1, lostRollout ? 1 : 0);
                 }
+            }
             for (int i = path.Count - 1; i >= 0; i--)
                 lock (path[i].Node.Lock)
                     (path[i].Node.Value, path[i].Node.HasValue) = (path[i].Node.Backed(), true);
@@ -2684,7 +2841,7 @@ namespace BotTest.Game.AI.Search
                         var pool = free.Count > 0 ? free : unexpanded;
                         pick = pool[rng.Next(pool.Count)];
                     }
-                    var fresh = new MctsNode { Label = pick.Label, Available = 1, Visits = 1, Total = loss, ParentVisitsAtCreation = node.Visits, ParentArrivalsAtCreation = node.OwnArrivals - 1 };
+                    var fresh = new MctsNode { Label = pick.Label, Available = 1, Visits = 1, Weight = 1, Total = loss, ParentVisitsAtCreation = node.Visits, ParentArrivalsAtCreation = node.OwnArrivals - 1 };
                     (node.ChildLabels ??= new Dictionary<string, string>())[pick.Key] = pick.Label;
                     node.Children[pick.Key] = fresh;
                     node.NoteEdge(pick.Key);
@@ -2745,6 +2902,7 @@ namespace BotTest.Game.AI.Search
             lock (chosen.Lock)
             {
                 chosen.Visits++;
+                chosen.Weight++;
                 chosen.Total += loss;
             }
             return (chosen, chosenKey, false, loss);
@@ -2780,8 +2938,9 @@ namespace BotTest.Game.AI.Search
                 double score, mean, err;
                 lock (child.Lock)
                     (score, mean, err, visits) = (child.CachedScore, child.Mean, child.StdErr, child.Visits);
+                err = ScenarioStdErr(key) ?? err; // with scenarios: the error within them
                 scores[key] = score;
-                if (RootSettled?.Invoke(visits, score, mean, err) == true)
+                if (RootSettled?.Invoke(visits, score, mean, err) == true && ScenarioLinesOf(key) >= ScenarioMinLines)
                     (settled ??= new HashSet<string>()).Add(key);
                 else
                     unsettled++;

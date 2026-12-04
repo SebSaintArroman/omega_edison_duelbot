@@ -377,7 +377,7 @@ namespace BotTest.Game.AI.Search
             // The stand-in for unknown cards (SearchView.InertCard, Bubble Blaster) must never do anything: no copy can be activated (a safety
             // net: one Zombie TeleDAD list plays Bubbleman; the old stand-in, Jar Robber, answered the Pot of Greed every deck plays now).
             lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD) e:SetProperty(EFFECT_FLAG_PLAYER_TARGET) e:SetCode(EFFECT_CANNOT_ACTIVATE) ")
-                .Append("e:SetTargetRange(1,1) e:SetValue(function(e,re,tp) return re:GetHandler():IsCode(").Append(SearchView.InertCard).Append(") end) Duel.RegisterEffect(e,0) end\n");
+                .Append("e:SetTargetRange(1,1) e:SetValue(function(e,re,tp) return re:GetHandler():IsCode(").Append(SearchView.InertCard).Append(",").Append(SearchView.HarmlessSetCard).Append(") end) Duel.RegisterEffect(e,0) end\n");
             // The rebuilt turn (1, or later after skipped turns: SkipTurns): the hacks below hold only while the line is in it.
             lua.Append("_st_turn=").Append(RebuiltTurn).Append('\n');
             // Skipped turns: player 0's turn 1, and with 2 also player 1's turn 2 (reset at each skipped turn's End: count 2 outlives turn 1).

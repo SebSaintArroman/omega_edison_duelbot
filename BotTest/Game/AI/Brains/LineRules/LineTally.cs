@@ -256,7 +256,7 @@ namespace BotTest.Game.AI.Brains
                     continue;
                 if (!summon)
                 {
-                    bool unknown = cleared == SearchView.InertCard;
+                    bool unknown = SearchView.IsStandIn(cleared);
                     if (unknown)
                         _setsSeen--;
                     bool ownEffect = _summonsBefore.Any(c => Canonical(c) == Canonical(code));

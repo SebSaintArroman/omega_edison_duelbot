@@ -6,14 +6,15 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         private RootStat? BestByScore(SearchOutcome outcome, string brainKey, IReadOnlySet<string> legal) =>
-            outcome.Root.Where(s => legal.Contains(s.Key) && (HasItsLines(s) || s.Key == brainKey))
+            outcome.Root.Where(s => legal.Contains(s.Key) && HasItsLines(s))
                 .OrderByDescending(s => s.Mean).FirstOrDefault();
 
         private RootStat? SearchVerdictCandidate(SearchOutcome outcome, string brainKey, IReadOnlySet<string> legal) =>
             BestByScore(outcome, brainKey, legal) ?? outcome.Root.FirstOrDefault(s => legal.Contains(s.Key));
 
-        private static bool SearchOverrides(RootStat best, RootStat mine, string brainKey, bool protectedChoice) =>
-            best.Key != brainKey && !protectedChoice && best.Mean > mine.Mean;
+        // The brain's move is a move like any other (user, 2026-12-04): without its lines it doesn't stand against a move that has them.
+        private bool SearchOverrides(RootStat best, RootStat mine, string brainKey, bool protectedChoice) =>
+            best.Key != brainKey && !protectedChoice && (best.Mean > mine.Mean || HasItsLines(best) && !HasItsLines(mine));
 
         /// <summary>
         /// Chooses and reports the search override after the thinking budget and confidence checks have run.
