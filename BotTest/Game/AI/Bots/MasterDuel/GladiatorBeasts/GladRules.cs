@@ -22,14 +22,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         public const string DevelopWithSkillSuccessor = "glads.develop-with-skill-successor";
         [BrainPick]
         public const string TagPick = "glads.tag-pick";
-        /// <summary>A line where our Bestiari got banished by their Bottomless Trap Hole pays this (Gyzarus material gone). User,
-        /// 2026-12-04: a cost on those lines only, 2 cu; the Bottomless chance weighs it in. GladiatorBeastsBotBrain.SearchLineCost.</summary>
-        [BreakCost(2)]
-        public const string BestiariIntoBottomless = "glads.bestiari-into-bottomless";
-        /// <summary>A 1500+ ATK Gladiator Beast came out after their card was set and it stayed down: probably not Bottomless
-        /// (its chance cut to NotBottomlessShare). User, 2026-12-04.</summary>
-        [BrainPick]
-        public const string SummonClearsBottomless = "glads.summon-clears-bottomless";
         [BrainPick]
         public const string Gyzarus = "glads.gyzarus";
         [BrainPick]

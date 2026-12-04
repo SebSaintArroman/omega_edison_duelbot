@@ -67,10 +67,6 @@ namespace BotTest.Game.AI.Brains
         /// Normal Summon). Card units; 0 by default.</summary>
         internal virtual double SearchNextTurnValue(DuelSim.Engine.SideSummary own, IReadOnlyCollection<int> activatedThisTurn) => 0;
 
-        /// <summary>The deck's own line rules, judged on the line as a whole (our banished cards and their graveyard at the line's start
-        /// and end): the rules broken and what each costs (its BreakCost row). None by default.</summary>
-        internal virtual List<(string Rule, double Cost)>? SearchLineCost(IReadOnlyList<int> ourBanishedStart, IReadOnlyList<int> ourBanishedEnd,
-            IReadOnlyList<int> theirGraveStart, IReadOnlyList<int> theirGraveEnd) => null;
 
         /// <summary>Our field cards lost later regardless, read as our turn ends, given the cards we activated this turn (Future Fusion's
         /// Overdragon): which codes are lost (the board scorer costs each at its value), or null for none (the default).</summary>

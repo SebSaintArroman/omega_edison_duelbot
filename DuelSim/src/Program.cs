@@ -471,7 +471,6 @@ public static class Program
                         RewardGladiatorBattles = deckBrain?.RewardGladiatorBattles == true,
                         BackrowDoomRule = deckBrain?.SearchBackrowDoomRule,
                         NextTurnValue = deckBrain == null ? null : deckBrain.SearchNextTurnValue,
-                        DeckLineCost = deckBrain == null ? null : deckBrain.SearchLineCost,
                         // As live (DeadTimeSearch): damage dealt / taken counts from the life points at the decision.
                         TheirStartLp = view.LifePoints[1],
                         OurStartLp = view.LifePoints[0],

@@ -1608,6 +1608,12 @@ namespace BotTest.Game.AI.Search
                     return (cyber ? ours.Monsters.Count(m => m.FaceUp && LineTally.Is(m.Code, new[] { CardId.Jinzo })) : 0,
                             ours.GraveCodes.Count(c => LineTally.Is(c, new[] { CardId.Jinzo })));
                 },
+                // Our banished Bestiaris and their Bottomless Trap Holes in the graveyard (line.bestiari-bottomlessed).
+                BestiariBottomless = () => (host.BanishedCodes(0).Count(c => LineTally.Is(c, new[] { CardId.GladiatorBeastBestiari })),
+                                            host.Summary(1).GraveCodes.Count(c => LineTally.Is(c, new[] { CardId.BottomlessTrapHole }))),
+                // Our Mist Wurms in the Extra Deck, and the line's win (line.mist-wurm-without-win).
+                MistWurmsInExtra = () => host.ExtraDeckCodes(0).Count(c => LineTally.Is(c, new[] { CardId.MistWurm })),
+                LineWon = () => host.Result is { Winner: 0 },
                 // A DARK monster in our hand (Allure of Darkness banishes one instead of the whole hand).
                 DarkInHand = () => host.Summary(0).HandCodes.Any(c => (SearchHost.Type(c) & 0x1) != 0 && (SearchHost.Attribute(c) & 0x20) != 0),
                 // Our other face-up attack-position monsters, while the Battle Phase is still to come or under way (#135).
@@ -2688,15 +2694,6 @@ namespace BotTest.Game.AI.Search
                 trace.Add($"  (pressuring reserves: hand {pressuringHand * weight:+0.###;-0.###;0}; graveyard {pressuringGrave * weight:+0.###;-0.###;0})");
             // The line rules counted at the end of the line (LineTally.AtLineEnd).
             penalty += tally.AtLineEnd(host.Summary(0), host.SurvivingAttackers.Skip(previousBattles), _evaluator.RewardGladiatorBattles, trace);
-            // The deck brain's own line rules, judged on what happened between the line's start and end (Gladiator Beasts: a Bestiari
-            // banished by their Bottomless).
-            if (_evaluator.DeckLineCost?.Invoke(start.OurPiles.Banished, host.BanishedCodes(0), start.Theirs.GraveCodes, endTheirs.GraveCodes) is { Count: > 0 } deckCosts)
-                foreach (var (rule, cost) in deckCosts)
-                {
-                    penalty += cost;
-                    Cost($"Brain rule {rule}", cost);
-                    trace?.Add($"  (brain rule {rule} on the line: -{cost:0.##})");
-                }
 
             // The breakdown's line parts beside the rules: what's left of penalty unnamed, card advantage, overexposure by kind, draws.
             Dictionary<string, double>? parts = null;

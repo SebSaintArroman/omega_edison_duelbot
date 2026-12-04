@@ -12,6 +12,7 @@
         public const int AllyOfJusticeCatastor = 26593852;
         public const int AllyOfJusticeCatastorPreErrata = 26593872;
         public const int ArchlordKristya = 59509952;
+        public const int ArmoryArm = 29071332;
         public const int ArmageddonKnight = 28985331;
         public const int BaronneDeFleur = 84815190;
         public const int BarrierStatueOfTheAbyss = 84478195;
@@ -106,6 +107,7 @@
         public const int Jinzo = 77585513;
         public const int JinzoReturner = 9418534;
         public const int JunkSynchron = 63977008;
+        public const int JunkWarrior = 60800381;
         public const int KinkaByo = 45452224;
         public const int KingOfTheBeasts = 67757079;
         public const int LegacyOfYataGarasu = 30461781;
@@ -177,6 +179,7 @@
         public const int VanitysFiend = 47084486;
         public const int VanitysRuler = 72634965;
         public const int Waboku = 12607053;
+        public const int XSaberUrbellum = 80108118;
         public const int XXSaberEmmersblade = 42737833;
         public const int XXSaberGottoms = 52352005;
         public const int XXSaberHyunlei = 2203790;

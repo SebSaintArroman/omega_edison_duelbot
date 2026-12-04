@@ -39,15 +39,29 @@ namespace BotTest.Game.AI.Brains
             public bool NotMirror;
             public bool NotTorrential;
             public bool NotDPrison;
-            /// <summary>A deck brain's evidence (Gladiator Beasts: a 1500+ ATK Gladiator came out after it was set, and it stayed down).</summary>
+            /// <summary>A strong monster of ours came out after it was set, and it stayed down.</summary>
             public bool NotBottomless;
         }
 
-        /// <summary>How much of a set card's Bottomless chance remains once a deck brain marked it NotBottomless (1: no deck does).</summary>
-        protected virtual double NotBottomlessResidual => 1;
+        /// <summary>How much of a set card's Bottomless chance remains once it stayed down through a strong summon (EvidenceResidual,
+        /// as the other staples; Gladiator Beasts decay faster).</summary>
+        protected virtual double NotBottomlessResidual => EvidenceResidual;
 
-        /// <summary>Marks their set card in this zone as probably not Bottomless Trap Hole (a deck brain's own evidence).</summary>
-        protected void MarkNotBottomless(int zone) => EvidenceFor(zone).NotBottomless = true;
+        /// <summary>A monster of ours their Mirror Force / D-Prison would be worth using on (the D-Prison measure: StrongMonsterAttack).
+        /// Gladiator Beasts count all theirs (user, 2026-12-04).</summary>
+        protected virtual bool StrongForTraps(DynamicCard monster) => monster.Attack >= StrongMonsterAttack;
+
+        /// <summary>A summon of ours their Bottomless Trap Hole would be worth using on: the same measure. Gladiator Beasts count
+        /// any with 1500+ ATK.</summary>
+        protected virtual bool StrongForBottomless(DynamicCard monster) => monster.Attack >= StrongMonsterAttack;
+
+        /// <summary>Our summon made a board worth a Torrential for them (TorrentialWorthIt). Gladiator Beasts count any summon of theirs.</summary>
+        protected virtual bool TorrentialEvidenceWorth(List<DynamicCard> ourMonsters, List<DynamicCard> theirMonsters) =>
+            TorrentialWorthIt(ourMonsters, theirMonsters).Worth;
+
+        // Bottomless evidence: their set zones and our face-up strong monsters (zone, card) at the last decision.
+        private HashSet<int>? _setZonesBefore;
+        private HashSet<(int Zone, int Id)>? _strongBefore;
 
         // Opponent set spell/trap zones (sequence) and what we've learned they probably aren't.
         private readonly Dictionary<int, StapleEvidence> _clearedSetZones = new();
@@ -71,14 +85,14 @@ namespace BotTest.Game.AI.Brains
         protected async Task NoteAttackForMirrorForceAsync(DynamicCard attacker)
         {
             // D-Prison answers one strong attacker: any attack by one is worth it for them.
-            if (attacker.Attack >= StrongMonsterAttack)
+            if (StrongForTraps(attacker))
             {
                 var setNow = (await GetEnemySpellCardsAsync()).Where(card => !card.IsFaceup()).Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
                 if (setNow.Count > 0)
                     _pendingDPrisonZones = setNow;
             }
             var ourAttackers = (await GetBotMonsterCardsAsync()).Count(card => card.IsFaceup() && card.IsAttack());
-            if (ourAttackers < 2 && attacker.Attack < StrongMonsterAttack)
+            if (ourAttackers < 2 && !StrongForTraps(attacker))
                 return; // a single small attacker: they'd likely save Mirror Force
             var zones = (await GetEnemySpellCardsAsync()).Where(card => !card.IsFaceup())
                 .Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
@@ -111,6 +125,21 @@ namespace BotTest.Game.AI.Brains
                 _pendingDPrisonZones = null;
             }
 
+            // Bottomless: a strong monster of ours came out (summoned, flipped or tagged in) since the last decision while their card
+            // was already set, and it's still down. User, 2026-12-04.
+            var strongNow = (await GetBotMonsterCardsAsync()).Where(m => m.IsFaceup() && StrongForBottomless(m))
+                .Select(m => ((int)m.CurrentCoordinates.Sequence, m.ID)).ToHashSet();
+            if (_setZonesBefore != null && _strongBefore != null && strongNow.Except(_strongBefore).Any())
+            {
+                var stayed = setZones.Where(_setZonesBefore.Contains).ToList();
+                foreach (int zone in stayed)
+                    EvidenceFor(zone).NotBottomless = true;
+                if (stayed.Count > 0)
+                    context.Bot.LogNote($"deck brain: a strong monster of ours came out and their set card(s) in {string.Join(", ", stayed.Select(z => $"S{z + 1}"))} stayed down: probably not Bottomless Trap Hole");
+            }
+            _setZonesBefore = setZones.ToHashSet();
+            _strongBefore = strongNow;
+
             if (context.StateData is not IdleCmdData)
                 return;
 
@@ -122,7 +151,7 @@ namespace BotTest.Game.AI.Brains
 
             // Torrential: we summoned since the last main-phase decision this turn, onto a board worth wiping for them.
             if (turn == _lastIdleTurn && ourMonsters.Count > _lastIdleOwnMonsters && setZones.Count > 0 &&
-                TorrentialWorthIt(ourMonsters, theirMonsters).Worth)
+                TorrentialEvidenceWorth(ourMonsters, theirMonsters))
             {
                 foreach (int zone in setZones)
                     EvidenceFor(zone).NotTorrential = true;

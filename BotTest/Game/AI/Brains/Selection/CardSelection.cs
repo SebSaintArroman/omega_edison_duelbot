@@ -38,6 +38,7 @@ namespace BotTest.Game.AI.Brains
                 ?? SelectPlannedMaterials(context, cards, context.StateData.Minimum, context.StateData.Maximum,
                        context.StateData.SelectionHint)                                                    // 2.
                 ?? BrionacPick(context)                                                                    // 3.
+                ?? await MistWurmPickAsync(context)                                                        // 3. (Staples/MistWurm.cs)
                 ?? await RemovalTargetPickAsync(context)                                                   // 4.
                 ?? await ExtraDeckSummonPickAsync(context)                                                 // 5.
                 ?? PlainTargetPick(context)                                                                // 6.

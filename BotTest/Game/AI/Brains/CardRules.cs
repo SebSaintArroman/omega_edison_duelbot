@@ -18,6 +18,17 @@ namespace BotTest.Game.AI.Brains
         private static readonly Tuned<double> TytannialHandPenalty = new(-8);
         [Tunable("General effect-score correction for Archlord Kristya.")]
         private static readonly Tuned<double> KristyaBonus = new(1.5); // user, 2026-12-03: 5 less the 3.5 of SpecialSummonLockValue
+        [Tunable("General effect-score correction for Red Dragon Archfiend. User, 2026-12-04: its destruction is weak and its End Phase destroys our own monsters that didn't attack: -3.")]
+        private static readonly Tuned<double> RedDragonArchfiendPenalty = new(-3);
+
+        /// <summary>
+        /// Cards in our deck lists whose effects ask the brain nothing (mandatory or passive; the search plays them out in the
+        /// engine), so they need no rule of their own (user, 2026-12-04, from DuelSim rule-coverage): Red Dragon Archfiend (its
+        /// triggers; its card correction is below), Flamvell Uruquizas (piercing, +300 ATK), Magical Android (LP per Psychic: none
+        /// in our decks), X-Saber Urbellum (spins a random hand card on battle damage) and Junk Warrior (ATK from our Level 2 or
+        /// lower monsters when Synchro Summoned with Junk Synchron).
+        /// </summary>
+        internal static readonly int[] NoDecisionCards = { RedDragonArchfiend, FlamvellUruquizas, MagicalAndroid, XSaberUrbellum, JunkWarrior };
 
         internal static bool ReactiveTrapMayActivate(int cardId, bool ourTurn, DuelPhase phase, bool doomed, bool opponentAttacking) =>
             ourTurn || doomed || opponentAttacking ||
@@ -153,6 +164,14 @@ namespace BotTest.Game.AI.Brains
             // Archlord Kristya Correction: stops every Special Summon (ours included) on top of a 2800 body.
             // Threat: always a threat, whatever its ATK against ours.
             new(new[] { ArchlordKristya }, TagRules.Tag.Threat, Correction: new(General: KristyaBonus)),
+
+            // Armory Arm: as a monster, equipped onto an attacker only when the +1000 wins a battle or the game (user, 2026-12-04;
+            // CardRuleHelpers/ArmoryArmHelper.cs).
+            new(new[] { ArmoryArm }, TagRules.Tag.DoNotActivate, TagsToDisableWhen: ArmoryArmTagsToDisable),
+
+            // Red Dragon Archfiend Correction (user, 2026-12-04): its "destroy all Defense Position monsters" is unusual and weak (scored
+            // 5.3 as a destroy-all), and its End Phase destroys our other monsters that didn't attack (the lines see that happen).
+            new(new[] { RedDragonArchfiend }, TagRules.Tag.None, Correction: new(General: RedDragonArchfiendPenalty)),
 
             // Jar of Greed and Legacy of Yata-Garasu About to be removed anyway: DoNotActivate lifts, and the
             // doomed-card logic uses it. AlwaysSet: every copy in hand is set in the set window.

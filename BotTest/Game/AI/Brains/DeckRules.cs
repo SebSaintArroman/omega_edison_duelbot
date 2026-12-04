@@ -77,6 +77,9 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Our face-up Stardust Dragon negates their destruction effect. Chains/Rules/OurStardustNegates.cs.</summary>
         [BrainPick]
         public const string StardustNegates = "deck.stardust-negates";
+        /// <summary>Mist Wurm's targets: their best cards, or their monsters and backrow for game. Staples/MistWurm.cs.</summary>
+        [BrainPick]
+        public const string MistWurmTargets = "deck.mist-wurm-targets";
         /// <summary>Banishing from their graveyard without a planned target: a card with a graveyard effect first,
         /// then a Fairy, then other monsters.</summary>
         [FollowBonus(HoldCosts.Light)]

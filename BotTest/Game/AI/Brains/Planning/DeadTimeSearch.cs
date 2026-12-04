@@ -244,7 +244,6 @@ namespace BotTest.Game.AI.Brains
                 TheirStartLp = view.LifePoints[1],
                 OurStartLp = view.LifePoints[0],
                 NextTurnValue = SearchNextTurnValue,
-                DeckLineCost = SearchLineCost,
                 FieldLostAfterTurn = SearchFieldLostAfterTurn,
                 BaitCodes = BaitCardIds.ToArray(),
                 StormProofCodes = StormProofSets.ToArray(),

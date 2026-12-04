@@ -504,10 +504,21 @@ namespace BotTest.Game.AI.Brains
 
         private int _dustshootsAtRoot = -1;
 
+        /// <summary>Our banished Bestiaris and their Bottomless Trap Holes in the graveyard (set by the search; line.bestiari-bottomlessed).</summary>
+        public Func<(int BestiariBanished, int TheirBottomless)>? BestiariBottomless { get; set; }
+        private (int BestiariBanished, int TheirBottomless)? _bestiariAtRoot;
+
+        /// <summary>Our Mist Wurms still in the Extra Deck, and whether the line won (set by the search; line.mist-wurm-without-win).</summary>
+        public Func<int>? MistWurmsInExtra { get; set; }
+        public Func<bool>? LineWon { get; set; }
+        private int? _mistWurmsAtRoot;
+
         /// <summary>The line reached the decision being searched: what the line-end rules count from (our Trap Dustshoots gone so far).</summary>
         public void AtRoot(SideSummary ours, int playEvents, int theirSets)
         {
             _dustshootsAtRoot = ours.GraveCodes.Count(code => Is(code, TrapDustshoot));
+            _bestiariAtRoot = BestiariBottomless?.Invoke();
+            _mistWurmsAtRoot = MistWurmsInExtra?.Invoke();
             _playEventsSeen = playEvents;
             _setsSeen = theirSets;
             _setsAtPlay = _summonsBefore.Count > 0 ? theirSets : -1;
@@ -528,6 +539,19 @@ namespace BotTest.Game.AI.Brains
             {
                 cost += Charge("Trap Dustshoot activated", -fired * LineRules.DustshootBonus);
                 trace?.Add($"  (Trap Dustshoot activated: +{fired * LineRules.DustshootBonus:0.#})");
+            }
+            // line.bestiari-bottomlessed: a Bestiari of ours banished while one of their Bottomless Trap Holes went to the graveyard.
+            if (_bestiariAtRoot is { } root && BestiariBottomless?.Invoke() is { } now &&
+                now.BestiariBanished > root.BestiariBanished && now.TheirBottomless > root.TheirBottomless)
+            {
+                cost += Charge("Bestiari banished by Bottomless", LineRules.BestiariBottomlessedCost);
+                trace?.Add($"  (Bestiari banished by their Bottomless Trap Hole: -{LineRules.BestiariBottomlessedCost:0.##})");
+            }
+            // line.mist-wurm-without-win: Mist Wurm Synchro Summoned and no win.
+            if (_mistWurmsAtRoot is int wurms && MistWurmsInExtra?.Invoke() < wurms && LineWon?.Invoke() != true)
+            {
+                cost += Charge("Mist Wurm without going for game", LineRules.MistWurmWithoutWinCost);
+                trace?.Add($"  (Mist Wurm summoned and no win: -{LineRules.MistWurmWithoutWinCost:0.##})");
             }
             if (rewardGladiatorBattles)
             {

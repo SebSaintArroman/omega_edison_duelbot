@@ -94,9 +94,6 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The deck brain's next-turn value of our side at the end of a line, given the cards we activated in our turn
         /// (DeckBotBrain.SearchNextTurnValue).</summary>
         public Func<SideSummary, IReadOnlyCollection<int>, double>? NextTurnValue { get; init; }
-        /// <summary>The deck brain's own line rules, judged on the line as a whole: (our banished at the line's start, at its end, their
-        /// graveyard at its start, at its end) to the rules broken and their costs (DeckBotBrain.SearchLineCost).</summary>
-        public Func<IReadOnlyList<int>, IReadOnlyList<int>, IReadOnlyList<int>, IReadOnlyList<int>, List<(string Rule, double Cost)>?>? DeckLineCost { get; init; }
         /// <summary>The deck brain's cards on our field lost later regardless as our turn ends (Future Fusion's Overdragon), given the cards
         /// we activated in our turn: which codes are lost, or null for none (DeckBotBrain.SearchFieldLostAfterTurn).</summary>
         public Func<SideSummary, IReadOnlyCollection<int>, Func<int, bool>?>? FieldLostAfterTurn { get; init; }
