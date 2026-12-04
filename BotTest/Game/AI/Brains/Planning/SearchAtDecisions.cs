@@ -181,6 +181,7 @@ namespace BotTest.Game.AI.Brains
         internal void SetSimulationSeed(int seed)
         {
             _searchSeed = seed;
+            _hunchRandom = new Random(unchecked(seed * 17 + 3));
             _simulationRandom = new Random(seed);
         }
         // Whether our Normal Summon looked used at this turn's last main-phase decision (for battle decisions).
@@ -553,6 +554,8 @@ namespace BotTest.Game.AI.Brains
             twin.IsSearchTwin = true;
             twin.TurnStartMs = 0;
             twin.Variant = Variant;
+            if (_deckReadForTwins is { } read)
+                twin.OpponentDeck.CopyReadFrom(read); // it knows what we know of their deck (it used to know nothing)
             twin.OpponentDeck.Frozen = true; // a search copy observes nothing: its deck read's chances can be cached
             // The brain's own rule values (base and per state); the rest the twin reads from the tuning file as the brain does.
             twin.Rules.CopyFrom(Rules);

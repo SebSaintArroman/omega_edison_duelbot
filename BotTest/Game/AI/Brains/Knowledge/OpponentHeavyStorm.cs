@@ -14,7 +14,7 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Chance per card in the opponent's hand that it is Heavy Storm (one copy per deck). Tune from logs.</summary>
-        [Tunable("Chance per card in the opponent's hand that it is Heavy Storm (one copy per deck). Tune from logs.", Group = TableGroups.OpponentModeling)]
+        [Tunable("Without deck-list data: chance per card in the opponent's hand that it is Heavy Storm (one copy per deck). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double HeavyStormChancePerCard { get; set; } = 0.025;
 
         private bool _knownHeavyStormInOpponentHand;
@@ -39,10 +39,19 @@ namespace BotTest.Game.AI.Brains
             _stormClearedCards = Math.Min(_stormClearedCards, hand);
             _stormSoftClearedCards = Math.Min(_stormSoftClearedCards, hand - _stormClearedCards);
             int fresh = hand - _stormClearedCards - _stormSoftClearedCards;
-            double none = Math.Pow(1 - HeavyStormChancePerCard, fresh) *
-                          Math.Pow(1 - HeavyStormChancePerCard * EvidenceResidual, _stormClearedCards) *
-                          Math.Pow(1 - HeavyStormChancePerCard * _stormSoftResidual, _stormSoftClearedCards);
-            return 1 - none;
+            double chance;
+            lock (OpponentDeck)
+                chance = OpponentDeck.HandChance(HeavyStorm, hand) ?? 1 - Math.Pow(1 - HeavyStormChancePerCard, hand);
+            return WithEvidence(chance, hand, fresh + _stormClearedCards * EvidenceResidual + _stormSoftClearedCards * _stormSoftResidual);
+        }
+
+        /// <summary>A chance that some card of their hand is a staple, when only <paramref name="countingCards"/> cards' worth of it still
+        /// count (cards held when they'd have used it count less): the average card's odds, over those.</summary>
+        private static double WithEvidence(double chance, int hand, double countingCards)
+        {
+            if (hand <= 0 || chance <= 0)
+                return 0;
+            return chance >= 1 ? 1 : 1 - Math.Pow(1 - chance, Math.Max(0, countingCards) / hand);
         }
     }
 }

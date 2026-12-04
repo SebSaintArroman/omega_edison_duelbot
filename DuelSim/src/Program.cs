@@ -678,6 +678,8 @@ public static class Program
                     SearchMsA: int.TryParse(Option("--search-a", Option("--search", "")), out int sa) ? sa : null,
                     SearchMsB: int.TryParse(Option("--search-b", Option("--search", "")), out int sb) ? sb : null,
                     ThinkMsB: int.Parse(Option("--think-b", "0")),
+                    HunchA: args.Contains("--hunch-a") ? double.Parse(Option("--hunch-a", "0"), System.Globalization.CultureInfo.InvariantCulture) : null,
+                    HunchB: args.Contains("--hunch-b") ? double.Parse(Option("--hunch-b", "0"), System.Globalization.CultureInfo.InvariantCulture) : null,
                     TuningA: LoadSide("--tuning-a", args[1]),
                     TuningB: LoadSide("--tuning-b", args[2]),
                     ReplayAudit: !args.Contains("--no-replay-audit"));

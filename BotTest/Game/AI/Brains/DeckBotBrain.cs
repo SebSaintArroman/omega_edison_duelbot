@@ -148,6 +148,9 @@ namespace BotTest.Game.AI.Brains
             Summons.Clear();
             ResetMatchup();
             OpponentDeck.Clear();
+            _hiddenCards.Clear();
+            _hunchScoredTurn = -1;
+            _deckReadForTwins = null;
         }
 
         /// <summary>
@@ -233,6 +236,8 @@ namespace BotTest.Game.AI.Brains
                 _bouncersOnTheirField.Clear();
                 _bouncersGoneLastSeen = _bouncersGoneAtBounce = 0;
                 OpponentDeck.Clear();
+                _hiddenCards.Clear();
+                _hunchScoredTurn = -1;
                 Summons.Clear();
                 ResetMatchup();
             }
@@ -314,6 +319,7 @@ namespace BotTest.Game.AI.Brains
             if (OpponentDeck.ObserveField(field.EnemySide) is string deckNote)
                 context.Bot.LogNote($"deck brain: {deckNote}");
             var knownNow = OpponentDeck.KnownHand();
+            await RefreshHunchesAsync(context.Bot, context.Header.CurrentTurn, field.EnemySide);
             await ObserveUnseenSearchesAsync(context.Bot, field.EnemySide);
             await UpdateSpecialSummonLockAsync(field);
             // The brain's battle maths (BoardAssessment.Defenders) count a known Honest.
@@ -339,6 +345,13 @@ namespace BotTest.Game.AI.Brains
                     }
             if (!knownNow.OrderBy(x => x).SequenceEqual(knownBefore.OrderBy(x => x)))
                 context.Bot.LogNote($"deck brain: known in their hand: {(knownNow.Count == 0 ? "nothing" : string.Join(", ", knownNow.Select(id => CardNames.Get(id))))}");
+            if (context.StateData is IdleCmdData)
+                ScoreHiddenReads(context.Header.CurrentTurn, field.EnemySide);
+            // What the search's copies of this brain play with (a copy: searches run in the background too).
+            var snapshot = new OpponentDeckPredictor();
+            lock (OpponentDeck)
+                snapshot.CopyReadFrom(OpponentDeck);
+            _deckReadForTwins = snapshot;
         }
 
 
@@ -356,6 +369,7 @@ namespace BotTest.Game.AI.Brains
         /// almost surely not Dimensional Prison.
         /// </summary>
         protected OpponentDeckPredictor OpponentDeck { get; } = new();
+        private volatile OpponentDeckPredictor? _deckReadForTwins;
 
         /// <summary>Reports their hand revealed by an effect (e.g. Trap Dustshoot) to the deck read: what it holds right now.</summary>
         protected void ObserveRevealedOpponentCards<TState>(DecisionContext<TState> context, IEnumerable<int> cardIds)

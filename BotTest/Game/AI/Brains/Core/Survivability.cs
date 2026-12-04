@@ -60,7 +60,7 @@ namespace BotTest.Game.AI.Brains
             {
                 List<(int Id, double Chance)> likely;
                 lock (OpponentDeck)
-                    likely = OpponentDeck.LikelyMonsters(unknownHand + 1, 20); // +1: their draw
+                    likely = OpponentDeck.LikelyMonsters(unknownHand + known.Count + 1, 20); // +1: their draw
                 foreach (var (id, chance) in likely)
                     if (Data(id) is { Monster: true, Level: <= 4 } d)
                         sources.Add((d.Atk, chance));

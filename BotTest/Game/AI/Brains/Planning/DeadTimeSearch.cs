@@ -150,6 +150,15 @@ namespace BotTest.Game.AI.Brains
                 attackerOdds = OpponentDeck.AttackerChances(BoardEvaluator.AttackerThresholds, unknownForAttack, AttackerStats);
             }
             attackerOdds ??= BoardEvaluator.GenericAttackerOdds(unknownForAttack);
+            // The same with a monster to tribute, and what their unknown hand holds against our monsters (cards that can be played from the
+            // hand: removal on our monsters, not traps).
+            double[]? tributeOdds;
+            double? answers;
+            lock (OpponentDeck)
+            {
+                tributeOdds = OpponentDeck.AttackerChances(BoardEvaluator.AttackerThresholds, unknownForAttack, AttackerStats, 6);
+                answers = OpponentDeck.ExpectedInHand(unknownHand, BoardEvaluator.AnswersMonsters);
+            }
             // Threats in their unknown cards, for set traps: as attackerOdds, but bouncers and strong effects
             // (IsBigThreatAsync's StrongEffectScore) count at any ATK. Without a deck read: the attacker odds
             // alone.
@@ -192,6 +201,10 @@ namespace BotTest.Game.AI.Brains
             return new(values, SearchCardBonus, unknownHand, explosiveness)
             {
                 AttackerOdds = attackerOdds,
+                TributeAttackerOdds = tributeOdds,
+                ExpectedAnswers = answers,
+                KnownAttack = KnownHandAttack(knownHand, 4),
+                KnownTributeAttack = KnownHandAttack(knownHand, 6),
                 ThreatOdds = threatOdds,
                 OwnLargestNormalAttack = OwnLargestNormalAttack(_trackedBot),
                 OwnDeck = view.OwnDeck, OwnHand = view.OwnHand, OwnGrave = view.OwnGrave, OwnBanished = view.OwnBanished, OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList(),
@@ -246,6 +259,10 @@ namespace BotTest.Game.AI.Brains
             int best = other.Where(c => c.Code > 0 && FaceUp(c)).Select(Power).DefaultIfEmpty(0).Max();
             return Atk(top) > best ? top.Code : 0;
         }
+
+        // The biggest monster we know is in their hand, up to this level (0: none).
+        private static int KnownHandAttack(IEnumerable<int> knownHand, int maxLevel) =>
+            knownHand.Select(AttackerStats).Where(s => s is { } c && c.Level <= maxLevel && c.Level > 0).Select(s => s!.Value.Attack).DefaultIfEmpty(0).Max();
 
         private static (int Attack, int Level)? AttackerStats(int id)
         {

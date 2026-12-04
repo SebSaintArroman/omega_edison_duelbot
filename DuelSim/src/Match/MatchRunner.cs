@@ -29,6 +29,8 @@ public sealed record MatchOptions(
     int ThinkMsB = 0,
     /// <summary>Deck A's / deck B's own tuning values (--tuning-a / --tuning-b: a file in the bot-tuning.txt format listing only the numbers
     /// that side changes); null = the tuning file's for that side.</summary>
+    double? HunchA = null,
+    double? HunchB = null,
     BotTest.Game.AI.Brains.TuningProfile? TuningA = null,
     BotTest.Game.AI.Brains.TuningProfile? TuningB = null,
     bool ReplayAudit = true);
@@ -217,6 +219,7 @@ public sealed class MatchRunner
                 searcher.SetSimulationSeed(unchecked(duelSeed * 31 + seat));
                 searcher.SearchBudgetMs = ((seat == 0) == aFirst ? options.SearchMsA : options.SearchMsB) ?? searcher.SearchBudgetMs;
                 searcher.ReplayAudit = options.ReplayAudit;
+                searcher.HunchOverride = (seat == 0) == aFirst ? options.HunchA : options.HunchB;
             }
             DuelSim.Bridge.OmegaEmulator.ThinkMs[seat] = (seat == 0) == aFirst ? 0 : options.ThinkMsB;
         }

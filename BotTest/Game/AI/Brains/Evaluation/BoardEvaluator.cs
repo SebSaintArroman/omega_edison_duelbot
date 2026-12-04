@@ -833,14 +833,24 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         public double SittingDuckExposure(SideSummary ours, SideSummary theirs, bool lylaEffectUsed = false)
         {
-            int attack = TheirNormalAttack;
-            if (theirs.Monsters.Count > 0)
-                attack = Math.Max(attack, TheirTributeAttack);
-            foreach (var m in theirs.Monsters.Where(m => m.FaceUp && m.AttackPosition))
-                attack = Math.Max(attack, m.Attack);
-            if (attack <= 0)
-                return 0;
-            attack += TheirKnownBoost;
+            bool tribute = theirs.Monsters.Count > 0;
+            int visible = theirs.Monsters.Where(m => m.FaceUp && m.AttackPosition).Select(m => m.Attack).DefaultIfEmpty(0).Max();
+            int known = tribute ? KnownTributeAttack : KnownAttack;
+            var odds = (tribute ? TributeAttackerOdds : null) ?? AttackerOdds;
+            // Without odds: the biggest attacker left in their deck, taken as certain.
+            int assumed = odds != null ? 0 : tribute ? Math.Max(TheirNormalAttack, TheirTributeAttack) : TheirNormalAttack;
+            // The chance an attacker of at least this ATK comes: on the field it's there, known in hand or likely in their unknown cards it
+            // counts UnseenAttackerShare.
+            double Comes(int needed)
+            {
+                needed = Math.Max(1, needed - TheirKnownBoost);
+                if (visible >= needed || assumed >= needed)
+                    return 1;
+                if (known >= needed)
+                    return UnseenAttackerShare;
+                int index = (needed + AttackerOddsStep - 1) / AttackerOddsStep;
+                return odds == null || index >= odds.Length ? 0 : UnseenAttackerShare * odds[index];
+            }
             bool skillSuccessor = !TrapsNegatedIn(ours, theirs) && ours.SpellCodes.Any(card => !card.FaceUp && SearchHost.Is(card.Code, SkillSuccessor));
             double worst = 0;
             for (int i = 0; i < ours.Monsters.Count; i++)
@@ -856,11 +866,12 @@ namespace BotTest.Game.AI.Brains
                 int power = attackingPosition ? m.Attack : m.Defense;
                 if (skillSuccessor && attackingPosition)
                     power += 400;
-                if (TheirHonestKnown || (attackingPosition ? power <= attack : power < attack))
+                double comes = TheirHonestKnown ? 1 : Comes(attackingPosition ? power : power + 1);
+                if (comes > 0)
                 {
                     // Losing a set or defending monster also loses the attacker it could be next turn.
                     var potentialAttacker = m with { FaceUp = true, AttackPosition = true };
-                    worst = Math.Max(worst, Math.Max(MonsterLoss(m, 0), MonsterLoss(potentialAttacker, 0)));
+                    worst = Math.Max(worst, comes * Math.Max(MonsterLoss(m, 0), MonsterLoss(potentialAttacker, 0)));
                 }
             }
             return SittingDuckWeight * worst;
@@ -925,6 +936,14 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Their next summon's ATK (biggest Level 4-or-lower left in their deck) and, with a monster to tribute, the biggest Level 5-6.</summary>
         public int TheirNormalAttack { get; init; }
         public int TheirTributeAttack { get; init; }
+        /// <summary>AttackerOdds when they have a monster to tribute (Level 6 or lower). Null without a deck read.</summary>
+        public double[]? TributeAttackerOdds { get; init; }
+        /// <summary>The biggest monsters known in their hand: Level 4 or lower, and Level 6 or lower.</summary>
+        public int KnownAttack { get; init; }
+        public int KnownTributeAttack { get; init; }
+
+        [Tunable("Sitting duck: an attacker not on the field yet counts this share of one that is (times its odds). Self-play 2026-12-04: beyond the 0.33 lost anyway, a bigger monster in hand cost ours 0.33 of the time, one on the field 0.49.")]
+        public static readonly Tuned<double> UnseenAttackerShare = new(0.65);
         /// <summary>ATK a known hand card of theirs adds to their attacker (Kalut: 1400), and whether they're known to hold Honest.</summary>
         public int TheirKnownBoost { get; init; }
         public bool TheirHonestKnown { get; init; }
@@ -1428,13 +1447,36 @@ namespace BotTest.Game.AI.Brains
         {
             if (_unknownCards <= 0 && UnknownSets <= 0)
                 return 0;
-            double risk = Math.Min(ThreatRiskMax, UnknownCardRisk * _unknownCards * (ExplosivenessBase + _explosiveness));
+            // With the deck read: by the answers to our monsters their unknown cards are expected to hold (hunches included), not by how many
+            // cards there are. An average unknown card counts as before (UnknownCardRisk).
+            double cards = ExpectedAnswers is double answers
+                ? AnswerBaseShare * _unknownCards + (1 - AnswerBaseShare) * answers / Math.Max(0.01, TypicalAnswerShare)
+                : _unknownCards;
+            double risk = Math.Min(ThreatRiskMax, UnknownCardRisk * cards * (ExplosivenessBase + _explosiveness));
             var bodies = ours.Monsters
                 .Select(Body)
                 .OrderByDescending(v => v).ToList();
             double exposed = bodies.Count == 0 ? 0 : ThreatFirstShare * bodies[0] + ThreatRestShare * bodies.Skip(1).Sum();
             return UnknownCardWorth * (_unknownCards + UnknownSets) + risk * exposed * RiskDiscount;
         }
+
+        /// <summary>How many of their unknown hand cards are expected to answer a monster of ours (AnswersMonsters). Null without a deck read.</summary>
+        public double? ExpectedAnswers { get; init; }
+
+        [Tunable("Their threat to our board: this share still goes by how many unknown cards they hold; the rest by the answers those cards are expected to be. Self-play 2026-12-04: our best monster was lost 0.26 of the time against a hand with no answer, 0.37 with one or more.")]
+        public static readonly Tuned<double> AnswerBaseShare = new(0.5);
+
+        [Tunable("The share of cards that answer a monster in an average Edison list (0.28): at this share an unknown card's risk is UnknownCardRisk.")]
+        public static readonly Tuned<double> TypicalAnswerShare = new(0.28);
+
+        private static readonly System.Text.RegularExpressions.Regex AnswerText = new(
+            @"(destroy|banish|return|take control of|remove)[^.]{0,60}(monster|card)|monster[^.]{0,60}(destroy|banish)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> Answers = new();
+
+        /// <summary>Whether a main-deck card played from the hand can get rid of a monster, by its text (traps aren't played from the hand).</summary>
+        internal static bool AnswersMonsters(int code) => Answers.GetOrAdd(code, id =>
+            SearchHost.Available && SearchHost.Cards.Get(id) is { } card && (card.Type & 0x4) == 0 && AnswerText.IsMatch(card.Text ?? ""));
 
         /// <summary>Their face-up monsters that stop our Special Summons as the decision is made (official ids).</summary>
         public IReadOnlySet<int> LockHosts { get; init; } = new HashSet<int>();

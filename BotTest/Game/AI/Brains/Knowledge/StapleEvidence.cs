@@ -56,6 +56,7 @@ namespace BotTest.Game.AI.Brains
         private int _theirHandAtTurnEnd = -1;
 
         private StapleEvidence EvidenceFor(int zone) =>
+            (HunchOverride ?? SetCardHunch) >= 1 ? new StapleEvidence() : // full sight: nothing to infer
             _clearedSetZones.TryGetValue(zone, out var e) ? e : _clearedSetZones[zone] = new StapleEvidence();
 
         /// <summary>Called when we declare an attack: if Mirror Force would be worth it for the opponent, remember their set zones.</summary>

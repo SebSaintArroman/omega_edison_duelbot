@@ -20,7 +20,7 @@ namespace BotTest.Game.AI.Brains
         protected const int GorzAttack = 2700;
 
         /// <summary>Chance per card in the opponent's hand that it is Gorz (about 1 copy in 40). Tune from logs.</summary>
-        [Tunable("Chance per card in the opponent's hand that it is Gorz (about 1 copy in 40). Tune from logs.", Group = TableGroups.OpponentModeling)]
+        [Tunable("Without deck-list data: chance per card in the opponent's hand that it is Gorz (about 1 copy in 40). Tune from logs.", Group = TableGroups.OpponentModeling)]
         public double GorzChancePerCard { get; set; } = 0.025;
 
         private int _gorzDecisionTurn = -1;
@@ -103,10 +103,17 @@ namespace BotTest.Game.AI.Brains
             int cleared = Math.Min(_gorzClearedCards, hand);
             int setHeld = Math.Min(_gorzSetHeldCards, hand - cleared);
             double haveGorz = _knownGorzInOpponentHand ? 1
-                : 1 - Math.Pow(1 - Math.Min(1, GorzChancePerCard * _gorzPassFactor), hand - cleared - setHeld) *
-                      Math.Pow(1 - GorzChancePerCard * EvidenceResidual, cleared) *
-                      Math.Pow(1 - GorzChancePerCard * _gorzSetResidual, setHeld);
+                : GorzListChance(hand, cleared, setHeld);
             return (haveGorz, hand, cleared, setHeld);
+        }
+
+        // From the deck lists' odds (and the hunches) when there are any; else the flat chance per card.
+        private double GorzListChance(int hand, int cleared, int setHeld)
+        {
+            double chance;
+            lock (OpponentDeck)
+                chance = OpponentDeck.HandChance(GorzTheEmissaryOfDarkness, hand) ?? 1 - Math.Pow(1 - GorzChancePerCard, hand);
+            return WithEvidence(chance, hand, (hand - cleared - setHeld) * _gorzPassFactor + cleared * EvidenceResidual + setHeld * _gorzSetResidual);
         }
 
         /// <summary> The brain's Gorz chance for a search's position, with the pass bonus (FearGorzAsync's number):
