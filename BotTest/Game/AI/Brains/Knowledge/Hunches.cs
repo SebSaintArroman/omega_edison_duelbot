@@ -6,15 +6,14 @@ using static BotTest.Game.AI.CardId;
 namespace BotTest.Game.AI.Brains
 {
     /// <summary>
-    /// Hunches about their hidden cards (user, 2026-12-04: not omnipotent, better informed): the odds of each set card and hand card are
-    /// blended with one hunch that names the real card only part of the time. The real cards stay in HiddenCards.
+    /// A hunch identifies a hidden card exactly. The chance controls how often the bot receives that identity.
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        [Tunable("How often the hunch about a set card of theirs names the real card (otherwise a believable wrong guess), and how much its odds lean on the hunch. 0: no hunches; 1: the bot sees set cards.", Group = TableGroups.OpponentModeling, Min = 0, Max = 1, Step = 0.05)]
+        [Tunable("Chance to learn a set card's identity when it is first tracked. 0: no hunches; 1: all set cards.", Group = TableGroups.OpponentModeling, Min = 0, Max = 1, Step = 0.05)]
         public double SetCardHunch { get; set; } = 0.25; // user, 2026-12-04
 
-        [Tunable("The same for the cards in their hand. A card set from the hand keeps the hunch it had there.", Group = TableGroups.OpponentModeling, Min = 0, Max = 1, Step = 0.05)]
+        [Tunable("Chance to learn a hand card's identity when it is first tracked. Its hunch follows it when set.", Group = TableGroups.OpponentModeling, Min = 0, Max = 1, Step = 0.05)]
         public double HandCardHunch { get; set; } = 0.25; // user, 2026-12-04
 
         /// <summary>DuelSim's comparison runs: this hunch strength for set and hand cards, instead of the scoring table's.</summary>
@@ -47,7 +46,7 @@ namespace BotTest.Game.AI.Brains
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
                 var theirs = await OmegaApiClient.Current.GetPlayerFieldInfo(limit.Token);
                 lock (OpponentDeck)
-                    read = _hiddenCards.Read(theirs.OwnSide, seen, signature, OpponentDeck, _hunchRandom, HunchOverride ?? SetCardHunch, HunchOverride ?? HandCardHunch);
+                    read = _hiddenCards.Read(theirs.OwnSide, seen, signature, _hunchRandom, HunchOverride ?? SetCardHunch, HunchOverride ?? HandCardHunch);
             }
             catch { /* best effort: the plain odds stand */ }
             if (!read)
@@ -62,10 +61,10 @@ namespace BotTest.Game.AI.Brains
             }
             _hunchReadFailed = false;
             lock (OpponentDeck)
-                OpponentDeck.SetHunchReads(_hiddenCards.SetHunches(), _hiddenCards.HandHunches(OpponentDeck.KnownHand()));
+                OpponentDeck.SetHunchReads(_hiddenCards.SetHunches(), _hiddenCards.HandHunches(OpponentDeck.PublicKnownHand()));
             string note = OpponentDeck.DescribeHunches();
             if (note != _lastHunchNote && bot.DuelLog != null)
-                bot.LogNote($"hunches (may be wrong): {(note == "" ? "none" : note)}");
+                bot.LogNote($"hunches: {(note == "" ? "none" : note)}");
             _lastHunchNote = note;
         }
 

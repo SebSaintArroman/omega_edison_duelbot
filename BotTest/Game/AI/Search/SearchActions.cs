@@ -197,7 +197,8 @@ namespace BotTest.Game.AI.Search
         /// positions: "card:&lt;key&gt;" for one card, "cards:&lt;key&gt;+&lt;key&gt;" for several (sorted). With an rng and more than
         /// <paramref name="cap"/> sets, a random <paramref name="cap"/> of them (the search re-deals them every line).
         /// </summary>
-        public static List<Pick> CardPicks(DynamicCard[] cards, int min, int max, bool cancelable, Random? rng = null, int cap = int.MaxValue)
+        public static List<Pick> CardPicks(DynamicCard[] cards, int min, int max, bool cancelable, Random? rng = null,
+            int cap = int.MaxValue, IReadOnlySet<int>? allowed = null)
         {
             var picks = new List<Pick>();
             int n = cards.Length;
@@ -272,6 +273,8 @@ namespace BotTest.Game.AI.Search
                 }
                 for (int i = start; i < n; i++)
                 {
+                    if (allowed != null && !allowed.Contains(i))
+                        continue;
                     chosen.Add(i);
                     Combos(i + 1, chosen, size);
                     chosen.RemoveAt(chosen.Count - 1);

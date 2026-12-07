@@ -95,6 +95,7 @@
         public const int GladiatorBeastRetiari = 612115;
         public const int GladiatorBeastWarChariot = 96216229;
         public const int GorzTheEmissaryOfDarkness = 44330098;
+        public const int EmissaryOfDarknessToken = 44330099;
         public const int GoyoGuardian = 7391448;
         public const int GoyoGuardianPreErrata = 7391468;
         public const int GranmargTheRockMonarch = 60229110;

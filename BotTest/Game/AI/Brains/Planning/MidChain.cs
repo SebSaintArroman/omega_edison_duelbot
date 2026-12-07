@@ -42,10 +42,19 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Every answer the real bot sent: in our turn, after the anchor, it's a step of the replay.</summary>
         public virtual void ResponseSent(BotState state, object? data, byte[] response)
         {
+            if (state is BotState.SelectIdleCmd or BotState.SelectBattleCmd)
+                _destructionSource = ReplayKeys.Of(state, data, response) is { } move &&
+                    (move.Key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal) ||
+                     move.Key.StartsWith("bact:", StringComparison.Ordinal))
+                    ? SearchActions.KeyCardId(move.Key) : 0;
+            if (data is SelectEffectYnData effect && response is [1, ..])
+                _destructionSource = effect.EffectCard.ID;
             if (data is SelectChainData chain && response.Length >= sizeof(int))
             {
                 int index = BitConverter.ToInt32(response, 0);
                 RecordSentBattleBoost(chain, index);
+                if (chain.SelectableCards is { } offered && index >= 0 && index < offered.Length)
+                    _destructionSource = offered[index].ID;
                 if (chain.SelectableCards is { } cards && index >= 0 && index < cards.Length && cards[index].IsCode(BattleFader))
                     _battleFaderSentTurn = _currentHeader.CurrentTurn;
             }
@@ -189,7 +198,8 @@ namespace BotTest.Game.AI.Brains
             // nothing new was revealed; its step stands in for the brain's answer, and the shared chain rules still check it.
             bool turnStartWindow = !IsSearchTwin && _ownTurnParity >= 0 && SearchWanted(context.Bot) &&
                                    (!IsOwnTurn(context.Header) || _anchor is not { } anchored || anchored.Turn != context.Header.CurrentTurn);
-            var lineStep = turnStartWindow && !context.StateData.Forced && ChainOptionKeys(context.StateData) is { Count: >= 2 } lineOptions
+            var lineStep = turnStartWindow && _checkpoints.LastOrDefault()?.ChainFieldTargets is not { Count: > 0 } &&
+                !context.StateData.Forced && ChainOptionKeys(context.StateData) is { Count: >= 2 } lineOptions
                 ? TheirTurnLineStep(context.Bot, lineOptions) : null;
             int lineIndex = lineStep is { } ls ? ChainIndexOf(context.StateData, ls.Key) : -2;
             if (lineStep != null && lineIndex < -1)
@@ -202,7 +212,7 @@ namespace BotTest.Game.AI.Brains
             string Describe(int i) => i >= 0 && i < offeredCards.Length ? OmegaBotWrapper.Logging.CardNames.Get(offeredCards[i].ID) : "pass";
             if (lineStep is { } followed)
                 context.Bot.LogNote($"search: chain window: nothing new revealed, playing the line behind the last chain answer: {Describe(lineIndex)} " +
-                                    $"(score {BoardEvaluator.CuPm(followed.Mean, followed.StdErr)} over {followed.Visits} lines; the brain's answer: {Describe(brainIndex)})");
+                                    $"(score {BoardEvaluator.RawScoreWithError(followed.Mean, followed.StdErr)} over {followed.Visits} lines; the brain's answer: {Describe(brainIndex)})");
 
             if (await ApplySharedChainRulesAsync(context, answerIn) is int sharedAnswer)
             {
@@ -301,7 +311,7 @@ namespace BotTest.Game.AI.Brains
                 {
                     var planStep2 = sure;
                     context.Bot.LogNote($"search: chain window: nothing new revealed, playing the plan's step: {DescribeChainKey(chain, planStep2.Key)} " +
-                                        $"(score {BoardEvaluator.CuPm(planStep2.Mean, planStep2.StdErr)} over {planStep2.Visits} lines)");
+                                        $"(score {BoardEvaluator.RawScoreWithError(planStep2.Mean, planStep2.StdErr)} over {planStep2.Visits} lines)");
                     if (ChainIndexOf(chain, planStep2.Key) is not (var planIndex and >= -1))
                         return null;
                     // The plan's node is matched by prompt type only, so it can be a later window of the same kind.
@@ -422,7 +432,7 @@ namespace BotTest.Game.AI.Brains
                 _trackedBot?.LogNote($"search: {what}: the plan's lines never reached this choice (PLAN GAP)");
                 return null;
             }
-            _trackedBot?.LogNote($"search: {what}: the plan's choice (score {BoardEvaluator.CuPm(step.Mean, step.StdErr)} over {step.Visits} lines)");
+            _trackedBot?.LogNote($"search: {what}: the plan's choice (score {BoardEvaluator.RawScoreWithError(step.Mean, step.StdErr)} over {step.Visits} lines)");
             if (NextStep(state) is { } carried)
                 StepDone(carried, SearchActions.MatchKey(carried.Key, offered) == step.Key);
             return step.Key;
@@ -459,12 +469,18 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         private (string Key, double Mean, int Visits, double StdErr)? PlanNodeStep(MctsNode node, IEnumerable<string> offered)
         {
-            var byLoose = offered.GroupBy(NodeLoose).ToDictionary(g => g.Key, g => g.First());
+            var offeredList = offered.ToList();
+            var exact = new HashSet<string>(offeredList, StringComparer.Ordinal);
+            var byLoose = offeredList.GroupBy(NodeLoose).ToDictionary(g => g.Key, g => g.First());
+            // The exact key first (zones kept): without zones two face-down cards are one key, and the plan's pick of the
+            // second one (Ryko on their Mirror Force in S2) went to the first (their Trap Stun in S1).
+            string? OfferedFor(string childKey) =>
+                exact.Contains(childKey) ? childKey : byLoose.TryGetValue(NodeLoose(childKey), out var k) ? k : null;
             List<(string Key, MctsNode Node)> children;
             lock (node.Lock)
-                children = node.Children.Select(kv => (Key: NodeLoose(kv.Key), Node: kv.Value))
-                    .Where(kv => kv.Node.Visits > 0 && byLoose.ContainsKey(kv.Key)).ToList();
-            var tried = children.Select(c => (Key: byLoose[c.Key], Mean: c.Node.LineValue(), c.Node.Visits, c.Node.StdErr)).ToList();
+                children = node.Children.Where(kv => kv.Value.Visits > 0).Select(kv => (Key: OfferedFor(kv.Key), Node: kv.Value))
+                    .Where(kv => kv.Key != null).Select(kv => (kv.Key!, kv.Node)).ToList();
+            var tried = children.Select(c => (Key: c.Key, Mean: c.Node.LineValue(), c.Node.Visits, c.Node.StdErr)).ToList();
             if (tried.Count == 0)
                 return null;
             var sure = tried.Where(t => t.Visits >= StartLines).OrderByDescending(t => t.Mean).ToList();
@@ -546,21 +562,21 @@ namespace BotTest.Game.AI.Brains
                 {
                     string pickLabel = picks.First(p => p.Key == sure.Key).Label;
                     bot.LogNote($"search: pick: nothing new revealed and the plan's pick is strong enough ({pickLabel}, " +
-                                $"score {BoardEvaluator.CuPm(sure.Mean, sure.StdErr)} over {sure.Visits} lines, {StartLines} needed): playing the plan's pick, no re-search");
+                                $"score {BoardEvaluator.RawScoreWithError(sure.Mean, sure.StdErr)} over {sure.Visits} lines, {StartLines} needed): playing the plan's pick, no re-search");
                     // The plan it follows, from this pick on: the page shows it with an icon where the score breakdown would be.
                     string? childKey;
                     lock (kept.Node.Lock)
                         childKey = kept.Node.Children.Keys.FirstOrDefault(k => NodeLoose(k) == NodeLoose(sure.Key));
                     var line = childKey != null ? Mcts.LineFrom(kept.Node, childKey) : new List<PlanStep>();
                     string Clean(string s) => s.Replace('|', '/').Replace('^', ' ');
-                    bot.LogNote(string.Join('|', "plan kept", Clean(pickLabel), BoardEvaluator.CuPm(sure.Mean, sure.StdErr),
+                    bot.LogNote(string.Join('|', "plan kept", Clean(pickLabel), BoardEvaluator.RawScoreWithError(sure.Mean, sure.StdErr),
                         sure.Visits.ToString(), StartLines.ToString(), string.Join('^', line.Select(s => Clean(s.Label)))));
                     return null;
                 }
                 // Otherwise the pick is searched, the plan's node continued: the plan's pick is only the fallback.
                 var view = await BuildSearchViewAsync(bot);
                 string planPick = planStep is { } ps
-                    ? $"{picks.First(p => p.Key == ps.Key).Label} (score {BoardEvaluator.CuPm(ps.Mean, ps.StdErr)} over {ps.Visits} lines)"
+                    ? $"{picks.First(p => p.Key == ps.Key).Label} (score {BoardEvaluator.RawScoreWithError(ps.Mean, ps.StdErr)} over {ps.Visits} lines)"
                     : "";
                 bot.LogNote((news ? "search: PICK RE-SEARCH (mid-chain replan: something new since the plan, no chain window to re-plan in)"
                                   : planNode != null ? $"search: PICK RE-SEARCH: the plan's node is thin (its best pick has {planStep?.Visits ?? 0} lines, " +
@@ -584,10 +600,10 @@ namespace BotTest.Game.AI.Brains
                     if (best.Mean - planned.Mean <= margin)
                     {
                         string label(RootStat s) => picks.FirstOrDefault(p => p.Key == s.Key)?.Label ?? s.Label;
-                        string note = $"search: CLOSE CALL at a pick: {label(best)} ({BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines) " +
-                                      $"over the plan's {label(planned)} ({BoardEvaluator.CuPm(planned.Mean, planned.StdErr)} over {planned.Visits} lines): " +
-                                      $"{BoardEvaluator.CardUnits(best.Mean) - BoardEvaluator.CardUnits(planned.Mean):0.00} card units better, " +
-                                      $"inside the uncertainty (+/-{BoardEvaluator.CuErr(best.Mean, margin)}): the plan's pick kept";
+                        string note = $"search: CLOSE CALL at a pick: {label(best)} ({BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)} over {best.Visits} lines) " +
+                                      $"over the plan's {label(planned)} ({BoardEvaluator.RawScoreWithError(planned.Mean, planned.StdErr)} over {planned.Visits} lines): " +
+                                      $"{BoardEvaluator.ScoreGap(best.Mean, planned.Mean)} better, " +
+                                      $"inside the uncertainty (+/-{BoardEvaluator.RawScore(margin)}): the plan's pick kept";
                         bot.LogNote(note);
                         // Two copies of the same card (two Fluff Tokens) read the same: nothing to review.
                         // Face-down cards (id 0) aren't known copies, so they're still flagged.
@@ -606,10 +622,10 @@ namespace BotTest.Game.AI.Brains
                 }
                 var pick = picks.First(p => p.Key == chosen);
                 string planVerdict = original != null && outcome?.Stat(original) is { } plannedStat
-                    ? $"; the plan's {picks.First(p => p.Key == original).Label}: {BoardEvaluator.CuPm(plannedStat.Mean, plannedStat.StdErr)} over {plannedStat.Visits} lines"
+                    ? $"; the plan's {picks.First(p => p.Key == original).Label}: {BoardEvaluator.RawScoreWithError(plannedStat.Mean, plannedStat.StdErr)} over {plannedStat.Visits} lines"
                     : "";
                 bot.LogNote($"search: pick re-search chose {pick.Label} " + (best != null
-                    ? $"(score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines{(original != null && original != chosen ? ", replacing the plan's pick" : ", the plan's pick")}{planVerdict}); score breakdown below"
+                    ? $"(score {BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)} over {best.Visits} lines{(original != null && original != chosen ? ", replacing the plan's pick" : ", the plan's pick")}{planVerdict}); score breakdown below"
                     : "(the original plan's pick: the search had no verdict)"));
                 if (outcome != null && best != null)
                     LogBreakdowns(bot, outcome, chosen, options.ToHashSet(), original);

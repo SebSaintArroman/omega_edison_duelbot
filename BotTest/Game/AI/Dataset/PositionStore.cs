@@ -13,7 +13,7 @@ namespace BotTest.Game.AI.Dataset
         public double CardScoreUs, CardScoreThem, CardNet;
         public int HandUs, HandThem, MonstersUs, MonstersThem, SpellsUs, SpellsThem, GravePairs;
         public double HandValueUs, HandValueThem, SetTrapValueUs, SetTrapValueThem, GraveValueUs, GraveValueThem;
-        public double BoardDiff, BoardScore;
+        public double BoardDiff;
         public double OurBoard, TheirBoard, Dominance, Threat, OurClock, TheirClock;
         public double? LethalExposure, Explosiveness;
         public string StrategicState = "", Standing = "";
@@ -84,7 +84,9 @@ namespace BotTest.Game.AI.Dataset
             ("set_trap_value_us", "REAL", s => s.SetTrapValueUs), ("set_trap_value_them", "REAL", s => s.SetTrapValueThem),
             ("grave_value_us", "REAL", s => s.GraveValueUs), ("grave_value_them", "REAL", s => s.GraveValueThem),
             ("grave_pairs", "INTEGER", s => s.GravePairs),
-            ("board_diff", "REAL", s => s.BoardDiff), ("board_score", "REAL", s => s.BoardScore),
+            ("board_diff", "REAL", s => s.BoardDiff),
+            // Retain the nullable column for historical rows and older writers.
+            ("board_score", "REAL", _ => null),
             ("our_board", "REAL", s => s.OurBoard), ("their_board", "REAL", s => s.TheirBoard),
             ("dominance", "REAL", s => s.Dominance), ("threat", "REAL", s => s.Threat),
             ("our_clock", "REAL", s => s.OurClock), ("their_clock", "REAL", s => s.TheirClock),

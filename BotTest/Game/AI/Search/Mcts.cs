@@ -14,10 +14,10 @@ namespace BotTest.Game.AI.Search
         int BudgetMs = 1500,
         int Threads = 1,
         int MaxIterations = int.MaxValue,
-        /// <summary>UCB exploration constant (values are position scores, 0-1).</summary>
-        double Exploration = 0.5,
+        /// <summary>UCB exploration in card units, equivalent to 0.5 at the old curve's midpoint.</summary>
+        double Exploration = 20.0 / 3,
         /// <summary>Bonus for our brain's own pick at each of our decisions in the tree, fading with visits (progressive bias).</summary>
-        double PriorBonus = 0.1,
+        double PriorBonus = 4.0 / 3,
         /// <summary>Turns played per line: 2 = the rest of ours and their whole reply; 3 = also our next
         /// turn.</summary>
         int Horizon = 2,
@@ -35,11 +35,11 @@ namespace BotTest.Game.AI.Search
         IReadOnlyList<string>? FocusRoots = null,
         int FocusLines = 0);
 
-    /// <param name="Mean">The move's score: its line value (MctsNode.LineValue), 0-1.</param>
+    /// <param name="Mean">The move's score in card units (MctsNode.LineValue).</param>
     /// <param name="Average">The plain average of every line through it, for the log.</param>
     /// <param name="ScenarioLines">With scenarios for their set cards (Mcts.Scenarios): the fewest lines the move has in any one of
     /// them; int.MaxValue without scenarios.</param>
-    internal sealed record RootStat(string Key, string Label, int Visits, double Mean, double Average = double.NaN, double StdErr = 1,
+    internal sealed record RootStat(string Key, string Label, int Visits, double Mean, double Average = double.NaN, double StdErr = BoardEvaluator.TerminalScore,
         double Unexplored = double.NaN, int ScenarioLines = int.MaxValue);
 
     /// <summary> One guess at their unknown set spells/traps for a share of the lines (user, 2026-12-04): the card dealt into each set
@@ -70,7 +70,7 @@ namespace BotTest.Game.AI.Search
 
     internal sealed record PlanStep(BotState State, string Key, string Label);
 
-    /// <summary>One step of a move's best line: whose answer it is, the lines behind it, its score (the node's line value, 0-1) and
+    /// <summary>One step of a move's best line: whose answer it is, the lines behind it, its score in card units and
     /// standard error. Deeper steps have fewer lines, so their uncertainty grows.</summary>
     /// <param name="TheirTurn">The step comes after our turn ended (on their turn).</param>
     /// <param name="Rollout">Past the tree's end: the brain's own play in the line that made the last tree step (no score of its own).</param>
@@ -280,7 +280,8 @@ namespace BotTest.Game.AI.Search
         /// spread is filled in from all the lines here), each with how often it's on offer. Under this node's lock.</summary>
         internal List<(string Key, MctsNode Node, double Score, double Sure, double Share)> RankedAnswers()
         {
-            double spread = Visits < 2 || Weight <= 0 ? 0.0625 : Math.Max(0.0004, SumSq / Weight - Mean * Mean);
+            // These variance priors are expressed in squared card units.
+            double spread = Visits < 2 || Weight <= 0 ? 100.0 / 9 : Math.Max(16.0 / 225, SumSq / Weight - Mean * Mean);
             var list = new List<(string, MctsNode, double, double, double)>();
             foreach (var (key, c) in Children)
             {
@@ -329,7 +330,7 @@ namespace BotTest.Game.AI.Search
             }
             if (kindLines > 0)
                 value = (value * lines + kindSum) / (lines + kindLines);
-            return double.IsNaN(value) ? Mean : Math.Clamp(value, 0, 1);
+            return double.IsNaN(value) ? Mean : value;
         }
 
         /// <summary> Forgets the line counts and scores of this node and everything below it, keeping the moves,
@@ -365,8 +366,8 @@ namespace BotTest.Game.AI.Search
         public int ScoreCachedAt = -1;
         /// <summary>The sum of its lines' squared scores (for how settled its score is).</summary>
         public double SumSq;
-        /// <summary>The margin of error of its lines' average score (the standard error, 0-1): small = settled, more lines won't move it.</summary>
-        public double StdErr => Visits < 2 || Weight <= 0 ? 1 : Math.Sqrt(Math.Max(0, SumSq / Weight - Mean * Mean) / Visits);
+        /// <summary>The standard error of its lines' average score in card units.</summary>
+        public double StdErr => Visits < 2 || Weight <= 0 ? BoardEvaluator.TerminalScore : Math.Sqrt(Math.Max(0, SumSq / Weight - Mean * Mean) / Visits);
 
         /// <summary>
         /// What a line through this node reaches: each of our decisions at its best answer, everything unknown averaged (Backed).
@@ -779,7 +780,7 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         public (string RootKey, IReadOnlyList<PlanStep> Steps, Func<PlanStep, IReadOnlyCollection<string>, string?> Match)? Routine { get; init; }
 
-        /// <summary> Whether a root move is settled (its lines, score, lines average and error, 0-1): it gets no
+        /// <summary> Whether a root move is settled (its lines, score, lines average and error in card units): it gets no
         /// more lines while another move isn't. Null: no move is set aside (the bench).
         /// </summary>
         public Func<int, double, double, double, bool>? RootSettled { get; init; }
@@ -1046,7 +1047,7 @@ namespace BotTest.Game.AI.Search
             }
         }
 
-        /// <summary>Replays the finished search's plan for one root answer on fresh deals; the average and its standard error (0-1).</summary>
+        /// <summary>Replays one root answer on fresh deals and reports its average and standard error in card units.</summary>
         internal (double Mean, double Err, int Lines) Verify(string rootKey, int lines, int seed, bool quickReplies)
         {
             (FrozenRoot, FrozenQuickReplies) = (rootKey, quickReplies);
@@ -1399,19 +1400,6 @@ namespace BotTest.Game.AI.Search
                 lock (node.Lock)
                 {
                     var parts = node.ScoreParts?.ToDictionary(part => part.Key, part => part.Value / node.ScoredLines) ?? new();
-                    if (node.ScoredLines + node.LostLines > 0)
-                    {
-                        // The search averages its bounded scores, then converts the mean back to card units.
-                        // The gameplay rows average raw evaluator parts of surviving rollouts.
-                        double sampledScore = BoardEvaluator.CardUnits(node.Mean);
-                        double rawParts = parts.Where(p => !p.Key.Contains(BoardEvaluator.SubPart) &&
-                            p.Key != BoardEvaluator.LethalPart).Sum(p => p.Value);
-                        if (Math.Abs(sampledScore - rawParts) >= 0.005)
-                            parts["Rollout averaging and terminal outcomes"] = sampledScore - rawParts;
-                        // The score plays our later decisions at their best; the parts are the averages of every line tried there.
-                        if (Math.Abs(BoardEvaluator.CardUnits(score) - sampledScore) >= 0.005)
-                            parts["Search confidence adjustment"] = BoardEvaluator.CardUnits(score) - sampledScore;
-                    }
                     return new(score, node.StdErr, node.ScoredLines, (double)node.LostLines / Math.Max(1, node.ScoredLines + node.LostLines),
                         parts, steps, divergence, node.SharedPosition);
                 }
@@ -1460,9 +1448,12 @@ namespace BotTest.Game.AI.Search
                 for (int i = 0; i < 24; i++)
                     foreach (var g in _view.Determinize(rng).Cards.GroupBy(c => c.Code))
                         most[g.Key] = Math.Max(most.GetValueOrDefault(g.Key), g.Count());
-                // Every scenario's set cards too (SetScenarios).
+                // Include even rare hand hunches, along with each set scenario's cards.
+                if (_view.EnemyHandHunches.Count > 0)
+                    foreach (var g in _view.Determinize(rng, includeAllHandHunches: true).Cards.GroupBy(c => c.Code))
+                        most[g.Key] = Math.Max(most.GetValueOrDefault(g.Key), g.Count());
                 foreach (var scenario in Scenarios ?? Array.Empty<SetScenario>())
-                    foreach (var g in _view.Determinize(rng, scenario.Cards).Cards.GroupBy(c => c.Code))
+                    foreach (var g in _view.Determinize(rng, scenario.Cards, includeAllHandHunches: true).Cards.GroupBy(c => c.Code))
                         most[g.Key] = Math.Max(most.GetValueOrDefault(g.Key), g.Count());
                 return _poolCards = most.Where(kv => kv.Key > 0).SelectMany(kv => Enumerable.Repeat((uint)kv.Key, kv.Value)).ToArray();
             }
@@ -1841,6 +1832,7 @@ namespace BotTest.Game.AI.Search
                         step.Node.Visits--;
                         step.Node.Weight--;
                         step.Node.Total -= step.VirtualLoss;
+                        step.Node.SumSq -= step.VirtualLoss * step.VirtualLoss;
                     }
             }
 
@@ -1856,6 +1848,7 @@ namespace BotTest.Game.AI.Search
             // "pass" answers nothing in the engine; the same Main Phase prompt is then played again, past the window.
             Prompt? heldPrompt = null;
             bool chainWindowPassed = false;
+            bool icarusCouldFire = false;
             try
             {
                 while ((prompt = heldPrompt ?? host.NextPrompt(StopTurn, ct)) != null)
@@ -1871,7 +1864,11 @@ namespace BotTest.Game.AI.Search
                     }
                     progress.Record(host.Turn, host.Phase, prompt, prompts);
                     if (rootReached)
+                    {
                         NoteBeforeEndPhase(prompt);
+                        if (!icarusCouldFire && IcarusActivationIndex(prompt, host) >= 0)
+                            icarusCouldFire = true;
+                    }
                     if (prompt.Player == 0 && prompt.Data is IdleCmdData or BattleCmdData || host.Turn != SearchTurn)
                         SettleThreatAttack();
                     if (_view.FirstTurnOfDuel && host.Turn == SearchTurn && host.TurnPlayer == 0 &&
@@ -1912,7 +1909,7 @@ namespace BotTest.Game.AI.Search
                         lylaEffectUsed = LylaEffectUsedInOurTurn();
                         heavyExposure = _evaluator.HeavyExposure(turnEnd.Value.Ours, turnEnd.Value.Theirs);
                         NoteLesser(turnEnd.Value.Ours, turnEnd.Value.Theirs);
-                        penalty += tally.OnOurTurnEnd(turnEnd.Value.Ours, turnEnd.Value.Theirs, note);
+                        penalty += tally.OnOurTurnEnd(turnEnd.Value.Ours, turnEnd.Value.Theirs, host.OurAttackDeclaredOnTurn == SearchTurn, note);
                     }
                     if (host.Turn != lastTurn)
                     {
@@ -2187,6 +2184,18 @@ namespace BotTest.Game.AI.Search
                             continue;
                         }
                         routineNext = routine.Steps.Count; // a step not on offer: the routine breaks off here
+                    }
+                    if (rootReached && IcarusReply(prompt, host, rng) is { } icarus)
+                    {
+                        trace?.Add($"  opponent Icarus Attack: {icarus.Label}");
+                        Answer(host, prompt, icarus.Packet);
+                        continue;
+                    }
+                    if (rootReached && MctsPolicy.OpponentTactic(prompt, host, line) is { } tactic)
+                    {
+                        trace?.Add($"  opponent tactic: {tactic.Reason}");
+                        Answer(host, prompt, tactic.Packet);
+                        continue;
                     }
                     if (rootReached && inTree && OptionsFor(prompt, ours, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone())
                             is { Count: > 0 } rawOptions &&
@@ -2513,14 +2522,14 @@ namespace BotTest.Game.AI.Search
                         if (prompt.Data is BattleCmdData battling && brainPacket.Length >= 4 && BitConverter.ToUInt16(brainPacket, 0) == (ushort)BattleAction.Attack)
                             MctsPolicy.NoteAttacker(line, battling, SearchActions.AttackerFor(battling, BitConverter.ToUInt16(brainPacket, 2)));
                         NoteOurMainMove(prompt, brainPacket, legal);
-                        Answer(host, prompt, brainPacket);
+                        Answer(host, prompt, ProtectDestructionPick(host, prompt, brainPacket));
                         continue;
                     }
                     // A pick of theirs in our turn the tree didn't branch on (over 80 cards to pick from): open if it had more than
                     // one genuinely different answer.
                     if (prompt.Player == 1 && rootReached && inTree && host.Turn == SearchTurn && TheirPickCards(prompt) is { } pickFrom)
                         MarkOpen(node, pickFrom);
-                    var policyPacket = MctsPolicy.Answer(prompt, rng, line, host);
+                    var policyPacket = MctsPolicy.Answer(prompt, rng, line, host, prompt.Player == 0 && _evaluator.MstOwnFutureFusion);
                     List<Option>? policyLegalOptions = null;
                     if (prompt.Player == 0 && prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd or BotState.SelectChain or BotState.SelectPosition &&
                         OptionsFor(prompt, true, rng, host, setWindowChosen, positionWindowPhase == host.Turn * 0x10000 + host.Phase, brain: brain, setPlanDone: PlanDone()) is { Count: > 0 } policyLegal)
@@ -2540,7 +2549,7 @@ namespace BotTest.Game.AI.Search
                     if (prompt.Player == 0 && host.Turn == SearchTurn && prompt.Data is BattleCmdData && policyPacket.Length >= 1 && policyPacket[0] == (byte)BattleAction.Attack)
                         { attacked = true; NoteMirror(); }
                     NoteOurMainMove(prompt, policyPacket, policyLegalOptions);
-                    Answer(host, prompt, policyPacket);
+                    Answer(host, prompt, ProtectDestructionPick(host, prompt, policyPacket));
                 }
                 ct.ThrowIfCancellationRequested();
             }
@@ -2651,7 +2660,7 @@ namespace BotTest.Game.AI.Search
             int ourHand = endCounts.OurHand - startCounts.OurHand;
             int ourMonstersDelta = endCounts.OurMonsters - startCounts.OurMonsters;
             int ourSpellsDelta = endCounts.OurSpells - startCounts.OurSpells;
-            int gravePairs = endCounts.GravePairs - startCounts.GravePairs;
+            double gravePairValue = BoardEvaluator.LiveVayuPairBonus * (endCounts.GravePairs - startCounts.GravePairs);
             var normalDraws = host.OpponentNormalDraws;
             int theirHand = startCounts.TheirHand - endCounts.TheirHand + normalDraws.Count - start.OpponentNormalDraws;
             int theirMonstersDelta = startCounts.TheirMonsters - endCounts.TheirMonsters;
@@ -2667,12 +2676,12 @@ namespace BotTest.Game.AI.Search
             double pressuringHand = (endCounts.PressuringHandValue - startCounts.PressuringHandValue) * PressuringReserveWeight;
             double pressuringGrave = (endCounts.PressuringGraveValue - startCounts.PressuringGraveValue) * PressuringReserveWeight;
             double ourAdvantage = (ourHand + ourHandAdjustment + BoardEvaluator.MonsterCardValue * ourMonstersDelta + ourSpellsDelta + ourSetTrapAdjustment +
-                gravePairs + ourGrave + pressuringHand + pressuringGrave) * weight;
+                gravePairValue + ourGrave + pressuringHand + pressuringGrave) * weight;
             double theirAdvantage = (theirHand + theirHandAdjustment + BoardEvaluator.MonsterCardValue * theirMonstersDelta + theirSpellsDelta + theirSetTrapAdjustment +
                 theirGrave) * weight;
             double advantage = ourAdvantage + theirAdvantage;
             // Their removal traps used up in the line: worth our best monster each could have hit and didn't (user, 2026-12-04).
-            double trapDrain = _evaluator.TrapDrainValue(start.Theirs, endTheirs, endOurs, trace);
+            double trapDrain = _evaluator.TrapDrainValue(start.Theirs, endTheirs, endOurs, icarusCouldFire, trace);
             // Relative value (user, 2026-12-04): our own cards' gains and losses in this line count (scale - 1) more, the scale set by
             // how much we had at the decision. Damage, clocks, their side and the rules' costs are left as they are.
             double ourTotal = _evaluator.OurTotalValue(start.Ours, start.Theirs);
@@ -2688,7 +2697,7 @@ namespace BotTest.Game.AI.Search
             if (trace != null)
             {
                 trace.Add($"  (hand value adjustments: ours {ourHandAdjustment * weight:+0.###;-0.###;0}; opponent {theirHandAdjustment * weight:+0.###;-0.###;0})");
-                trace.Add($"  (graveyard value changes: ours {ourGrave * weight:+0.###;-0.###;0}; opponent {theirGrave * weight:+0.###;-0.###;0}; live Vayu pairs {gravePairs * weight:+0.###;-0.###;0})");
+                trace.Add($"  (graveyard value changes: ours {ourGrave * weight:+0.###;-0.###;0}; opponent {theirGrave * weight:+0.###;-0.###;0}; live Vayu pairs {gravePairValue * weight:+0.###;-0.###;0})");
             }
             if (start.Pressuring && trace != null)
                 trace.Add($"  (pressuring reserves: hand {pressuringHand * weight:+0.###;-0.###;0}; graveyard {pressuringGrave * weight:+0.###;-0.###;0})");
@@ -2775,7 +2784,7 @@ namespace BotTest.Game.AI.Search
                 return null;
             }
             if (trace != null && rootKey == _settings.TraceRoot && _traces.Count < _settings.TraceLines)
-                _traces.Enqueue(string.Join("\n", trace) + $"\n  => position score {BoardEvaluator.Cu(value)} card units" + (penalty > 0 ? $" (suggestions cost {penalty:0.0})" : ""));
+                _traces.Enqueue(string.Join("\n", trace) + $"\n  => position score {BoardEvaluator.RawScore(value)} card units" + (penalty > 0 ? $" (suggestions cost {penalty:0.0})" : ""));
             SearchTimings.Add(ref SearchTimings.Evaluate, Stopwatch.GetTimestamp() - scoring);
             lock (_start.Lock)
             {
@@ -2809,7 +2818,7 @@ namespace BotTest.Game.AI.Search
                 {
                     step.Node.Total += lineWeight * value - step.VirtualLoss; // its visit was counted on the way down, at weight 1
                     step.Node.Weight += lineWeight - 1;
-                    step.Node.SumSq += lineWeight * value * value;
+                    step.Node.SumSq += lineWeight * value * value - step.VirtualLoss * step.VirtualLoss;
                     step.Node.AddScoreParts(lostRollout ? null : parts, lostRollout || parts == null ? 0 : 1, lostRollout ? 1 : 0);
                 }
             }
@@ -2829,7 +2838,7 @@ namespace BotTest.Game.AI.Search
         private (MctsNode Child, string Key, bool IsNew, double Loss) Select(MctsNode node, List<Option> options, Random rng, int player, BotState state)
         {
             // A visit that would look bad to whoever picks here, so the other threads spread out meanwhile.
-            double loss = player == 0 ? 0 : 1;
+            double loss = player == 0 ? -BoardEvaluator.TerminalScore : BoardEvaluator.TerminalScore;
             // At the root our moves are chosen by their score, not their lines average, and settled ones are set aside (RootScores).
             var (rootScores, settledRoots) = node == _start && player == 0 && state is BotState.SelectIdleCmd or BotState.SelectBattleCmd
                 ? RootScores(options) : (null, null);
@@ -2865,7 +2874,8 @@ namespace BotTest.Game.AI.Search
                         var pool = free.Count > 0 ? free : unexpanded;
                         pick = pool[rng.Next(pool.Count)];
                     }
-                    var fresh = new MctsNode { Label = pick.Label, Available = 1, Visits = 1, Weight = 1, Total = loss, ParentVisitsAtCreation = node.Visits, ParentArrivalsAtCreation = node.OwnArrivals - 1 };
+                    var fresh = new MctsNode { Label = pick.Label, Available = 1, Visits = 1, Weight = 1, Total = loss,
+                        SumSq = loss * loss, ParentVisitsAtCreation = node.Visits, ParentArrivalsAtCreation = node.OwnArrivals - 1 };
                     (node.ChildLabels ??= new Dictionary<string, string>())[pick.Key] = pick.Label;
                     node.Children[pick.Key] = fresh;
                     node.NoteEdge(pick.Key);
@@ -2908,7 +2918,7 @@ namespace BotTest.Game.AI.Search
                     {
                         if (!node.Children.TryGetValue(option.Key, out var child) || settledRoots?.Contains(option.Key) == true)
                             continue;
-                        double mean = player == 0 ? rootScores != null && rootScores.TryGetValue(option.Key, out double score0) ? score0 : child.Score : 1 - child.Score;
+                        double mean = player == 0 ? rootScores != null && rootScores.TryGetValue(option.Key, out double score0) ? score0 : child.Score : -child.Score;
                         double score = mean + _settings.Exploration * Math.Sqrt(Math.Log(Math.Max(1, child.Available)) / Math.Max(1, child.Visits));
                         if (player == 0 && option.Key == node.PriorKey)
                             score += _settings.PriorBonus / Math.Sqrt(1 + child.Visits);
@@ -2928,6 +2938,7 @@ namespace BotTest.Game.AI.Search
                 chosen.Visits++;
                 chosen.Weight++;
                 chosen.Total += loss;
+                chosen.SumSq += loss * loss;
             }
             return (chosen, chosenKey, false, loss);
         }
@@ -3479,6 +3490,63 @@ namespace BotTest.Game.AI.Search
             host.Respond(prompt, response);
         }
 
+        private HashSet<int>? DestructionPicks(DuelHost? host, Prompt prompt, DynamicCard[]? cards, int hint, int minimum) =>
+            DestructionTargets.Allowed(cards, hint, minimum, host?.LastChosenCardCode(prompt.Player) ?? 0,
+                prompt.Player == 0 && _evaluator.MstOwnFutureFusion && host?.Phase == (int)DuelPhase.Draw);
+
+        // The engine only offers Icarus when a Winged Beast can be tributed. Require two of our
+        // cards as potential targets before treating a set Icarus as a threat worth clearing.
+        internal static int IcarusActivationIndex(Prompt prompt, DuelHost host)
+        {
+            if (prompt.Player != 1 || prompt.Data is not SelectChainData { Forced: false, SelectableCards: { } chains })
+                return -1;
+            int index = Array.FindIndex(chains, c => SearchHost.Is(c.ID, IcarusAttack));
+            return index >= 0 && DestructionTargets.CanActivate(host, 1, IcarusAttack, false) ? index : -1;
+        }
+
+        private (byte[] Packet, string Label)? IcarusReply(Prompt prompt, DuelHost host, Random rng)
+        {
+            if (prompt.Player != 1)
+                return null;
+            if (host.TurnPlayer == 0 && host.Phase == (int)DuelPhase.End && IcarusActivationIndex(prompt, host) is var index && index >= 0)
+                return (BitConverter.GetBytes(index), "activate in our End Phase");
+            if (prompt.Data is not SelectCardData { Minimum: 2, Maximum: 2, SelectableCards: { } cards } pick ||
+                pick.SelectionHint is not ((int)DHint.DESTROY or (int)DHint.TARGET) ||
+                !SearchHost.Is(host.LastChosenCardCode(1), IcarusAttack))
+                return null;
+
+            var candidates = cards.Select((card, index) => (Card: card, Index: index))
+                .Where(c => c.Card.CurrentCoordinates.Controller == 1).ToList();
+            // The prompt shows the legal targets from the opponent's side. Cards hidden to them share a
+            // value by zone, so the identity of a set card cannot decide which of those targets they pick.
+            var targets = candidates.OrderByDescending(c => _evaluator.IcarusTargetLoss(c.Card))
+                .ThenBy(c => candidates.Count > 2 && (c.Card.Position & 0x5) == 0 ? rng.Next() : 0).Take(2).ToList();
+            return targets.Count == 2
+                ? (new byte[] { 2, (byte)targets[0].Index, (byte)targets[1].Index },
+                    string.Join(" and ", targets.Select(t =>
+                    {
+                        var at = t.Card.CurrentCoordinates;
+                        return $"{(at.Location == (byte)CardLocation.MonsterZone ? "M" : "S")}{at.Sequence + 1}";
+                    })))
+                : null;
+        }
+
+        private byte[] ProtectDestructionPick(DuelHost host, Prompt prompt, byte[] packet)
+        {
+            var allowed = prompt.Data switch
+            {
+                SelectCardData pick => DestructionPicks(host, prompt, pick.SelectableCards, pick.SelectionHint, pick.Minimum),
+                SelectUnselectCardData pick => DestructionPicks(host, prompt, pick.SelectableCards, pick.SelectionHint, Math.Min(1, pick.Minimum)),
+                _ => null
+            };
+            if (allowed == null || packet.Length < 2 || packet.Skip(1).All(i => allowed.Contains(i)))
+                return packet;
+            var targets = packet.Skip(1).Where(i => allowed.Contains(i)).Concat(allowed.Select(i => (byte)i))
+                .Distinct().Take(packet[0]).ToList();
+            targets.Insert(0, (byte)targets.Count);
+            return targets.ToArray();
+        }
+
         /// <summary>What playing a plan out in the engine showed: lines tried, lines where every step was on offer, lines that
         /// ended with their LP at 0 within our turn, and the first step that wasn't on offer (with its line count).</summary>
         internal sealed record LineCheck(int Lines, int Completed, int Lethal, string? Broke, int BrokeLines);
@@ -3658,7 +3726,10 @@ namespace BotTest.Game.AI.Search
                 case IdleCmdData idle:
                 {
                     var rules = MoveRules.ForMain(prompt, idle, ourTurn, host, setWindowChosen, positionWindowChosen, setPlanDone);
+                    var blockedRemoval = MctsPolicy.BlockedRemovalActivations(host, prompt.Player, idle.ActivableCards,
+                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion);
                     var choices = SearchActions.Idle(idle, ourTurn && UsedEffects == null ? _usedThisTurn : null, rules.Allowed)
+                        .Where(c => c.Response.Action != MainAction.Activate || !blockedRemoval.Contains(c.Response.Index))
                         .Where(c => !ourTurn || UsedEffects == null || c.Response.Action != MainAction.Activate || !(c.Key.Contains("@0.4.") || c.Key.Contains("@0.8.")) ||
                                     !long.TryParse(c.Key[(c.Key.LastIndexOf(':') + 1)..], out long desc) || !EffectUsed(SearchActions.KeyCardId(c.Key), desc))
                         .Where(c => c.Response.Action != MainAction.ShuffleHand)
@@ -3674,10 +3745,15 @@ namespace BotTest.Game.AI.Search
                         .Select(x => new Option(x.Choice.Key, x.Choice.Label, SearchActions.Packet(x.Choice.Response), x.Reason)).ToList();
                 }
                 case BattleCmdData battle:
+                {
+                    var blockedRemoval = MctsPolicy.BlockedRemovalActivations(host, prompt.Player, battle.ActivableCards,
+                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion);
                     return SearchActions.Battle(battle)
+                        .Where(c => c.Response.Action != BattleAction.Activate || !blockedRemoval.Contains(c.Response.Index))
                         .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, c, host) &&
                                     !MoveRules.WabokuStopsAttacks(prompt, c, host))
                         .Select(c => new Option(c.Key, c.Label, SearchActions.Packet(c.Response))).ToList();
+                }
                 // Card picks, single or several (Brionac's discards and targets). No "cancel" for an attack target:
                 // whether to attack is decided at the battle prompt.
                 case SelectCardData select when (select.SelectableCards?.Length ?? 0) is var n && n > 0 && n <= MaxTreePickCards:
@@ -3687,10 +3763,19 @@ namespace BotTest.Game.AI.Search
                             .Where(pick => pick.Indexes[0] == forced).ToList());
                     bool attackTarget = select.SelectionHint == (int)DHint.ATTACKTARGET;
                     var picks = Picks(SearchActions.CardPicks(select.SelectableCards!, attackTarget ? Math.Max(1, select.Minimum) : select.Minimum, select.Maximum,
-                        select.Cancelable && !attackTarget && prompt.Player != 0, rng, MaxPickOptions)).Select(ToMove).ToList();
+                        select.Cancelable && !attackTarget && prompt.Player != 0, rng, MaxPickOptions,
+                        DestructionPicks(host, prompt, select.SelectableCards, select.SelectionHint, select.Minimum))).Select(ToMove).ToList();
                     picks = SearchMoveRules.DiscardPicks(prompt, select.SelectionHint, select.SelectableCards!, picks, host);
                     picks = SearchMoveRules.FutureFusionPicks(prompt, select.SelectionHint, select.SelectableCards!, picks);
                     picks = MoveRules.EffectPicks(prompt, select, picks, host, ourTurn);
+                    if (prompt.Player != 0 && host != null && select.Minimum == 1 && select.Maximum == 1 &&
+                        select.SelectionHint is (int)DHint.DESTROY or (int)DHint.RTOHAND)
+                    {
+                        var useful = picks.Where(pick => pick.Packet is [1, var index] && index < select.SelectableCards!.Length &&
+                            MctsPolicy.IsUsefulRemovalTarget(host, prompt.Player, select.SelectionHint, select.SelectableCards[index])).ToList();
+                        if (useful.Count > 0)
+                            picks = useful;
+                    }
                     return picks.Select(ToOption).ToList();
                 }
                 case SelectTributeData tribute when (tribute.SelectableCards?.Length ?? 0) is var n && n > 0 && n <= MaxTreePickCards:
@@ -3699,7 +3784,8 @@ namespace BotTest.Game.AI.Search
                     // Our own cost pick can't be cancelled in a line: "cancel" only where it finishes a selection.
                 {
                     var picks = Picks(SearchActions.CardPicks(unselect.SelectableCards!, Math.Min(unselect.Minimum, 1), 1,
-                        unselect.Minimum == 0 || unselect.Cancelable && prompt.Player != 0)).Select(ToMove).ToList();
+                        unselect.Minimum == 0 || unselect.Cancelable && prompt.Player != 0,
+                        allowed: DestructionPicks(host, prompt, unselect.SelectableCards, unselect.SelectionHint, Math.Min(1, unselect.Minimum)))).Select(ToMove).ToList();
                     picks = SearchMoveRules.FutureFusionPicks(prompt, unselect.SelectionHint, unselect.SelectableCards!, picks);
                     return SearchMoveRules.DiscardPicks(prompt, unselect.SelectionHint, unselect.SelectableCards!, picks, host)
                         .Select(ToOption).ToList();
@@ -3758,7 +3844,8 @@ namespace BotTest.Game.AI.Search
                     var list = new List<MoveOption>();
                     if (!chain.Forced)
                         list.Add(new MoveOption("pass", "don't chain", BitConverter.GetBytes(-1)));
-                    for (int i = 0; i < cards.Length; i++)
+                    foreach (int i in MctsPolicy.ChainChoices(host, prompt.Player, cards, chain.Forced,
+                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion))
                     {
                         // A once-per-turn effect of ours already used this turn (the rebuilt card forgot): as at main decisions.
                         if (ourTurn && prompt.Player == 0 && !chain.Forced &&
@@ -3778,6 +3865,8 @@ namespace BotTest.Game.AI.Search
                 case SelectYesNoData { Description: 31 }:
                     return new List<Option> { new("yes", "yes", new byte[] { 1 }) };
                 case SelectEffectYnData effect:
+                    if (host != null && !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, false))
+                        return new List<Option> { new("no", "decline the effect", new byte[] { 0 }, "no opposing destruction target") };
                     if (MoveRules.EffectAnswer(prompt, effect, host) is { } forcedAnswer)
                         return new List<Option> { ToOption(forcedAnswer) };
                     return new List<Option> { new("yes", "yes", new byte[] { 1 }), new("no", "no", new byte[] { 0 }) };

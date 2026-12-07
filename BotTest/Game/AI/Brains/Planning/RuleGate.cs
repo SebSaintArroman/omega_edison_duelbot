@@ -24,11 +24,28 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Gate checks made, and answers it replaced (for the bench and the log).</summary>
         public static long RuleGateChecks, RuleGateReplaced, RuleGateUnchecked;
+        private int _destructionSource;
 
         public async Task<object?> GateAsync(BotState state, object data, object answer, CancellationToken ct = default)
         {
             if (IsSearchTwin || _trackedBot is not { } bot)
                 return null;
+            bool futureFusion = SearchMstOwnFutureFusion && _currentHeader.CurrentPhase == (int)DuelPhase.Draw;
+            var allowedDestroy = data switch
+            {
+                SelectCardData pick => DestructionTargets.Allowed(pick.SelectableCards, pick.SelectionHint, pick.Minimum, _destructionSource, futureFusion),
+                SelectUnselectCardData pick => DestructionTargets.Allowed(pick.SelectableCards, pick.SelectionHint, Math.Min(1, pick.Minimum), _destructionSource, futureFusion),
+                _ => null
+            };
+            if (allowedDestroy != null && answer is IList<byte> destroy && destroy.Any(i => !allowedDestroy.Contains(i)))
+            {
+                var safeTargets = destroy.Where(i => allowedDestroy.Contains(i)).Concat(allowedDestroy.Select(i => (byte)i))
+                    .Distinct().Take(destroy.Count).ToList();
+                DropPlan(bot, "its destruction target was on our side");
+                return safeTargets;
+            }
+            if (answer is true && data is SelectEffectYnData effect && !await HasLiveDestructionTargetsAsync(effect.EffectCard.ID, futureFusion))
+                return false;
             if (this is Bots.MasterDuel.Blackwing.BlackwingBotBrain && data is SelectCardData summon &&
                 Bots.MasterDuel.Blackwing.BlackwingBotBrain.ShuraVayuPick(summon) is int vayu && vayu >= 0)
             {
@@ -150,6 +167,17 @@ namespace BotTest.Game.AI.Brains
                 DropPlan(bot, "its step failed the rule gate");
             var replacementAnswer = answers.First(a => a.Key == replacement).Answer;
             return await ChainActivationAllowed(replacementAnswer) ? replacementAnswer : -1;
+        }
+
+        private async Task<bool> HasLiveDestructionTargetsAsync(int source, bool futureFusion)
+        {
+            if (!DestructionTargets.IsKnownEffect(source))
+                return true;
+            var field = await CurrentField.GetBotField();
+            static int Count(CardArray[]? zones) => zones?.Count(z => z.Cards is { Length: > 0 }) ?? 0;
+            return DestructionTargets.HasTargets(source, Count(field.EnemySide.MonsterZones), Count(field.EnemySide.SpellZones)) ||
+                futureFusion && SearchHost.Is(source, CardId.MysticalSpaceTyphoon) &&
+                (await CurrentField.GetCardsInSpellZone()).Any(s => s.IsFaceup() && s.IsCode(CardId.FutureFusion));
         }
 
         /// <summary>Two answer keys of the same card in the same kind of place: equal once the place's last index (a graveyard position) is

@@ -708,7 +708,8 @@ internal sealed record SideSummary(
     public bool NormalSummonAvailable { get; init; } = true;
 }
 
-internal sealed record SearchChainLink(int Player, int CardId, int[] TargetCardIds);
+internal readonly record struct ChainFieldTarget(int Controller, int Location, int Sequence);
+internal sealed record SearchChainLink(int Player, int CardId, int[] TargetCardIds, ChainFieldTarget[] FieldTargets);
 
 /// <summary>Where search time goes (Stopwatch ticks, summed over all threads). For the search-bench command.</summary>
 internal static class SearchTimings

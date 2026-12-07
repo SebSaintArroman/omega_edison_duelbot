@@ -29,7 +29,7 @@ namespace BotTest.Game.AI.Brains
             if (place != CardPlace.Grave)
                 return null;
             if (SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor))
-                return CountVayuPairs(ours, null) > 0 ? 1 : partial;
+                return CountVayuPairs(ours) > 0 ? 1 : partial;
             return SearchHost.Cards.Get(code) is { } card && (card.Type & 0x1) != 0 && RevivesItself.IsMatch(card.Text ?? "") ? partial : 0;
         }
     }

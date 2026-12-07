@@ -2,20 +2,13 @@ using OmegaBotWrapper.Struct;
 
 namespace BotTest.Game.AI.Brains
 {
-    /// <summary>One guess about a hidden card of theirs: the card it names, how likely a wrong guess was to name that card, and the
-    /// chance the guess was made from the real card.</summary>
-    public readonly record struct Hunch(int Id, double DecoyChance, double Strength);
-
     /// <summary>
-    /// The only place their real hidden cards are kept. Each card gets one hunch when it's first seen hidden: with the hunch strength it
-    /// names the real card, otherwise a believable wrong guess (a card dealt from the deck read). The hunch follows the card (hand to
-    /// field and back) and is never rolled again: rolling again would give the real card away. Rules and the search only ever get
-    /// hunches (OpponentDeckPredictor.SetHunches / HandHunches); the real ids leave this class only to the score file
-    /// (HiddenReads.csv, written after the chances were worked out).
+    /// Tracks hidden cards and rolls once per card to decide whether its identity is given to the bot.
+    /// The result follows the card between hand and field. Unrevealed identities are used only to score the reads.
     /// </summary>
     internal sealed class HiddenCards
     {
-        private sealed record Card(int RealId, Hunch Hunch);
+        private sealed record Card(int RealId, bool Revealed);
 
         private readonly Dictionary<(bool Monster, int Zone), Card> _sets = new();
         private readonly List<Card> _hand = new();
@@ -35,7 +28,7 @@ namespace BotTest.Game.AI.Brains
         /// Takes in their side as they see it. False (nothing taken in) when it isn't the same board as the bot's own view of them:
         /// other life points, hand size or occupied zones.
         /// </summary>
-        public bool Read(CardInfo real, CardInfo seen, string signature, OpponentDeckPredictor deck, Random rng, double setStrength, double handStrength)
+        public bool Read(CardInfo real, CardInfo seen, string signature, Random rng, double setStrength, double handStrength)
         {
             var realHand = (real.Hand ?? Array.Empty<int>()).Where(id => id > 0).Select(OpponentDeckPredictor.Normalize).ToList();
             if (real.LifePoints != seen.LifePoints || realHand.Count != (seen.Hand?.Length ?? 0))
@@ -81,8 +74,7 @@ namespace BotTest.Game.AI.Brains
                     return card;
                 }
                 double strength = monster == null ? handStrength : setStrength;
-                int named = strength > 0 && rng.NextDouble() < strength ? id : deck.DealGuess(rng, monster);
-                return new Card(id, new Hunch(named, named > 0 ? deck.DealChance(named, monster) : 0, strength));
+                return new Card(id, strength > 0 && rng.NextDouble() < strength);
             }
             foreach (var (zone, id) in sets)
                 if (!_sets.ContainsKey(zone))
@@ -94,17 +86,17 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>The hunch for each of their set cards, by zone.</summary>
-        public Dictionary<(bool Monster, int Zone), Hunch> SetHunches() =>
-            _sets.Where(kv => kv.Value.Hunch is { Id: > 0, Strength: > 0 }).ToDictionary(kv => kv.Key, kv => kv.Value.Hunch);
+        public Dictionary<(bool Monster, int Zone), int> SetHunches() =>
+            _sets.Where(kv => kv.Value.Revealed).ToDictionary(kv => kv.Key, kv => kv.Value.RealId);
 
         /// <summary>The hunches for their hand cards we don't know (<paramref name="known"/>: the ones revealed to us, one entry per copy).</summary>
-        public List<Hunch> HandHunches(IEnumerable<int> known)
+        public List<int> HandHunches(IEnumerable<int> known)
         {
             var unknown = new List<Card>(_hand);
             foreach (int id in known)
-                if (unknown.FindIndex(c => c.RealId == OpponentDeckPredictor.Normalize(id)) is >= 0 and var at)
+                if (unknown.FindIndex(c => c.RealId == OpponentDeckPredictor.Normalize(id) && c.Revealed) is >= 0 and var at)
                     unknown.RemoveAt(at);
-            return unknown.Where(c => c.Hunch is { Id: > 0, Strength: > 0 }).Select(c => c.Hunch).ToList();
+            return unknown.Where(c => c.Revealed).Select(c => c.RealId).ToList();
         }
 
         /// <summary>Scores chances already worked out against the real cards (a line per chance), into the score file only.</summary>

@@ -37,10 +37,26 @@ namespace BotTest.Game.AI.Brains
             public ReplayStep? Answer { get; set; }
             public IReadOnlyList<string>? ChainOptions { get; set; }
             /// <summary>At a chain window on their link: their card whose chain targets were reported, and its graveyard targets (codes).</summary>
-            public int ChainCard { get; init; }
+            public int ChainCard { get; set; }
             public IReadOnlyList<int>? ChainTargets { get; init; }
+            public IReadOnlyList<ChainFieldTarget>? ChainFieldTargets { get; set; }
 
-            public ReplayCheckpoint ToReplay() => new(State, Phase, View, Answer, ChainOptions, ChainCard, ChainTargets);
+            public ReplayCheckpoint ToReplay() => new(State, Phase, View, Answer, ChainOptions, ChainCard, ChainTargets, ChainFieldTargets);
+        }
+
+        private void RecordThreatenedSetAtChain(BotStateHeader header, int source, CardCoordinate target)
+        {
+            if (header.LastChainPlayer == 0 || source <= 0 || _turnStart?.Turn != header.CurrentTurn ||
+                _checkpoints.LastOrDefault() is not { State: BotState.SelectChain, Answer: null } checkpoint ||
+                checkpoint.Phase != header.CurrentPhase || checkpoint.ChainCard > 0 &&
+                !SearchHost.Is(checkpoint.ChainCard, source))
+                return;
+            var known = new ChainFieldTarget(0, target.Location, target.Sequence);
+            if (checkpoint.ChainFieldTargets?.Contains(known) == true)
+                return;
+            checkpoint.ChainCard = source;
+            checkpoint.ChainFieldTargets = (checkpoint.ChainFieldTargets ?? Array.Empty<ChainFieldTarget>())
+                .Where(at => (at.Location, at.Sequence) != (known.Location, known.Sequence)).Append(known).ToArray();
         }
 
         private TurnStartSnapshot? _turnStart;
@@ -334,27 +350,25 @@ namespace BotTest.Game.AI.Brains
                 try { await NoteTheirMonsterEffectAsync(view, header.CurrentTurn); }
                 catch { /* best effort */ }
             ObserveEffects(bot, view, header.CurrentTurn, state);
-            var (chainCard, chainTargets) = (0, (IReadOnlyList<int>?)null);
+            var (chainCard, chainTargets, fieldTargets) = (0, (IReadOnlyList<int>?)null, (IReadOnlyList<ChainFieldTarget>?)null);
             try
             {
                 if (state == BotState.SelectChain && header.LastChainPlayer == 1)
-                    (chainCard, chainTargets) = await TheirChainLinkAsync(view, bot);
+                    (chainCard, chainTargets, fieldTargets) = await TheirChainLinkAsync(view, bot);
             }
             catch { /* best effort: the checkpoint matches on the board alone */ }
             _checkpoints.Add(new TurnCheckpoint { State = state, Phase = header.CurrentPhase, View = view, Generation = generation,
-                ChainCard = chainCard, ChainTargets = chainTargets });
+                ChainCard = chainCard, ChainTargets = chainTargets, ChainFieldTargets = fieldTargets });
             (_lastSeenOwnHand, _lastSeenTheirHand) = (view.OwnHand.ToList(), view.EnemyHandCount);
         }
 
         /// <summary>
-        /// Their chain link at this window, when the server reported its targets: the card of theirs
-        /// whose chain targets include a card in their graveyard, and those cards (codes). The replay reaches the
-        /// window only with that card on the chain (TurnReplay.SameChainLink). (0, null): none.
+        /// Their link with reported targets. Field targets use side and zone so duplicate cards and unidentified sets are distinct.
         /// </summary>
-        private async Task<(int Card, IReadOnlyList<int>? Targets)> TheirChainLinkAsync(SearchView view, DuelBotWrapper bot)
+        private async Task<(int Card, IReadOnlyList<int>? Targets, IReadOnlyList<ChainFieldTarget>? FieldTargets)> TheirChainLinkAsync(SearchView view, DuelBotWrapper bot)
         {
             var grave = view.EnemyGrave;
-            var theirs = (await GetEnemyMonsterCardsAsync()).Concat(await GetEnemySpellCardsAsync()).Where(card => card.ID > 0);
+            var theirs = (await GetEnemyMonsterCardsAsync()).Concat(await GetEnemySpellCardsAsync()).Where(card => card.ID > 0).ToList();
             foreach (var card in theirs)
             {
                 var targets = (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>())
@@ -362,8 +376,29 @@ namespace BotTest.Game.AI.Brains
                     .Where(t => t.Location == (byte)CardLocation.Grave && t.Sequence < grave.Count &&
                                 !(t.Controller == 0 && t.Sequence < view.OwnGrave.Count))
                     .Select(t => grave[t.Sequence]).Where(code => code > 0).ToList();
-                if (targets.Count > 0)
-                    return (card.ID, targets);
+                var field = FieldTargets(card.CurrentChainTargets);
+                if (targets.Count > 0 || field.Length > 0)
+                    return (card.ID, targets, field);
+            }
+            // A live field read can report the targeting link on the threatened card instead of on the link itself.
+            var ours = (await GetBotMonsterCardsAsync()).Concat(await CurrentField.GetCardsInSpellZone()).ToList();
+            var targeted = theirs.Select(card => (Card: card, Targets: ours.Where(own =>
+                (own.ChainOnlyOwnTargets ?? Array.Empty<CardCoordinate>()).Any(by => by.Controller == 1 &&
+                    by.Location == card.CurrentCoordinates.Location && by.Sequence == card.CurrentCoordinates.Sequence))
+                .Select(own => own.CurrentCoordinates).ToArray())).Where(link => link.Targets.Length > 0).ToList();
+            if (targeted.Count == 1)
+                return (targeted[0].Card.ID, null, FieldTargets(targeted[0].Targets));
+
+            // Omega can also expose the targets through the active card's public target list.
+            if (theirs.Any(card => card.TargetCards is { Length: > 0 }))
+            {
+                var active = (await ActivatedNowAsync()).Cards;
+                if (active.Count == 1)
+                {
+                    var field = FieldTargets(active[0].TargetCards);
+                    if (field.Length > 0)
+                        return (active[0].ID, null, field);
+                }
             }
             // Nothing on their card: the graveyard cards' own "targeted by" lists, with the card they just
             // activated as the link.
@@ -371,9 +406,21 @@ namespace BotTest.Game.AI.Brains
             {
                 var (activated, _) = await ActivatedNowAsync();
                 if (activated.FirstOrDefault(card => card.ID > 0) is { ID: > 0 } link)
-                    return (link.ID, marked.Where(i => i < grave.Count).Select(i => grave[i]).Where(code => code > 0).ToList());
+                    return (link.ID, marked.Where(i => i < grave.Count).Select(i => grave[i]).Where(code => code > 0).ToList(), null);
             }
-            return (0, null);
+            return (0, null, null);
+
+            ChainFieldTarget[] FieldTargets(CardCoordinate[]? coordinates)
+            {
+                bool Occupied(int controller, CardCoordinate t) => (t.Location == (byte)CardLocation.MonsterZone
+                    ? controller == 0 ? view.OwnMonsters : view.EnemyMonsters
+                    : controller == 0 ? view.OwnSpells : view.EnemySpells).Any(c => c.Sequence == t.Sequence);
+                return (coordinates ?? Array.Empty<CardCoordinate>())
+                    .Where(t => t.Controller < 2 && t.Location is (byte)CardLocation.MonsterZone or (byte)CardLocation.SpellZone)
+                    .Where(t => Occupied(t.Controller, t) || Occupied(1 - t.Controller, t))
+                    .Select(t => new ChainFieldTarget(Occupied(t.Controller, t) ? t.Controller : 1 - t.Controller, t.Location, t.Sequence))
+                    .Distinct().ToArray();
+            }
         }
 
         private async Task<(int Threats, int Answers)> AssessStrategicStateAsync(DuelBotWrapper bot, bool canSetPrison = false)
@@ -767,7 +814,7 @@ namespace BotTest.Game.AI.Brains
                 var best = outcome == null ? null : BestByScore(outcome, list[0], list.ToHashSet());
                 if (best == null)
                     return null;
-                bot.LogNote($"search: {best.Key} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines, from the turn's start)");
+                bot.LogNote($"search: {best.Key} (score {BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)} over {best.Visits} lines, from the turn's start)");
                 if (state == BotState.SelectPosition && outcome != null)
                     LogBreakdowns(bot, outcome, best.Key, list.ToHashSet());
                 return best.Key;
@@ -811,7 +858,7 @@ namespace BotTest.Game.AI.Brains
             if (best == null || best.Key == "cancel")
                 return null;
             var pick = picks.First(p => p.Key == best.Key);
-            bot.LogNote($"search: pick search from the turn's start chose {pick.Label} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines); score breakdown below");
+            bot.LogNote($"search: pick search from the turn's start chose {pick.Label} (score {BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)} over {best.Visits} lines); score breakdown below");
             LogBreakdowns(bot, outcome!, best.Key, options.ToHashSet());
             return pick.Indexes.Select(i => (byte)i).ToList();
         }
@@ -856,7 +903,8 @@ namespace BotTest.Game.AI.Brains
             MctsTree tree;
             MctsNode root;
             // The tree's board keys do not distinguish attack-response windows on the same field.
-            if (now.AttackInProgress == null && _turnStartTree is { } kept && kept.Turn == start.Turn &&
+            if (now.AttackInProgress == null && checkpoints[^1].ChainFieldTargets is not { Count: > 0 } &&
+                _turnStartTree is { } kept && kept.Turn == start.Turn &&
                 kept.Dealt == dealt && kept.Tree.Find(rootKey) is { } known)
             {
                 (tree, root) = (kept.Tree, known);

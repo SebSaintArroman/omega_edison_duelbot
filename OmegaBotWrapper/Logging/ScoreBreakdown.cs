@@ -31,6 +31,8 @@ namespace OmegaBotWrapper.Logging
         public bool Played { get; private init; }
         public string Divergence { get; private init; } = "";
         public string Basis { get; private init; } = "";
+        public bool UsesRawScores { get; private init; }
+        public double? TerminalLossScore { get; private init; }
         public List<(string Name, double Value)> Parts { get; } = new();
         public List<Step> Line { get; } = new();
 
@@ -114,6 +116,8 @@ namespace OmegaBotWrapper.Logging
                 Interval = fields.Length > 7 ? Num(fields[7]) : 0,
                 Divergence = fields.Length > 9 ? fields[9] : "",
                 Basis = fields.Length > 10 ? fields[10] : "",
+                UsesRawScores = fields.Length > 11 && fields[11] == "raw",
+                TerminalLossScore = fields.Length > 12 ? Num(fields[12]) : null,
             };
             foreach (var row in fields[5].Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
@@ -133,19 +137,21 @@ namespace OmegaBotWrapper.Logging
 
         private static string Signed(double v) => v.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
         private static string Plain(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+        private string ScoreText(double value) => UsesRawScores ? value.ToString("R", CultureInfo.InvariantCulture) : Signed(value);
+        private string IntervalText(double value) => UsesRawScores ? value.ToString("R", CultureInfo.InvariantCulture) : Plain(value);
 
         private string MoveTitle => Divergence.Length == 0 ? Move : $"{Move}, continuation via {Divergence}";
 
         /// <summary>A one-line summary: the move, its score with its interval, the net of its parts, its line.</summary>
         public string ToShortText(string first) =>
-            $"{first}{(Played ? "played" : "alternative")}: {MoveTitle} (score {Signed(Score)} ±{Plain(Interval)}, net {Signed(Net)}, {Lines} line(s))" +
+            $"{first}{(Played ? "played" : "alternative")}: {MoveTitle} ({(UsesRawScores ? "raw score" : "score")} {ScoreText(Score)} ±{IntervalText(Interval)}, net {Signed(Net)}{(UsesRawScores ? " cu" : "")}, {Lines} line(s))" +
             (Line.Count > 1 ? $"; line: {string.Join(" -> ", Line.Select(s => s.Label))}" : "") + Environment.NewLine;
 
         /// <summary>The breakdown as an aligned text table and its line: a heading line (after <paramref name="first"/>), then rows indented by <paramref name="indent"/>.</summary>
         public string ToText(string first, string indent)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"{first}score breakdown, {(Played ? "played" : "alternative")}: {MoveTitle} (score {Signed(Score)} ±{Plain(Interval)} at 95%; " +
+            sb.AppendLine($"{first}score breakdown, {(Played ? "played" : "alternative")}: {MoveTitle} ({(UsesRawScores ? "raw score" : "score")} {ScoreText(Score)} ±{IntervalText(Interval)} at 95%; " +
                           $"parts averaged over {Lines} line(s), card units against the tree's starting position)");
             if (Basis.Length > 0)
                 sb.AppendLine(indent + (Basis == "shared"
@@ -180,14 +186,14 @@ namespace OmegaBotWrapper.Logging
             var neutral = TopLevel.Where(p => p.Value == 0).ToList();
             if (neutral.Count > 0)
                 Section("No net contribution", neutral);
-            sb.AppendLine($"{indent}{"Net contribution".PadRight(width + 2)}{Signed(Net),8}");
+            sb.AppendLine($"{indent}{(UsesRawScores ? "Net contribution (card units)" : "Net contribution").PadRight(width + 2)}{Signed(Net),8}");
             if (LossRate > 0 || Lethal > 0)
-                sb.AppendLine($"{indent}({LossRate:P0} of its lines lost outright, scored 0" +
+                sb.AppendLine($"{indent}({LossRate:P0} of its lines lost outright, scored {ScoreText(TerminalLossScore ?? 0)}" +
                               (Lethal > 0 ? $"; lethal risk from the board left {Lethal:P0} on average, which scales a line's score down" : "") + ")");
             if (Line.Count > 0)
             {
                 string title = Basis.Length == 0 ? "Best line" : "Scored continuation";
-                sb.AppendLine($"{indent}{title} (score ±95% interval and lines per step):");
+                sb.AppendLine($"{indent}{title} ({(UsesRawScores ? "raw score" : "score")} ±95% interval and lines per step):");
                 int labelWidth = Math.Min(60, Line.Max(s => s.Label.Length)) + 2;
                 for (int i = 0; i < Line.Count; i++)
                 {
@@ -195,7 +201,7 @@ namespace OmegaBotWrapper.Logging
                     string who = (s.Ours ? "us" : "them") + (s.TheirTurn ? ", their turn" : "");
                     sb.AppendLine(s.Rollout
                         ? $"{indent}  {i + 1,2}. {s.Label.PadRight(labelWidth)}{"",7}  {"",-6} {"",6}        ({who}; past the tree: the brain's play in its line, no score)"
-                        : $"{indent}  {i + 1,2}. {s.Label.PadRight(labelWidth)}{Signed(s.Score),7} ±{Plain(s.Interval),-6} {s.Lines,6} lines  ({who})");
+                        : $"{indent}  {i + 1,2}. {s.Label.PadRight(labelWidth)}{ScoreText(s.Score),7} ±{IntervalText(s.Interval),-6} {s.Lines,6} lines  ({who})");
                 }
             }
             return sb.ToString();

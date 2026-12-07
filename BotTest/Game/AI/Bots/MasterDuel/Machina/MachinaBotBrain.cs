@@ -33,7 +33,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
 
         [Tunable("The search's value for Jinzo in our graveyard (Machina Jinzo list: Jinzo - Returner revives it), card units.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> GraveJinzoValue = new(0.4);
-        [Tunable("The search's setup value for Machina Force with 8+ Levels of Machine fodder ready.", Group = TableGroups.CardEvaluation)]
+        [Tunable("The search's next-turn value for keeping Machina Force when it enables a Fortress summon from hand or graveyard.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> ForceReadySetupValue = new(1.0);
         [Tunable("Machina Fortress (or Machina Force with a Fortress to revive) in hand, in rough card points.", Group = TableGroups.CardEvaluation)]
         public static readonly Tuned<double> FortressHandValue = new(3.5);
@@ -195,10 +195,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         // Recorded in duel results to identify the strategy version.
         public override int BrainVersion => 14;
 
-        /// <summary>
-        /// Play search setup: Machina Fortress in hand with other Machines to discard for it (8+ Levels in all) comes out
-        /// next turn.
-        /// </summary>
         // The MCTS's card values for this deck: a Fortress in the graveyard comes back (discarding, or Force), and
         // in the Jinzo list a Jinzo in the graveyard is what Jinzo - Returner revives.
         internal override double SearchCardBonus(int code, BotTest.Game.AI.Brains.CardPlace place) =>
@@ -206,14 +202,16 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
             : Variant == MachinaVariant.Jinzo && Search.SearchHost.Is(code, CardId.Jinzo) ? GraveJinzoValue
             : 0;
 
-        internal override double SearchSetupValue(DuelSim.Engine.SideSummary own)
+        internal override double SearchNextTurnValue(DuelSim.Engine.SideSummary own, IReadOnlyCollection<int> activatedThisTurn)
         {
-            if (!own.HandCodes.Any(code => Search.SearchHost.Is(code, CardId.MachinaFortress)))
+            if (own.Monsters.Count >= 5 || !own.HandCodes.Any(code => Search.SearchHost.Is(code, CardId.MachinaForce)) ||
+                !own.HandCodes.Concat(own.GraveCodes).Any(code => Search.SearchHost.Is(code, CardId.MachinaFortress)))
                 return 0;
-            int fodderLevels = own.HandCodes.Where(code => !Search.SearchHost.Is(code, CardId.MachinaFortress) &&
-                                                           (Search.SearchHost.Type(code) & 0x1) != 0 && (Search.SearchHost.Race(code) & 0x20) != 0)
-                .Sum(code => Search.SearchHost.Cards.Get(code)?.Level ?? 0);
-            return fodderLevels >= 8 ? ForceReadySetupValue : 0;
+            // Fortress can discard itself from hand. Count it when testing whether Force adds a summon.
+            int otherLevels = own.HandCodes.Where(code => !Search.SearchHost.Is(code, CardId.MachinaForce))
+                .Sum(code => Search.SearchHost.Cards.Get(code) is { } card && (card.Type & 0x1) != 0 && (card.Race & 0x20) != 0
+                    ? card.Level : 0);
+            return otherLevels < 8 ? ForceReadySetupValue : 0;
         }
 
         protected override bool HandlesStapleChains => true;
@@ -528,10 +526,8 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 return null;
             }
 
-            // Gearframe first when the Normal Summon is free: it searches another Fortress (or Force), which the
-            // Fortress can then discard, instead of Gearframe itself being discarded. Fortress still comes this
-            // turn, after it. Registers a hold, so a search line summoning Fortress first pays for it.
-            if (!NormalSummonUsed(context.Header) && TryGetSummonable(state, CardId.MachinaGearframe, out _) && Rule(MachinaRules.GearframeBeforeFortress))
+            // Gearframe searches another Fortress (or Force) to use as discard fodder.
+            if (GearframeGoesFirst(context, state))
             {
                 Note(context, "Machina Fortress waits: Normal Summon Gearframe first (it searches; then Fortress discards the search)");
                 Hold(CardId.MachinaFortress, MainAction.SpSummon, MachinaRules.GearframeBeforeFortress);
@@ -1574,12 +1570,21 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         private async Task<bool> ReturnerLeftInDeckAsync(DuelBotWrapper bot) =>
             (await OwnDeckLeftAsync(bot)).Any(id => Search.SearchHost.Is(id, CardId.JinzoReturner));
 
-        /// <summary>The search's lines: Future Fusion is never activated with no Jinzo - Returner left in the
-        /// deck.</summary>
+        private bool GearframeGoesFirst(DecisionContext<IdleCmdData> context, IdleCmdData state) =>
+            !NormalSummonUsed(context.Header) && TryGetSummonable(state, CardId.MachinaGearframe, out _) &&
+            Rule(MachinaRules.GearframeBeforeFortress);
+
         protected override async Task<bool> DeckIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move)
         {
+            var state = context.StateData;
+            if (move.Action == MainAction.SpSummon &&
+                (state.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).Any(card =>
+                    card.IsCode(CardId.MachinaFortress) && card.ActionIndex is { Length: > (int)MainAction.SpSummon } indexes &&
+                    indexes[(int)MainAction.SpSummon] == move.Index) && GearframeGoesFirst(context, state))
+                return false;
+
             if (move.Action != MainAction.Activate ||
-                !(context.StateData.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(CardId.FutureFusion) &&
+                !(state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(CardId.FutureFusion) &&
                     (card.ActionActivateIndex ?? Array.Empty<ActivationCardIndex>()).Any(activation => activation.ActionIndex == move.Index)))
                 return true;
             return await ReturnerLeftInDeckAsync(context.Bot);

@@ -719,7 +719,7 @@ namespace BotTest.Game.AI.Brains
             var cards = chain.SelectableCards ?? Array.Empty<DynamicCard>();
             var ourSide = host?.Summary(0);
             var enemySide = host?.Summary(1);
-            var activeLink = host?.CurrentSearchChain(0) ?? new SearchChainLink(-1, 0, Array.Empty<int>());
+            var activeLink = host?.CurrentSearchChain(0) ?? new SearchChainLink(-1, 0, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
             // A D.D. Crow of ours already in this chain answers their graveyard target: the target still reads as
             // targeted until the chain resolves, but it isn't a reason for a second Crow.
             bool ourCrowInChain = host?.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, DDCrow)) == true;

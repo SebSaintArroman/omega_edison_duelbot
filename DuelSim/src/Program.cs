@@ -447,7 +447,8 @@ public static class Program
                     FocusRoots: args.Contains("--focus") ? Option2(args, "--focus", "").Split(',') : null,
                     FocusLines: int.Parse(Option2(args, "--focus-lines", "200")),
                     // --explore X: how much the search tries less-visited answers.
-                    Exploration: double.Parse(Option2(args, "--explore", "0.5"), System.Globalization.CultureInfo.InvariantCulture));
+                    Exploration: double.Parse(Option2(args, "--explore", new BotTest.Game.AI.Search.SearchSettings().Exploration
+                        .ToString(System.Globalization.CultureInfo.InvariantCulture)), System.Globalization.CultureInfo.InvariantCulture));
                 // The deck brain's own goals and card values, as in a real search.
                 var benchDef = MatchRunner.FindDeck("MasterDuel", benchDeck);
                 var deckBrain = Tuning.BrainParams.FindBrain(benchDef.Factory()) as DeckBotBrain;
@@ -538,9 +539,9 @@ public static class Program
                 {
                     var plan = outcome.Plans?.GetValueOrDefault(stat.Key);
                     console.WriteLine($"  [{stat.Key}]");
-                    console.WriteLine($"  {stat.Label,-50} score {BoardEvaluator.CuPm(stat.Mean, stat.StdErr)} card units  ({stat.Visits} lines" +
-                                      (double.IsNaN(stat.Average) ? "" : $", lines average {BoardEvaluator.Cu(stat.Average)}") +
-                                      (double.IsNaN(stat.Unexplored) ? "" : $", best unexplored follow-up {BoardEvaluator.Cu(stat.Unexplored)}") + ")" +
+                    console.WriteLine($"  {stat.Label,-50} score {BoardEvaluator.RawScoreWithError(stat.Mean, stat.StdErr)}  ({stat.Visits} lines" +
+                                      (double.IsNaN(stat.Average) ? "" : $", lines average {BoardEvaluator.RawScore(stat.Average)}") +
+                                      (double.IsNaN(stat.Unexplored) ? "" : $", best unexplored follow-up {BoardEvaluator.RawScore(stat.Unexplored)}") + ")" +
                                       (plan is { Count: > 0 } ? $"  then: {string.Join(" -> ", plan.Select(p => p.Label))}" : "") +
                                       outcome.OfferNote(stat.Key));
                 }
@@ -565,8 +566,8 @@ public static class Program
                         {
                             double share = child.Available / (double)Math.Max(1, node.Visits - child.ParentVisitsAtCreation);
                             string who = node.ChildPlayer == 0 ? "us" : node.ChildPlayer == 1 ? "them" : "?";
-                            console.WriteLine($"{new string(' ', depth * 2)}- [{who}] {label}  n={child.Visits}  avg {BoardEvaluator.Cu(child.Mean)}  " +
-                                              $"score {BoardEvaluator.Cu(child.LineValue())}  on offer {share:0.00}");
+                            console.WriteLine($"{new string(' ', depth * 2)}- [{who}] {label}  n={child.Visits}  avg {BoardEvaluator.RawScore(child.Mean)}  " +
+                                              $"score {BoardEvaluator.RawScore(child.LineValue())}  on offer {share:0.00}");
                             Dump(child, depth + 1);
                         }
                     }

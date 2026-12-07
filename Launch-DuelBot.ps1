@@ -131,12 +131,12 @@ try {
     if ($newer) { Log "changed since the last build: $($newer.FullName) ($($newer.LastWriteTime))" }
     if ($Build -or $newer -or -not (Test-Path $exe)) {
         Log 'building (dotnet build -c Release)'
-        $build = Start-Process -FilePath 'dotnet' -ArgumentList @('build', "`"$project`"", '-c', 'Release') -WorkingDirectory $project `
+        $buildProcess = Start-Process -FilePath 'dotnet' -ArgumentList @('build', "`"$project`"", '-c', 'Release') -WorkingDirectory $project `
             -WindowStyle Hidden -RedirectStandardOutput $buildLog -PassThru
         # Not -Wait: that also waits for the compiler's helper processes, which stay open for minutes.
-        $null = $build.Handle   # without this, ExitCode is empty
-        $build.WaitForExit()
-        if ($build.ExitCode -ne 0) { Fail "The build failed. See $buildLog." }
+        $null = $buildProcess.Handle   # without this, ExitCode is empty
+        $buildProcess.WaitForExit()
+        if ($buildProcess.ExitCode -ne 0) { Fail "The build failed. See $buildLog." }
         # Marks the build as done even when it left BotTest.dll as it was.
         Set-Content (Join-Path (Split-Path $exe) 'launcher-build.stamp') 'built by Launch-DuelBot.ps1' -Encoding ascii
         Log 'build done'

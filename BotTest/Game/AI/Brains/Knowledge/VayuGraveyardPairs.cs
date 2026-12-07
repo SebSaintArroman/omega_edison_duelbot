@@ -15,38 +15,35 @@ namespace BotTest.Game.AI.Brains
     {
         private readonly record struct CardBits(string Name, int Type, int Level, int Attack);
 
-        internal Func<DuelSim.Engine.SideSummary, Action<int>?, int>? SearchGraveSetup =>
+        internal Func<DuelSim.Engine.SideSummary, int>? SearchGraveSetup =>
             VayuPartnerIds.Length > 0 ? CountVayuPairs : null;
 
-        /// <summary>Count live pairs and optionally report the two cards reserved for each pair.</summary>
-        private static int CountVayuPairs(DuelSim.Engine.SideSummary own, Action<int>? reserveCard)
+        /// <summary>Count live pairs with a compatible Synchro still in the Extra Deck.</summary>
+        private static int CountVayuPairs(DuelSim.Engine.SideSummary own)
         {
             if (!Search.SearchHost.Available)
                 return default;
             static CardBits? Card(int code) => Search.SearchHost.Cards.Get(code) is { } r ? new CardBits(r.Name ?? "", r.Type, r.Level, r.Attack) : null;
-            var vayus = own.GraveCodes.Where(code => Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor)).ToList();
-            if (vayus.Count == 0)
+            int vayus = own.GraveCodes.Count(code => Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor));
+            if (vayus == 0)
                 return default;
             var partners = own.GraveCodes.Where(code => !Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor))
-                .Select(code => (Code: code, Card: Card(code)))
-                .Where(c => c.Card is { } p && p.Name.StartsWith("Blackwing ", StringComparison.Ordinal) && (p.Type & 0x1) != 0 && (p.Type & 0x1000) == 0)
-                .ToList();
+                .Select(Card).Where(c => c is { } p && p.Name.StartsWith("Blackwing ", StringComparison.Ordinal) &&
+                    (p.Type & 0x1) != 0 && (p.Type & 0x1000) == 0).Select(c => c!.Value).ToList();
             var synchros = own.ExtraCodes.Select(Card).Where(c => c is { } s && s.Name.StartsWith("Blackwing ", StringComparison.Ordinal) && (s.Type & 0x2000) != 0)
                 .Select(c => c!.Value).ToList();
             int pairs = 0;
-            foreach (int vayu in vayus)
+            while (pairs < vayus)
             {
                 // The best synchro any remaining partner makes with this Vayu (Level 1 + the partner's Level).
                 var best = partners
-                    .SelectMany(partner => synchros.Where(s => s.Level == 1 + partner.Card!.Value.Level).Select(s => (Partner: partner, Synchro: s)))
+                    .SelectMany(partner => synchros.Where(s => s.Level == 1 + partner.Level).Select(s => (Partner: partner, Synchro: s)))
                     .OrderByDescending(x => x.Synchro.Attack).FirstOrDefault();
                 if (best.Synchro.Name == null)
                     break;
                 partners.Remove(best.Partner);
                 synchros.Remove(best.Synchro);
                 pairs++;
-                reserveCard?.Invoke(vayu);
-                reserveCard?.Invoke(best.Partner.Code);
             }
             return pairs;
         }

@@ -194,6 +194,9 @@ namespace BotTest.Game.AI.Brains
             {
                 if (await SharedIdleMoveAllowedAsync(context, brainChoice))
                     chosen = brainChoice;
+                else if (chosen.Action is MainAction.SetSpell or MainAction.SetMonster && context.StateData.CanBattlePhase &&
+                         await SetsWaitForMainPhase2Async(context))
+                    chosen = MainAction.ToBattlePhase;
                 else if (context.StateData.CanEndPhase)
                     chosen = MainAction.ToEndPhase;
                 else if (context.StateData.CanBattlePhase)
@@ -335,11 +338,16 @@ namespace BotTest.Game.AI.Brains
                 return ResponseFor(searchBrainKey);
             int turn = context.Header.CurrentTurn;
             var phase = (DuelPhase)context.Header.CurrentPhase;
+            string? firstDefensiveSet = searchBrainKey == SearchActions.SetWindowKey &&
+                spellSets.FirstOrDefault(c => c.Response.Action == brainChoice.Action && c.Response.Index == brainChoice.Index) is { } brainSet &&
+                IsDefensiveTrap(SearchActions.KeyCardId(brainSet.Key)) &&
+                !(await CurrentField.GetCardsInSpellZone()).Any(card => !card.IsFaceup() && IsDefensiveTrap(card.ID))
+                    ? brainSet.Key : null;
             var outcome = await SearchUntilSureAsync(context.Bot, BotState.SelectIdleCmd, searchBrainKey, all.Select(c => c.Key).ToList(), keys, summonUsed,
-                battleDone: phase == DuelPhase.Main2, inBattle: false, ct);
+                battleDone: phase == DuelPhase.Main2, inBattle: false, ct, firstDefensiveSet);
             if (outcome == null)
                 return searchBrainKey == SearchActions.SetWindowKey ? (brainKey != null ? brainChoice : spellSets[0].Response) : ResponseFor(searchBrainKey);
-            var better = Better(context.Bot, outcome, searchBrainKey, keys, "main", turn);
+            var better = Better(context.Bot, outcome, searchBrainKey, keys, "main", turn, firstDefensiveSet);
             string chosenKey = better?.Key ?? searchBrainKey;
             if (chosenKey == SearchActions.SetWindowKey)
                 return StartSetPlan(context.Bot, context.Header, outcome, spellSets, brainChoice, overriding: better != null);
@@ -347,6 +355,10 @@ namespace BotTest.Game.AI.Brains
             CommitLineIfOverriding(context.Bot, outcome, chosenKey, turn, overriding: better != null);
             return ResponseFor(chosenKey);
         }
+
+        private static bool IsDefensiveTrap(int code) => SearchHost.Cards.Get(code) is { } card &&
+            (card.Type & (int)CardType.Trap) != 0 &&
+            (CardValues.Protection(card.Type, card.Text) > 0 || (CardValues.Removal(card.Type, card.Text) & Removes.Monster) != 0);
 
         // ------------------------------------------------------------------ the set window
 
@@ -682,14 +694,14 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>The search, then more of it while it's unsure (see Unsure).</summary>
         private async Task<SearchOutcome?> SearchUntilSureAsync(DuelBotWrapper bot, BotState rootState, string brainKey, IReadOnlyList<string> offered,
-            IReadOnlySet<string> legal, bool summonUsed, bool battleDone, bool inBattle, CancellationToken ct)
+            IReadOnlySet<string> legal, bool summonUsed, bool battleDone, bool inBattle, CancellationToken ct, string? firstDefensiveSet = null)
         {
             return await ThinkUntilSureAsync(bot, async budget =>
             {
                 _extraBudgetMs = budget;
                 try { return await SearchAsync(bot, rootState, brainKey, offered, summonUsed, battleDone, inBattle, ct); }
                 finally { _extraBudgetMs = null; }
-            }, brainKey, legal, rootState);
+            }, brainKey, legal, rootState, firstDefensiveSet);
         }
 
         // The decision being searched (its key, turn, tree and node): its extra runs continue it.
@@ -756,7 +768,7 @@ namespace BotTest.Game.AI.Brains
         /// ProgressNoteMs.
         /// </summary>
         private async Task<SearchOutcome?> ThinkUntilSureAsync(DuelBotWrapper bot, Func<int?, Task<SearchOutcome?>> run, string brainKey,
-            IReadOnlySet<string> legal, BotState rootState)
+            IReadOnlySet<string> legal, BotState rootState, string? firstDefensiveSet = null)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // The time limit: the table's, or the AI Room's when lower. The least thinking time never exceeds it.
@@ -824,8 +836,8 @@ namespace BotTest.Game.AI.Brains
                     bot.LogNote($"search: !!! TIME LIMIT ({maxMs / 1000} s) - deciding on what it has, NOT sure !!! {outcome.TreeVisits} lines in the tree; " +
                                 $"needed {need} lines on the best move and on the brain's, and {ScreenLines} on every move");
                     foreach (var s in outcome.Root.Where(s => legal.Contains(s.Key)).OrderByDescending(s => s.Mean))
-                        bot.LogNote($"search: !!! {s.Label}: score {BoardEvaluator.CuPm(s.Mean, s.StdErr)} over {s.Visits} lines" +
-                                    (double.IsNaN(s.Average) ? "" : $" (lines average {BoardEvaluator.CuPm(s.Average, s.StdErr)})") +
+                        bot.LogNote($"search: !!! {s.Label}: score {BoardEvaluator.RawScoreWithError(s.Mean, s.StdErr)} over {s.Visits} lines" +
+                                    (double.IsNaN(s.Average) ? "" : $" (lines average {BoardEvaluator.RawScoreWithError(s.Average, s.StdErr)})") +
                                     (s.Key == brainKey ? " [the brain's move]" : "") + (s.Visits < ScreenLines ? " [never got a fair look]" : "") +
                                     outcome.OfferNote(s.Key));
                     decidedBy = "time limit";
@@ -839,7 +851,7 @@ namespace BotTest.Game.AI.Brains
                     .OrderByDescending(s => s.Mean).FirstOrDefault();
                 double tieMargin = runnerUp == null ? 0 : 2 * Math.Sqrt(top.StdErr * top.StdErr + runnerUp.StdErr * runnerUp.StdErr);
                 bool clearlyAhead = runnerUp == null || top.Mean - runnerUp.Mean > tieMargin;
-                bool tieSettled = runnerUp != null && BoardEvaluator.CardUnitsErr(top.Mean, tieMargin) <= TieBar(elapsed, maxMs);
+                bool tieSettled = runnerUp != null && tieMargin <= TieBar(elapsed, maxMs);
                 bool resolved = clearlyAhead || tieSettled;
                 bool canStop = hasEvidence &&
                     // Before TaperAfterMs: the best clearly ahead of the runner-up; after it, a settled tie also ends it.
@@ -866,15 +878,15 @@ namespace BotTest.Game.AI.Brains
                         : elapsed >= TaperAfterMs && !clearlyAhead ? "a settled tie"
                         : top.Visits >= need ? "line count" : "settled score";
                     if (!resolved && runnerUp != null)
-                        bot.LogNote($"search: time limit ({maxMs / 1000} s) on a close call: {top.Label} {BoardEvaluator.CuPm(top.Mean, top.StdErr)} " +
-                                    $"over {top.Visits} lines vs {runnerUp.Label} {BoardEvaluator.CuPm(runnerUp.Mean, runnerUp.StdErr)} over {runnerUp.Visits}");
+                        bot.LogNote($"search: time limit ({maxMs / 1000} s) on a close call: {top.Label} {BoardEvaluator.RawScoreWithError(top.Mean, top.StdErr)} " +
+                                    $"over {top.Visits} lines vs {runnerUp.Label} {BoardEvaluator.RawScoreWithError(runnerUp.Mean, runnerUp.StdErr)} over {runnerUp.Visits}");
                     break;
                 }
                 if (elapsed >= nextNote)
                 {
                     nextNote += ProgressNoteMs;
                     string progress = $"search: still thinking ({elapsed / 1000.0:0} s): {outcome.TreeVisits} lines; best so far {top.Label} " +
-                                      $"(score {BoardEvaluator.CuPm(top.Mean, top.StdErr)} over {top.Visits} lines)" +
+                                      $"(score {BoardEvaluator.RawScoreWithError(top.Mean, top.StdErr)} over {top.Visits} lines)" +
                                       $"; each needs {need} lines" + (unscreened.Count > 0 ? $", {unscreened.Count} move(s) still under {ScreenLines}" : "") +
                                       (challengers.Count(s => !Met(s)) is > 0 and var close ? $", {close} move(s) within error of the best still short" : "");
                     bot.LogNote(progress);
@@ -958,7 +970,7 @@ namespace BotTest.Game.AI.Brains
             if (outcome != null && !IsSearchTwin)
                 bot.LogNote($"search: settle stats: decided by {decidedBy} after {clock.ElapsedMilliseconds / 1000.0:0.0} s; " +
                             string.Join("; ", outcome.Root.Where(s => legal.Contains(s.Key)).OrderByDescending(s => s.Mean)
-                                .Select(s => $"{s.Label}{(s.Key == brainKey ? " [brain]" : "")} {BoardEvaluator.CuPm(s.Mean, s.StdErr)} n={s.Visits}")));
+                                .Select(s => $"{s.Label}{(s.Key == brainKey ? " [brain]" : "")} {BoardEvaluator.RawScoreWithError(s.Mean, s.StdErr)} n={s.Visits}")));
             // The search's engine and the real game must label every move alike: a root move the lines filed under
             // a key the real decision doesn't offer, while the same action on the same card is offered under
             // another, is a mismatch (an id variant, an effect description, a zone): its lines count for nothing
@@ -995,7 +1007,8 @@ namespace BotTest.Game.AI.Brains
             {
                 var best = SearchVerdictCandidate(snapshot, brainKey, legal);
                 var mine = snapshot.Stat(brainKey);
-                return best != null && mine != null && SearchOverrides(best, mine, brainKey, SearchMustKeep(_decisionRules))
+                return best != null && mine != null && SearchOverrides(best, mine, brainKey,
+                    SearchMustKeep(_decisionRules) || KeepFirstDefensiveSetInTie(snapshot, best, mine, firstDefensiveSet))
                     ? best.Key : brainKey;
             }
         }
@@ -1003,8 +1016,8 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Every legal move needs this many lines before a decision is made (a fair look at each), however far ahead another is.", Section = "Search")]
         public static readonly Tuned<int> ScreenLines = new(40);
 
-        [Tunable("A move's score counts as settled when its margin of error (standard error, 0-1 scale: 0.01 = 1 point) is at most this; a settled move meets the line requirement below the count.", Section = "Search")]
-        public static readonly Tuned<double> SettledError = new(0.01);
+        [Tunable("A move counts as settled when its standard error in card units is at most this; it meets the line requirement below the count.", Section = "Search")]
+        public static readonly Tuned<double> SettledError = new(0.13333333333333333);
 
         [Tunable("The most a decision thinks (ms): past it the best move so far is played and the log flags it loudly with every move's lines and scores.", Section = "Search")]
         public static readonly Tuned<int> MaxThinkMs = new(30000);
@@ -1082,14 +1095,14 @@ namespace BotTest.Game.AI.Brains
                 .Select(p => $"{Clean(p.Key)}={(IsCardChange(p.Key) ? p.Value.ToString("G", inv) : Num(p.Value))}");
             double lethal = parts.TryGetValue(BoardEvaluator.LethalPart, out var l) ? l : 0;
             var steps = continuation.Steps.Select(s => string.Join('~', Clean(s.Label), s.Ours ? "us" : "them",
-                s.TheirTurn ? "next" : "now", Num(BoardEvaluator.CardUnits(s.Value)),
-                Num(BoardEvaluator.CardUnitsErr(s.Value, BreakdownZ * s.StdErr)), s.Visits.ToString(inv), "tree"));
+                s.TheirTurn ? "next" : "now", BoardEvaluator.RawScore(s.Value),
+                BoardEvaluator.RawScore(BreakdownZ * s.StdErr), s.Visits.ToString(inv), "tree"));
             bot.LogNote(string.Join('|', "score breakdown", Clean(move),
-                Num(BoardEvaluator.CardUnits(continuation.Value)), continuation.ScoredLines.ToString(inv),
+                BoardEvaluator.RawScore(continuation.Value), continuation.ScoredLines.ToString(inv),
                 Num(continuation.LossRate), Num(lethal), string.Join(';', rows),
-                played ? "played" : "alternative", Num(BoardEvaluator.CardUnitsErr(continuation.Value, BreakdownZ * continuation.StdErr)),
+                played ? "played" : "alternative", BoardEvaluator.RawScore(BreakdownZ * continuation.StdErr),
                 string.Join('^', steps), Clean(continuation.Divergence ?? ""),
-                continuation.SharedPosition ? "shared" : "branch"));
+                continuation.SharedPosition ? "shared" : "branch", "raw", BoardEvaluator.RawScore(-BoardEvaluator.TerminalScore)));
         }
 
         /// <summary>Two runs' line totals per move, combined (weighted by lines).</summary>
@@ -1175,14 +1188,14 @@ namespace BotTest.Game.AI.Brains
                 return;
             if (mine == null ? HasItsLines(best) : best.Mean > mine.Mean || HasItsLines(best) && !HasItsLines(mine))
             {
-                string against = mine == null ? "no lines" : $"score {BoardEvaluator.CuPm(mine.Mean, mine.StdErr)} over {mine.Visits} lines";
+                string against = mine == null ? "no lines" : $"score {BoardEvaluator.RawScoreWithError(mine.Mean, mine.StdErr)} over {mine.Visits} lines";
                 AimAt(bot, target, AimKind.Search, $"attack target {name} in zone {sequence + 1}: the search's lines beat the brain's {kind} target in {brainZone} " +
-                                                   $"(score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines vs {against})");
+                                                   $"(score {BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)} over {best.Visits} lines vs {against})");
                 return;
             }
-            bot.LogNote($"search: it would attack {name} in zone {sequence + 1} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)}, {best.Visits} lines); the brain's {kind} target in {brainZone} " +
+            bot.LogNote($"search: it would attack {name} in zone {sequence + 1} (score {BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)}, {best.Visits} lines); the brain's {kind} target in {brainZone} " +
                         (mine == null ? "stands (no lines behind either)" :
-                            $"(score {BoardEvaluator.CuPm(mine.Mean, mine.StdErr)}, {mine.Visits} lines) stands: not better"));
+                            $"(score {BoardEvaluator.RawScoreWithError(mine.Mean, mine.StdErr)}, {mine.Visits} lines) stands: not better"));
         }
 
         private async Task<SearchOutcome?> SearchAsync(DuelBotWrapper bot, BotState rootState, string brainKey, IReadOnlyList<string> offered,
@@ -1315,7 +1328,8 @@ namespace BotTest.Game.AI.Brains
             // A later decision of our turn reached through the tree kept from an earlier one (not the turn's first: its dead-time lines stay).
             bool continuingPlan = _extraBudgetMs == null && !wiped && !IsSearchTwin && IsOwnTurn(_currentHeader) &&
                                   rootState is BotState.SelectIdleCmd or BotState.SelectBattleCmd &&
-                                  origin.StartsWith("continuing", StringComparison.Ordinal) && _lastPlayed is { } played && played.Turn == turn;
+                                  origin.StartsWith("continuing", StringComparison.Ordinal) && origin != "continuing this decision's own search" &&
+                                  _prevPlayed is { } played && played.Turn == turn;
             bool planCheck = continuingPlan && rootState == BotState.SelectIdleCmd && bestKept >= StartLines;
             if (planCheck)
                 bot.LogNote($"search: the plan reached this decision ({origin}; {bestKept} lines behind its best move): reading its lines before searching on");
@@ -1562,7 +1576,7 @@ namespace BotTest.Game.AI.Brains
                     continue;
                 }
                 var faceDown = new DynamicCard { CurrentCoordinates = new CardCoordinate { Controller = 1, Location = (byte)CardLocation.MonsterZone, Sequence = (byte)z } };
-                int known = OpponentMemory.TryRecall(faceDown, out var recalled) ? recalled.Id : OpponentDeck.KnownSet(true, z) ?? 0;
+                int known = OpponentDeck.SetIdentity(true, z) ?? (OpponentMemory.TryRecall(faceDown, out var recalled) ? recalled.Id : 0);
                 view.EnemyMonsters.Add(new ViewCard(known, z, SearchPosition.PosFaceDownDefense, 1, false, null, new(), new()));
                 // Unknown: each line deals one from the deck read's likely sets for this zone (B1), not one fixed
                 // body.
@@ -1587,7 +1601,7 @@ namespace BotTest.Game.AI.Brains
                 if (faceUpSpells.TryGetValue(z, out var up) && up.ID > 0)
                     view.EnemySpells.Add(WithFutureFusion(ToView(up, up.ID), 1));
                 else
-                    view.EnemySpells.Add(new ViewCard(OpponentDeck.KnownSet(false, z) ?? 0, z, SearchPosition.PosFaceDown, 1, false, null, new(), new()));
+                    view.EnemySpells.Add(new ViewCard(OpponentDeck.SetIdentity(false, z) ?? 0, z, SearchPosition.PosFaceDown, 1, false, null, new(), new()));
             }
 
             view.OwnHand.AddRange((own.Hand ?? Array.Empty<int>()).Where(id => id > 0));
@@ -1608,6 +1622,14 @@ namespace BotTest.Game.AI.Brains
             lock (OpponentDeck)
                 view.EnemyHonestSuspected = HonestSuspected(view.EnemyHandCount);
             view.EnemyExtraCount = enemy.Extra?.Length ?? 0;
+            if (view.EnemyExtraCount > 0)
+            {
+                var outsideExtra = view.OwnMonsters.Concat(view.OwnSpells).Concat(view.EnemyMonsters).Concat(view.EnemySpells)
+                    .Where(card => card.Owner == 1).Select(card => card.Code)
+                    .Concat(view.EnemyGrave).Concat(view.EnemyBanished);
+                lock (OpponentDeck)
+                    view.EnemyInferredExtra.AddRange(OpponentDeck.RemainingExtraDeck(outsideExtra));
+            }
 
             // Our deck: the list minus every main-deck card of ours we can see.
             var seen = view.OwnHand.Concat(view.OwnGrave).Concat(view.OwnBanished)
@@ -1618,10 +1640,6 @@ namespace BotTest.Game.AI.Brains
             var rng = new Random(_searchSeed);
             view.OwnDeck.AddRange(deck.OrderBy(_ => rng.Next()).Take(Math.Max(0, deckCount)));
 
-            // Their hidden cards: no guessing. The cards we know are in their hand are dealt; face-down ones we
-            // remember are named above (OpponentMemory: a Des Lacooda flipped back down, a Book of Moon target);
-            // the rest are inert stand-ins, and what they might do is the evaluator's threat term (their number and
-            // how explosive their deck is).
             view.EnemyKnownHand.AddRange(KnownEnemyHand().Take(view.EnemyHandCount));
             FillArrivedThisTurn(view);
             FlagMissingCards(bot, view);

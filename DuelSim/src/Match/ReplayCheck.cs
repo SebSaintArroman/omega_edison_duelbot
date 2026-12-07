@@ -186,7 +186,7 @@ internal static class ReplayCheck
             write("    trace of a missed line:" + Environment.NewLine + missTrace);
         if (verbose)
             foreach (var stat in outcome.Root.Take(8))
-                write($"    {stat.Label,-50} {BoardEvaluator.CuPm(stat.Mean, stat.StdErr)} card units ({stat.Visits} lines)");
+                write($"    {stat.Label,-50} {BoardEvaluator.RawScoreWithError(stat.Mean, stat.StdErr)} ({stat.Visits} lines)");
         foreach (var (problem, count) in search.BuildProblems.OrderByDescending(kv => kv.Value))
             write($"    BUILD PROBLEM in {count} line(s): {problem}");
         // --verify N: the finished search's plan for each root answer, replayed on N fresh deals (no line of the search is reused), with their

@@ -55,6 +55,7 @@ internal sealed partial class DuelHost : IDisposable
     private LocInfo? _previousChainCard;
     private (LocInfo Attacker, LocInfo? Target)? _attack;
     internal int AttackDeclarations { get; private set; }
+    internal int OurAttackDeclaredOnTurn { get; private set; } = -1;
     internal int ChainLinksStarted { get; private set; }
     /// <summary>The chain's links so far (player, card), in order; empty when no chain is open or resolving.</summary>
     internal List<(int Player, int Code)> OpenChain { get; } = new();
@@ -358,13 +359,15 @@ internal sealed partial class DuelHost : IDisposable
     private SearchChainLink SearchChainAt(int viewer, LocInfo? location, int player)
     {
         if (location is not { } link)
-            return new SearchChainLink(-1, 0, Array.Empty<int>());
+            return new SearchChainLink(-1, 0, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
         int code = QueryCard(link.Controller, link.Location, link.Sequence)?.Code ?? 0;
-        int[] targets = _chainTargets.TryGetValue(link.Key, out var locations)
-            ? locations.Select(target => QueryCard(target.Controller, target.Location, target.Sequence)?.Code ?? 0)
-                .Where(target => target > 0).ToArray()
-            : Array.Empty<int>();
-        return new SearchChainLink(Relative(viewer, player), code, targets);
+        if (!_chainTargets.TryGetValue(link.Key, out var locations))
+            return new SearchChainLink(Relative(viewer, player), code, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
+        var targets = locations.Select(target => QueryCard(target.Controller, target.Location, target.Sequence)?.Code ?? 0)
+            .Where(target => target > 0).ToArray();
+        var fieldTargets = locations.Where(target => target.Location is (byte)Ocg.LocMZone or (byte)Ocg.LocSZone)
+            .Select(target => new ChainFieldTarget(Relative(viewer, target.Controller), (int)target.Location, (int)target.Sequence)).ToArray();
+        return new SearchChainLink(Relative(viewer, player), code, targets, fieldTargets);
     }
 
     // Released whenever a player gets a new prompt: the emulator holds a bot's state poll until then (long-poll).
@@ -643,6 +646,8 @@ internal sealed partial class DuelHost : IDisposable
             {
                 AttackDeclarations++;
                 var attacker = r.Loc();
+                if (attacker.Controller == 0)
+                    OurAttackDeclaredOnTurn = Turn;
                 var target = r.Loc();
                 _attack = (attacker, target.Location == 0 ? null : target);
                 _attackedThisTurn.Add(attacker.Key);

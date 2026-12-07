@@ -17,6 +17,7 @@ internal sealed partial class DuelHost
     private readonly bool[] _unselectPicked = new bool[2];
     // The card a player last chose to use: Omega reports it as the CardID of the zone selection that follows.
     private readonly int[] _lastChosenCode = new int[2];
+    internal int LastChosenCardCode(int player) => _lastChosenCode[player];
 
     /// <summary>Omega reports descriptions the classic way (card id * 16 + string index); EDOPro uses id &lt;&lt; 20 | index.</summary>
     private static int OmegaDesc(ulong desc) => desc >= (1UL << 20) ? (int)((desc >> 20) * 16 + (desc & 0xfffff)) : (int)desc;

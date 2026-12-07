@@ -295,7 +295,7 @@ namespace BotTest.Game.AI.Brains
             try { _heavyChance = await OpponentHeavyStormChanceAsync(); }
             catch { _heavyChance = 0; }
             var unknown = (await GetEnemySpellCardsAsync())
-                .Where(card => !card.IsFaceup() && OpponentDeck.KnownSet(false, card.CurrentCoordinates.Sequence) == null)
+                .Where(card => !card.IsFaceup() && OpponentDeck.SetIdentity(false, card.CurrentCoordinates.Sequence) == null)
                 .Select(card => (int)card.CurrentCoordinates.Sequence).ToList();
             if (unknown.Count == 0 || TrapsNegated && !OpponentDeckPredictor.HasListData)
             {

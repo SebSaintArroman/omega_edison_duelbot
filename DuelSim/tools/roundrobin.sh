@@ -1,6 +1,7 @@
 #!/bin/bash
 # Round robin: every deck against every other, N duels per pairing, P pairings at a time.
 # Usage: DuelSim/tools/roundrobin.sh OUTDIR [DUELS=2] [PARALLEL=1] [EXE=DuelSim/bin/Release/DuelSim.exe] [DECKS...]
+# RR_TIMEOUT_MIN overrides the default 20-minute timeout for each duel.
 # Prints one line per finished pairing (also in OUTDIR/progress.txt). Small output on purpose: read the duels with
 # miss-summary.sh / replay-recheck.sh, not by dumping logs.
 # Live status: one self-overwriting line (pairings done + duel/turn of each running pairing) on fd 3 when the caller
@@ -11,11 +12,13 @@ DECKS=("$@"); [ ${#DECKS[@]} -eq 0 ] && DECKS=(Vayu MachinaControl HeroFrog Blac
 mkdir -p "$OUT"
 { true >&3; } 2>/dev/null || exec 3>&2
 CLR=$'\r\033[K'
-run() { $EXE run $1 $2 --duels $DUELS --out $OUT/$1-vs-$2 > $OUT/$1-vs-$2.console.txt 2>&1
+run() { "$EXE" run "$1" "$2" --duels "$DUELS" --timeout-min "${RR_TIMEOUT_MIN:-20}" --out "$OUT/$1-vs-$2" > "$OUT/$1-vs-$2.console.txt" 2>&1
+  local exit_code=$?
   r=$(grep -E "^duel [0-9]+:" $OUT/$1-vs-$2.console.txt | sed -E 's/ \| warnings.*//' | tr '\n' ';')
   printf '%s' "$CLR" >&3
   echo "done $1-vs-$2 $(date +%H:%M) $r" | tee -a $OUT/progress.txt
-  [ -n "$RR_LOG" ] && human "$1" "$2"; }
+  [ -n "$RR_LOG" ] && human "$1" "$2"
+  return "$exit_code"; }
 human() { # plain-English result line for the loop's log and terminal: "[Tue 15:28]   Vayu vs HeroFrog (3/21): Vayu 2 wins"
   local f=$OUT/$1-vs-$2.console.txt res errs line
   res=$(grep -E "^duel [0-9]+:" "$f" | sed -E 's/.*-> ([^ |]+).*/\1/' | sort | uniq -c | sort -rn |
@@ -43,11 +46,22 @@ status() { # every 5 s: "[rr 3/21 | 12m] | Vayu-vs-HeroFrog d1/2 t9 | ..." on on
   done; }
 status & STATUS=$!
 trap 'kill $STATUS 2>/dev/null' EXIT
-others() { jobs -p | grep -vx "$STATUS"; }
-n=0
+PAIR_PIDS=()
+FAILED=0
+wait_for_pairs() {
+  local pair_pid
+  for pair_pid in "${PAIR_PIDS[@]}"; do
+    wait "$pair_pid" || FAILED=1
+  done
+  PAIR_PIDS=()
+}
 for ((i=0;i<${#DECKS[@]};i++)); do for ((j=i+1;j<${#DECKS[@]};j++)); do
   run ${DECKS[$i]} ${DECKS[$j]} &
-  n=$((n+1)); (( n % PAR == 0 )) && wait $(others)
+  PAIR_PIDS+=("$!")
+  (( ${#PAIR_PIDS[@]} >= PAR )) && wait_for_pairs
 done; done
-wait $(others); kill $STATUS 2>/dev/null; printf '%s' "$CLR" >&3
+wait_for_pairs
+kill "$STATUS" 2>/dev/null
+printf '%s' "$CLR" >&3
 echo "ALL DONE $(date +%H:%M)" | tee -a $OUT/progress.txt
+exit "$FAILED"

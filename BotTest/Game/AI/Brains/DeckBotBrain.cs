@@ -315,10 +315,10 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         private async Task ReadOpponentDeckAsync<TState>(DecisionContext<TState> context, FieldInfo field)
         {
-            var knownBefore = OpponentDeck.KnownHand();
+            var knownBefore = OpponentDeck.PublicKnownHand();
             if (OpponentDeck.ObserveField(field.EnemySide) is string deckNote)
                 context.Bot.LogNote($"deck brain: {deckNote}");
-            var knownNow = OpponentDeck.KnownHand();
+            var knownNow = OpponentDeck.PublicKnownHand();
             await RefreshHunchesAsync(context.Bot, context.Header.CurrentTurn, field.EnemySide);
             await ObserveUnseenSearchesAsync(context.Bot, field.EnemySide);
             await UpdateSpecialSummonLockAsync(field);

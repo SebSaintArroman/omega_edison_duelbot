@@ -101,7 +101,7 @@ namespace BotTest.Game.AI.Brains
             if (move.Action != MainAction.ToEndPhase)
                 return move;
             var dustshoot = (context.StateData.SpellSetableCards ?? Array.Empty<DynamicCard>()).FirstOrDefault(card => card.IsCode(TrapDustshoot));
-            if (dustshoot.ID <= 0 || !await SharedSpellSetAllowedAsync(dustshoot))
+            if (dustshoot.ID <= 0 || !await SharedSpellSetAllowedAsync(dustshoot) || await SetsWaitForMainPhase2Async(context))
                 return move;
             context.Bot.LogNote("mandatory action: set Trap Dustshoot before ending the turn because the opponent has at least three cards in hand");
             return dustshoot.SetSpellTrap();
@@ -129,9 +129,14 @@ namespace BotTest.Game.AI.Brains
         {
             var allowed = await WithoutChimeratechSummonsAsync(context.StateData);
             var blocked = new HashSet<(MainAction, int)>();
+            bool? deferSets = null;
             foreach (var move in moves)
-                if (!await SharedIdleMoveAllowedAsync(context, move, allowed) || !await DeckIdleMoveAllowedAsync(context, move))
+            {
+                if (move.Action is MainAction.SetMonster or MainAction.SetSpell)
+                    deferSets ??= await SetsWaitForMainPhase2Async(context);
+                if (!await SharedIdleMoveAllowedAsync(context, move, allowed, deferSets) || !await DeckIdleMoveAllowedAsync(context, move))
                     blocked.Add((move.Action, move.Index));
+            }
             return blocked;
         }
 
@@ -139,8 +144,13 @@ namespace BotTest.Game.AI.Brains
         protected virtual Task<bool> DeckIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move) =>
             Task.FromResult(true);
 
-        private async Task<bool> SharedIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move, IdleCmdData? allowed = null)
+        private async Task<bool> SharedIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move,
+            IdleCmdData? allowed = null, bool? deferSets = null)
         {
+            if (!IsSearchTwin && move.Action == MainAction.ToBattlePhase && InSetWindow(context.Header))
+                return false;
+            if (move.Action is MainAction.SetMonster or MainAction.SetSpell && (deferSets ?? await SetsWaitForMainPhase2Async(context)))
+                return false;
             var state = context.StateData;
             if (move.Action == MainAction.Activate &&
                 (state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
@@ -249,6 +259,8 @@ namespace BotTest.Game.AI.Brains
         private async Task<bool> LiveChainActivationAllowedAsync(DecisionContext<SelectChainData> context, DynamicCard card)
         {
             var phase = (DuelPhase)context.Header.CurrentPhase;
+            if (!await HasLiveDestructionTargetsAsync(card.ID, SearchMstOwnFutureFusion && phase == DuelPhase.Draw))
+                return false;
             if (card.IsCode(ReturnFromTheDifferentDimension))
                 return phase != DuelPhase.Main2;
             if (card.IsCode(CallOfTheHaunted, RaigekiBreak))

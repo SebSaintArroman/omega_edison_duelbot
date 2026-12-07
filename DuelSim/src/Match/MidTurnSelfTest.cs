@@ -1,6 +1,12 @@
+using BotTest.Game.AI.Brains;
+using BotTest.Game.AI.Search;
 using DuelSim.Data;
 using DuelSim.Engine;
 using DuelSim.Native;
+using OmegaBotWrapper.Enum;
+using OmegaBotWrapper.States;
+using OmegaBotWrapper.Struct;
+using static BotTest.Game.AI.CardId;
 
 namespace DuelSim.Match;
 
@@ -237,9 +243,390 @@ internal static class MidTurnSelfTest
                 $"our monster zones {duel.QueryCount(0, Ocg.LocMZone)}");
         }
 
+        CheckSummonStatusAndIcarus(cards, scripts, Check);
+        CheckTargetedChainReplay(cards, scripts, Check);
+        CheckDefensiveSetTie(Check);
+        CheckSetsWaitForBattle(cards, scripts, Check);
+        CheckAttackDeclarationCounts(cards, scripts, Check);
+        CheckGraveyardSetupScores(Check);
+        CheckReturnerBattleReply(cards, scripts, Check);
+        CheckHunchReveals(Check);
+        CheckInferredExtraDeck(cards, scripts, Check);
         write(failures == 0 ? "all engine checks passed" : $"{failures} engine check(s) failed");
         EffectHistoryChecks(Check);
         return failures;
+    }
+
+    private static void CheckAttackDeclarationCounts(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        foreach (bool declare in new[] { false, true })
+        {
+            var p = new SearchPosition { StartTurn = 4, MidTurnPhase = Ocg.PhaseMain1 };
+            p.Add(Gearframe, 0, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            p.Add(NecroGardna, 1, Ocg.LocGrave, 0, Ocg.PosFaceUp);
+            p.Add(Laquari, 1, Ocg.LocDeck, 0, Ocg.PosFaceDown);
+            using var host = engine.Load(p.ToLua(DuelHost.PuzzleFlags), out var error);
+            if (host == null)
+            {
+                check("attack declaration board loads", false, error ?? "");
+                continue;
+            }
+            host.MidTurn = p.BuildMidTurnStart();
+            var tally = new LineTally(new TurnRecord(), false, false);
+            var notes = new List<string>();
+            for (int i = 0; i < 15 && host.NextPrompt(5) is { } prompt; i++)
+            {
+                byte[] packet;
+                if (prompt.Data is IdleCmdData idle)
+                    packet = SearchActions.Packet((int)(idle.CanBattlePhase ? MainAction.ToBattlePhase : MainAction.ToEndPhase), 0);
+                else if (prompt.Data is BattleCmdData battle)
+                {
+                    var action = declare && host.OurAttackDeclaredOnTurn != 4 ? BattleAction.Attack : BattleAction.ToMainPhaseTwo;
+                    packet = SearchActions.Packet(SearchActions.Battle(battle).First(move => move.Response.Action == action).Response);
+                }
+                else if (prompt is { Player: 1, Data: SelectChainData chain })
+                    packet = BitConverter.GetBytes(host.OurAttackDeclaredOnTurn == 4
+                        ? Array.FindIndex(chain.SelectableCards ?? Array.Empty<DynamicCard>(), card => card.ID == NecroGardna) : -1);
+                else if (prompt is { Player: 1, Data: SelectEffectYnData effect } && effect.EffectCard.ID == NecroGardna)
+                    packet = [1];
+                else
+                {
+                    if (prompt.Fallbacks.Count == 0) break;
+                    host.Respond(prompt, prompt.Fallbacks[0]);
+                    continue;
+                }
+                if (prompt.Player == 0)
+                    tally.OnOurAnswer(prompt, packet, notes.Add);
+                Mcts.Answer(host, prompt, packet);
+            }
+            bool declared = host.OurAttackDeclaredOnTurn == 4;
+            tally.OnOurTurnEnd(host.Summary(0), host.Summary(1), declared, notes.Add);
+            bool emptyBattle = notes.Any(note => note.Contains("Battle Phase with no attack", StringComparison.Ordinal));
+            bool negated = host.BanishedCodes(1).Contains(NecroGardna) && host.LifePoints(1) == 8000;
+            check(declare ? "a negated engine attack declaration avoids the empty-battle penalty" : "entering battle without a declaration still costs points",
+                declare ? declared && negated && !emptyBattle : !declared && emptyBattle,
+                $"declared={declared}, negated={negated}, penalty={emptyBattle}");
+        }
+    }
+
+    private static void CheckGraveyardSetupScores(Action<string, bool, string> check)
+    {
+        DeckBotBrain Brain(string deck) => (DeckBotBrain)DuelSim.Tuning.BrainParams.FindBrain(MatchRunner.FindDeck("MasterDuel", deck).Factory())!;
+        SideSummary Side(int[] hand, int[] grave) => new(8000, [], 0, 0, hand.Length, 0, [], grave.Length, 0, [], hand.ToList(), grave.ToList());
+        var machina = Brain("MachinaControl");
+        double ForceValue(int[] hand, int[] grave) => machina.SearchNextTurnValue(Side(hand, grave), []);
+        check("Force adds next-turn value when it enables a Fortress summon", ForceValue([MachinaForce], [Fortress]) > 0 &&
+            ForceValue([MachinaForce, Fortress], []) > 0, "");
+        check("Force earns no setup bonus without a reachable Fortress or with enough other fodder", ForceValue([MachinaForce], []) == 0 &&
+            ForceValue([MachinaForce, Fortress, Peacekeeper], []) == 0, "");
+
+        var blackwing = Brain("Blackwing");
+        var grave = new[] { BlackwingVayuTheEmblemOfHonor, BlackwingSiroccoTheDawn };
+        var evaluator = new BoardEvaluator(new CardValues(grave, []), null) { GraveSetup = blackwing.SearchGraveSetup };
+        var own = Side([], grave);
+        var enemy = Side([], []);
+        var paired = own with { ExtraCodes = [BlackwingArmedWing] };
+        var withPair = evaluator.CountAdvantage(paired, enemy);
+        var withoutPair = evaluator.CountAdvantage(own, enemy);
+        var parts = new Dictionary<string, double>();
+        evaluator.AdvantageByCard(paired, 0, false, (name, value) => parts[name] = value);
+        check("Vayu's usable pair adds 0.60 and retains both graveyard card values", withPair.GravePairs == 1 && withoutPair.GravePairs == 0 &&
+            withPair.OurGraveValue == withoutPair.OurGraveValue && Math.Abs(withPair.Net - withoutPair.Net - 0.6) < 0.00001 &&
+            parts.GetValueOrDefault("Graveyard" + BoardEvaluator.SubPart + BoardEvaluator.LiveVayuPairPart) == 0.6, "");
+    }
+
+    private static void CheckTargetedChainReplay(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        var position = new SearchPosition { StartTurn = 2, MidTurnPlayer = 1, MidTurnPhase = Ocg.PhaseMain1 };
+        position.Add(CompulsoryEvacuationDevice, 0, Ocg.LocSZone, 0, Ocg.PosFaceDown);
+        position.Add(BottomlessTrapHole, 0, Ocg.LocSZone, 1, Ocg.PosFaceDown);
+        position.Add(Mst, 1, Ocg.LocHand, 0, Ocg.PosFaceUp);
+        position.Add(Laquari, 1, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+        using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+        if (host == null)
+        {
+            check("targeted chain replay board loads", false, error ?? "");
+            return;
+        }
+        host.MidTurn = position.BuildMidTurnStart();
+        var view = new SearchView();
+        var target = new ChainFieldTarget(0, (int)Ocg.LocSZone, 0);
+        var checkpoint = new ReplayCheckpoint(BotState.SelectChain, (int)Ocg.PhaseMain1, view, null,
+            ChainCard: Mst, ChainFieldTargets: [target]);
+        check("targeted replay rejects a window without the pending effect", !TurnReplay.SameChainLink(checkpoint, host), "");
+        bool offered = false, matched = false, wrongTargetRejected = false, reoffered = false;
+        var rng = new Random(1);
+        var line = new MctsPolicy.LineState();
+        for (int i = 0; i < 20 && host.NextPrompt(3) is { } prompt; i++)
+        {
+            byte[]? packet;
+            if (prompt is { Data: IdleCmdData idle, Player: 1 })
+            {
+                if (offered) break;
+                var activate = SearchActions.Idle(idle).First(c => c.Response.Action == MainAction.Activate && SearchActions.KeyCardId(c.Key) == Mst);
+                packet = SearchActions.Packet(activate.Response);
+            }
+            else if (prompt is { Data: SelectCardData pick, Player: 1 })
+                packet = TurnReplay.SelectChainFieldTargets(pick, [target]);
+            else if (prompt is { Data: SelectChainData chain, Player: 0 })
+            {
+                bool hasCompulsory = chain.SelectableCards?.Any(card => card.ID == CompulsoryEvacuationDevice) == true;
+                if (offered) reoffered |= hasCompulsory;
+                if (hasCompulsory && !offered)
+                {
+                    offered = true;
+                    matched = TurnReplay.SameChainLink(checkpoint, host);
+                    wrongTargetRejected = !TurnReplay.SameChainLink(checkpoint with { ChainFieldTargets = [target with { Sequence = 1 }] }, host);
+                }
+                packet = BitConverter.GetBytes(-1);
+            }
+            else packet = MctsPolicy.Answer(prompt, rng, line, host);
+            if (packet == null) break;
+            Mcts.Answer(host, prompt, packet);
+        }
+        check("targeted replay matches the observed set slot and rejects a different one", offered && matched && wrongTargetRejected, "");
+        check("passing loses the targeted trap before another chain can use it", offered && !reoffered &&
+            host.Summary(0).GraveCodes.Contains(CompulsoryEvacuationDevice) && host.Summary(0).SpellCodes.Any(card => card.Code == BottomlessTrapHole), "");
+    }
+
+    private static void CheckDefensiveSetTie(Action<string, bool, string> check)
+    {
+        var set = new RootStat(SearchActions.SetWindowKey, "set", 200, 0.5, 0.5, 0.04);
+        var end = new RootStat("end", "end", 200, 0.54, 0.54, 0.03);
+        var outcome = new SearchOutcome([set, end], 400, 0, TimeSpan.Zero, null, null);
+        string trap = $"{SearchActions.SetSpellPrefix}{DimensionalPrison}@hand";
+        check("a close score keeps the first defensive set", DeckBotBrain.KeepFirstDefensiveSetInTie(outcome, end, set, trap), "");
+        check("a clearly better pass still wins", !DeckBotBrain.KeepFirstDefensiveSetInTie(outcome, end with { Mean = 0.8 }, set, trap), "");
+        check("the tie preference requires a defensive set", !DeckBotBrain.KeepFirstDefensiveSetInTie(outcome, end, set, null), "");
+    }
+
+    private static void CheckSetsWaitForBattle(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        var definition = MatchRunner.FindDeck("MasterDuel", "MachinaControl");
+        var executor = definition.Factory();
+        var brain = new SearchBrain((DeckBotBrain)DuelSim.Tuning.BrainParams.FindBrain(executor)!, definition.DeckName, executor.DeckHash);
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        foreach (var phase in new[] { Ocg.PhaseMain1, Ocg.PhaseMain2 })
+        {
+            var p = new SearchPosition { StartTurn = 4, MidTurnPhase = phase };
+            p.Add(Fortress, 0, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            p.Add(Laquari, 1, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            p.Add(DimensionalPrison, 0, Ocg.LocHand, 0, Ocg.PosFaceUp);
+            using var host = engine.Load(p.ToLua(DuelHost.PuzzleFlags), out var error);
+            if (host == null)
+            {
+                check("set timing board loads", false, error ?? "");
+                continue;
+            }
+            host.MidTurn = p.BuildMidTurnStart();
+            if (host.NextPrompt(5) is not { Data: IdleCmdData idle } prompt)
+            {
+                check("set timing reaches the main phase", false, "");
+                continue;
+            }
+            brain.Attach(host, 0, 4, false, Array.Empty<int>());
+            try
+            {
+                var options = SearchActions.Idle(idle);
+                var blocked = brain.BlockedIdleMoves(prompt, idle);
+                bool blockedSet = options.Any(move => move.Response.Action == MainAction.SetSpell &&
+                    blocked.Contains((move.Response.Action, move.Response.Index)));
+                check(phase == Ocg.PhaseMain1 ? "search defers sets before a worthwhile battle" : "search allows sets in Main Phase 2",
+                    blockedSet == (phase == Ocg.PhaseMain1), $"set blocked={blockedSet}, battle offered={idle.CanBattlePhase}");
+            }
+            finally
+            {
+                OmegaBotWrapper.OmegaApiClient.Override.Value = null;
+                BotTest.Utils.ConsoleUtils.Muted = false;
+            }
+        }
+    }
+
+    private static void CheckInferredExtraDeck(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        var read = new OpponentDeckPredictor();
+        var grave = new[] { BlackwingVayuTheEmblemOfHonor, BlackwingSiroccoTheDawn, JarOfGreed, DimensionalPrison };
+        read.ObserveField(new CardInfo
+        {
+            MonsterZones = new[] { new CardArray { Cards = new[] { CardTrooper } } },
+            Grave = grave,
+            Banish = new[] { NecroGardna },
+        });
+        read.SetHunchReads(new(), new() { DarkGrepher });
+        var inferred = read.RemainingExtraDeck(grave);
+        int wings = inferred.Count(id => id == BlackwingArmedWing);
+        check("the public Vayu cards imply Armed Wing in the opponent's Extra Deck", wings > 0, $"{wings} copies inferred");
+        check("a spent Extra Deck copy is removed from the estimate", wings > 0 &&
+            read.RemainingExtraDeck(grave.Append(BlackwingArmedWing)).Count(id => id == BlackwingArmedWing) == wings - 1, "");
+
+        var view = new SearchView { MidTurnPhase = PhaseMain1, MidTurnPlayer = 1, SkipTurns = 3, RealTurn = 4 };
+        view.EnemyGrave.AddRange(grave);
+        view.EnemyInferredExtra.AddRange(inferred);
+        List<int> Extra(SearchView position) => position.Determinize(new Random(1)).Cards
+            .Where(card => card.Controller == 1 && card.Location == Ocg.LocExtra).Select(card => card.Code).ToList();
+        check("an empty opponent Extra Deck stays empty", Extra(view).Count == 0, "");
+        view.EnemyExtraCount = 15;
+        var replay = view.Clone();
+        replay.EnemyKnownExtra.Add(BlackwingArmedWing);
+        var extra = Extra(replay);
+        check("replay evidence replaces an inferred copy rather than adding a duplicate",
+            extra.Count <= replay.EnemyExtraCount && extra.Count > 1 && extra[0] == BlackwingArmedWing &&
+            extra.Count(id => id == BlackwingArmedWing) == wings, "");
+
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        var position = view.Determinize(new Random(1));
+        using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+        if (host == null)
+        {
+            check("the rebuilt opponent can actually summon Armed Wing with Vayu", false, error ?? "");
+            return;
+        }
+        host.MidTurn = position.BuildMidTurnStart();
+        var main = host.NextPrompt(5);
+        if (main is { Player: 1, Data: IdleCmdData idle } &&
+            SearchActions.Idle(idle).FirstOrDefault(choice => choice.Response.Action == MainAction.Activate &&
+                SearchActions.KeyCardId(choice.Key) == BlackwingVayuTheEmblemOfHonor) is { } vayu)
+        {
+            Mcts.Answer(host, main, SearchActions.Packet(vayu.Response));
+            for (int i = 0; i < 12 && host.NextPrompt(5) is { } reply && reply.State != BotState.SelectIdleCmd; i++)
+            {
+                if (reply.Fallbacks.Count == 0)
+                    break;
+                host.Respond(reply, reply.Fallbacks[0]);
+            }
+        }
+        check("the rebuilt opponent can actually summon Armed Wing with Vayu",
+            host.Summary(1).Monsters.Any(card => card.Code == BlackwingArmedWing), "");
+    }
+
+    private static void CheckHunchReveals(Action<string, bool, string> check)
+    {
+        const int DebrisDragon = 14943837;
+        var hidden = new HiddenCards();
+        var real = new CardInfo { Hand = new[] { MirrorForce }, MonsterZones = new[] { new CardArray { Cards = new[] { BlackwingVayuTheEmblemOfHonor } } } };
+        var seen = new CardInfo { Hand = new[] { 0 }, MonsterZones = new[] { new CardArray { Cards = new[] { 0 } } } };
+        bool Read(Random rng, string signature, double chance) => hidden.Read(real, seen, signature, rng, chance, chance);
+        bool NothingRevealed() => hidden.SetHunches().Count == 0 && hidden.HandHunches(Array.Empty<int>()).Count == 0;
+        bool BothRevealed() => hidden.SetHunches().GetValueOrDefault((true, 0)) == BlackwingVayuTheEmblemOfHonor &&
+            hidden.HandHunches(Array.Empty<int>()).SequenceEqual(new[] { MirrorForce });
+
+        check("hunch 0 reveals neither hand nor set", Read(new Random(1), "first", 0) && NothingRevealed(), "");
+        hidden.Clear();
+        check("missed hunches reveal nothing and stay missed",
+            Read(new Random(0), "first", 0.5) && NothingRevealed() && Read(new Random(1), "later", 0.5) && NothingRevealed(), "");
+
+        var read = new OpponentDeckPredictor();
+        double prior = read.MonsterZoneChance(0, DebrisDragon) ?? 0;
+        read.SetHunchReads(hidden.SetHunches(), hidden.HandHunches(Array.Empty<int>()));
+        check("a missed hunch leaves the original deck odds in place",
+            prior > 0 && read.MonsterZoneChance(0, DebrisDragon) == prior, $"Debris prior {prior:P3}");
+
+        hidden.Clear();
+        check("successful hunch 0.5 reveals both true identities", Read(new Random(1), "first", 0.5) && BothRevealed(), "");
+        read.SetHunchReads(hidden.SetHunches(), hidden.HandHunches(Array.Empty<int>()));
+        check("a successful hunch goes into known hand and set knowledge",
+            read.KnownHand().SequenceEqual(new[] { MirrorForce }) && read.HandChance(MirrorForce, 1) == 1 &&
+            read.MonsterZoneChance(0, BlackwingVayuTheEmblemOfHonor) == 1 && read.MonsterZoneChance(0, DebrisDragon) == 0 &&
+            read.Plain(() => read.MonsterZoneChance(0, DebrisDragon)) == prior, "");
+
+        hidden.Clear();
+        check("hunch 1 reveals both identities", Read(new Random(0), "first", 1) && BothRevealed(), "");
+        read.SetHunchReads(new() { [(false, 2)] = MirrorForce }, new());
+        read.TrapsNegated = true;
+        check("a negated trap stays known without counting as a live threat",
+            read.SetIdentity(false, 2) == MirrorForce && read.SetZoneChance(2, MirrorForce) == 0 && read.SetZoneChance(2, Mst) == 0, "");
+
+        var view = new SearchView();
+        view.EnemyMonsters.Add(new ViewCard(0, 2, SearchPosition.PosFaceDownDefense, 1, false, null, new(), new()));
+        view.EnemySetMonsterOdds[2] = new() { (RykoLightswornHunter, 0.3) };
+        int SetInLine(int seed) => view.Determinize(new Random(seed)).Cards.FirstOrDefault(c => c.Location == Ocg.LocMZone)?.Code ?? 0;
+        check("rollouts preserve the remaining probability for an unknown set",
+            SetInLine(0) == SearchView.UnknownSetMonster && SetInLine(1) == RykoLightswornHunter, "");
+    }
+
+    private static void CheckReturnerBattleReply(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        var position = new SearchPosition { StartTurn = 2, MidTurnPlayer = 1, MidTurnPhase = Ocg.PhaseBattleStep };
+        position.Add(JinzoReturner, 0, Ocg.LocMZone, 2, Ocg.PosFaceDownDefense);
+        position.Add(Jinzo, 0, Ocg.LocGrave, 0, Ocg.PosFaceUp);
+        position.Add(Fortress, 1, Ocg.LocMZone, 2, Ocg.PosFaceUpAttack);
+        position.Add(LylaLightswornSorceress, 1, Ocg.LocMZone, 1, Ocg.PosFaceUpAttack);
+        using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+        if (host == null)
+        {
+            check("Lyla attacks the set Returner and Fortress defeats the revived Jinzo", false, error ?? "");
+            return;
+        }
+        host.MidTurn = position.BuildMidTurnStart();
+        var rng = new Random(1);
+        var line = new MctsPolicy.LineState();
+        int firstAttack = 0;
+        while (host.NextPrompt(3) is { } prompt && host.Phase < (int)DuelPhase.Main2)
+        {
+            byte[] packet = prompt.Data is SelectEffectYnData effect && SearchHost.Is(effect.EffectCard.ID, JinzoReturner)
+                ? new byte[] { 1 }
+                : MctsPolicy.Answer(prompt, rng, line, host);
+            if (firstAttack == 0 && prompt.State == BotState.SelectBattleCmd)
+                firstAttack = line.AttackerAtk;
+            Mcts.Answer(host, prompt, packet);
+        }
+        var ours = host.Summary(0);
+        check("Lyla attacks the set Returner and Fortress defeats the revived Jinzo",
+            firstAttack == 1700 && ours.Monsters.Count == 0 && ours.LifePoints == 7900,
+            $"first attacker {firstAttack} ATK, defender LP {ours.LifePoints}");
+    }
+
+    private static void CheckSummonStatusAndIcarus(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        foreach (bool wingedBeast in new[] { false, true })
+        {
+            var position = new SearchPosition { MidTurnPhase = PhaseMain1 };
+            position.Add(GoyoGuardian, 0, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack);
+            position.Add(Gearframe, 0, Ocg.LocMZone, 1, Ocg.PosFaceUpAttack);
+            position.Add(StardustDragon, 1, Ocg.LocMZone, 0, Ocg.PosFaceUpAttack).Negated = true;
+            position.Add(StardustDragon, 1, Ocg.LocGrave, 0, Ocg.PosFaceUp).Proper = false;
+            position.Add(IcarusAttack, 1, Ocg.LocSZone, 0, Ocg.PosFaceDown);
+            if (wingedBeast)
+                position.Add(BlackwingGaleTheWhirlwind, 1, Ocg.LocMZone, 1, Ocg.PosFaceUpAttack);
+            using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+            if (host == null)
+            {
+                check("Stardust and Icarus test board loads", false, error ?? "");
+                continue;
+            }
+            host.MidTurn = position.BuildMidTurnStart();
+            var main = host.NextPrompt(2);
+            if (!wingedBeast)
+            {
+                var summoned = host.CardAt(0, 1, (int)Ocg.LocMZone, 0);
+                var improper = host.CardAt(0, 1, (int)Ocg.LocGrave, 0);
+                check("public status preserves the proper summon bit and masks Disabled",
+                    summoned is { Status: (int)Status.ProcComplete } && improper is { Status: 0 }, "");
+            }
+            var ours = host.Summary(0);
+            var theirs = host.Summary(1);
+            bool offered = false;
+            if (main is { State: BotState.SelectIdleCmd })
+            {
+                Mcts.Answer(host, main, SearchActions.Packet((int)MainAction.ToEndPhase, 0));
+                while (host.NextPrompt(2) is { } reply)
+                {
+                    offered |= Mcts.IcarusActivationIndex(reply, host) >= 0;
+                    if (reply.Fallbacks.Count == 0)
+                        break;
+                    host.Respond(reply, reply.Fallbacks[0]);
+                }
+            }
+            var evaluator = new BoardEvaluator(new CardValues(ours.GraveCodes, theirs.GraveCodes), null);
+            double credit = evaluator.TrapDrainValue(theirs, theirs with { SpellCodes = new() }, ours, offered, null);
+            check(wingedBeast ? "live Icarus earns removal credit" : "Icarus without a Winged Beast earns no removal credit",
+                main is { State: BotState.SelectIdleCmd } && offered == wingedBeast && (credit > 0) == wingedBeast,
+                $"offered {offered}, credit {credit:0.##}");
+        }
     }
 
     /// <summary>Processes until the engine asks anything at all (chain windows included): (message type, player).</summary>

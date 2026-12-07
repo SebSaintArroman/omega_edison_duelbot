@@ -581,9 +581,11 @@ namespace OmegaBotWrapper.Logging
             var parts = b.Parts.Where(p => !p.Name.Contains(ScoreBreakdown.SubPart) && Math.Abs(p.Value) >= 0.005)
                 .OrderByDescending(p => Math.Abs(p.Value))
                 .Select(p => $"{p.Name}={N(p.Value)}");
-            var row = new List<object> { b.Move, N(b.Score), b.Lines, N(b.LossRate), N(b.Lethal), string.Join(";", parts) };
+            string Score(double value) => b.UsesRawScores
+                ? value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : N(value);
+            var row = new List<object> { b.Move, Score(b.Score), b.Lines, N(b.LossRate), N(b.Lethal), string.Join(";", parts) };
             if (line)
-                row.Add(string.Join(" > ", b.Line.Select(s => $"{(s.Ours ? "" : "op ")}{s.Label} {N(s.Score)}{(s.Rollout ? " r" : "")}")));
+                row.Add(string.Join(" > ", b.Line.Select(s => $"{(s.Ours ? "" : "op ")}{s.Label} {Score(s.Score)}{(s.Rollout ? " r" : "")}")));
             return row.ToArray();
         }
 

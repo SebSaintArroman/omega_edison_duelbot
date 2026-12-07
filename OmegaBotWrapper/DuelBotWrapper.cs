@@ -186,7 +186,7 @@ namespace OmegaBotWrapper
             {
                 BotLogger.Log(BotID, "System", $"Server stopped answering ({(ex.StatusCode is { } code ? $"HTTP {(int)code} {code}" : ex.Message)}): the duel is over or the bot was removed.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not TimeoutException)
             {
                 BotLogger.Error(BotID, "Heartbeat failed", ex);
             }

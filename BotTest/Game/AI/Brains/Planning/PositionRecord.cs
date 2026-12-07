@@ -56,8 +56,10 @@ namespace BotTest.Game.AI.Brains
                 double boardDiff = parts.Where(p => !p.Key.Contains(BoardEvaluator.SubPart)).Sum(p => p.Value);
                 var (ourCards, theirCards) = evaluator.CardAdvantageScores(ours, theirs);
                 var counts = evaluator.CountAdvantage(ours, theirs);
+                if (counts.GravePairs > 0)
+                    parts[BoardEvaluator.LiveVayuPairPart] = BoardEvaluator.LiveVayuPairBonus * counts.GravePairs;
                 double? lethal;
-                try { lethal = evaluator.LethalExposure(ours); }
+                try { lethal = evaluator.LethalExposure(ours, theirs); }
                 catch { lethal = null; }
                 double Part(string name) => parts.GetValueOrDefault(name);
                 var scores = new PositionScores
@@ -69,7 +71,7 @@ namespace BotTest.Game.AI.Brains
                     MonstersUs = counts.OurMonsters, MonstersThem = counts.TheirMonsters, SpellsUs = counts.OurSpells, SpellsThem = counts.TheirSpells,
                     SetTrapValueUs = counts.OurSetTrapAdjustment, SetTrapValueThem = counts.TheirSetTrapAdjustment,
                     GraveValueUs = counts.OurGraveValue, GraveValueThem = counts.TheirGraveValue, GravePairs = counts.GravePairs,
-                    BoardDiff = boardDiff, BoardScore = 1 / (1 + Math.Exp(-boardDiff / BoardEvaluator.Scale)),
+                    BoardDiff = boardDiff,
                     OurBoard = Part(BoardEvaluator.OurBoardDelta), TheirBoard = Part(BoardEvaluator.TheirBoardDelta),
                     Dominance = Part(BoardEvaluator.DominancePart), Threat = Part(BoardEvaluator.ThreatPart),
                     OurClock = Part(BoardEvaluator.OurClockPart), TheirClock = Part(BoardEvaluator.TheirClockPart),

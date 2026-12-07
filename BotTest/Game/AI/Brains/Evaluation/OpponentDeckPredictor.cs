@@ -171,7 +171,7 @@ namespace BotTest.Game.AI.Brains
         {
             if (unknownCards <= 0)
                 return 0;
-            int unknownNow = Math.Max(0, _lastHand - _knownHand.Values.Sum());
+            int unknownNow = Math.Max(0, _lastHand - KnownHandCount);
             if (_deckCount < 0 || unknownNow <= 0)
                 return unknownCards;
             int left = Math.Max(0, deck.MainSize - _deckCount); // cards that have left their deck
@@ -192,31 +192,32 @@ namespace BotTest.Game.AI.Brains
         // ------------------------------------------------------------------ hunches (HiddenCards)
 
         // Replaced whole, never changed in place: a copy of the read (CopyReadFrom) shares them.
-        private Dictionary<(bool Monster, int Zone), Hunch> _setHunches = new();
-        private List<Hunch> _handHunches = new();
+        private Dictionary<(bool Monster, int Zone), int> _setHunches = new();
+        private List<int> _handHunches = new();
+        private Dictionary<int, int> _hunchCopies = new();
         [ThreadStatic] private static bool _withoutHunches;
 
-        [Tunable("The most a hunch can come to count (chance it is right) once what we see makes its card likelier than when it was made.")]
-        public static readonly Tuned<double> HunchCap = new(0.6);
-
-        /// <summary>The hunches about their set cards and unknown hand cards, from now on.</summary>
-        internal void SetHunchReads(Dictionary<(bool Monster, int Zone), Hunch> sets, List<Hunch> hand) 
+        /// <summary>Exact identities supplied to the bot in addition to public reveals.</summary>
+        internal void SetHunchReads(Dictionary<(bool Monster, int Zone), int> sets, List<int> hand)
         {
+            if (_handHunches.SequenceEqual(hand) && _setHunches.Count == sets.Count &&
+                sets.All(pair => _setHunches.TryGetValue(pair.Key, out int id) && id == pair.Value))
+                return;
             (_setHunches, _handHunches) = (sets, hand);
-            _hunchStrengths.Clear();
-            _handHunchesNow = null;
+            _hunchCopies = sets.Values.Concat(hand).GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
+            _weights = null;
+            _frozenChances.Clear();
+            _frozenFlipChances.Clear();
+            _frozenAttackers.Clear();
         }
-
-        // How much each hunch counts now, until the read or the hunches change.
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<(bool Monster, int Zone), double> _hunchStrengths = new();
-        private List<(int Id, double Strength)>? _handHunchesNow;
 
         /// <summary>A chance worked out without the hunches.</summary>
         internal double? Plain(Func<double?> chance)
         {
+            bool before = _withoutHunches;
             _withoutHunches = true;
             try { return chance(); }
-            finally { _withoutHunches = false; }
+            finally { _withoutHunches = before; }
         }
 
         internal static bool IsStopper(int id) => StopperIds.Contains(id);
@@ -224,85 +225,10 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Every card the lists mark as stopping a push (Mirror Force, Bottomless, Book of Moon...).</summary>
         internal static IReadOnlyCollection<int> Stoppers => StopperIds;
 
-        private static double DealWeight(int id, bool? monster) => monster switch { true => MonsterSetWeight(id), false => SetWeight(id), _ => 1 };
-
-        /// <summary>A believable card for a hidden place of theirs (monster: a set monster; not: a set spell/trap; null: the hand), dealt from the deck read. 0: none.</summary>
-        internal int DealGuess(Random rng, bool? monster)
-        {
-            double roll = rng.NextDouble();
-            ListDeck? deck = null;
-            foreach (var (candidate, weight) in Weights())
-            {
-                deck = candidate;
-                if ((roll -= weight) <= 0)
-                    break;
-            }
-            if (deck == null)
-                return 0;
-            double pick = rng.NextDouble() * deck.Main.Keys.Sum(id => DealWeight(id, monster) * Remaining(deck, id));
-            int last = 0;
-            foreach (int id in deck.Main.Keys)
-            {
-                double weight = DealWeight(id, monster) * Remaining(deck, id);
-                if (weight <= 0)
-                    continue;
-                last = id;
-                if ((pick -= weight) <= 0)
-                    break;
-            }
-            return last;
-        }
-
-        /// <summary>The chance DealGuess names this card.</summary>
-        internal double DealChance(int id, bool? monster)
-        {
-            double chance = 0;
-            foreach (var (deck, weight) in Weights())
-            {
-                if (weight < 1e-4)
-                    continue;
-                double total = deck.Main.Keys.Sum(x => DealWeight(x, monster) * Remaining(deck, x));
-                if (total > 0)
-                    chance += weight * DealWeight(id, monster) * Remaining(deck, id) / total;
-            }
-            return chance;
-        }
-
-        // How much a hunch counts now (the chance it was made from the real card): a card that has become likelier than when the hunch was
-        // made counts more (up to HunchCap), one that has become less likely fades, an impossible one is gone.
-        private static double Strength(Hunch hunch, double chanceNow)
-        {
-            if (hunch.Strength >= 1)
-                return 1;
-            if (chanceNow <= 0)
-                return 0;
-            double right = hunch.Strength * chanceNow, decoy = (1 - hunch.Strength) * hunch.DecoyChance;
-            // (A real card no list runs has no decoy chance: it counts as made, never as proof.)
-            return hunch.DecoyChance <= 0 ? hunch.Strength : Math.Min(right / (right + decoy), Math.Max(hunch.Strength, HunchCap));
-        }
-
-        /// <summary>The hunches for the unknown cards of a hand with room for this many, each with how much it counts now.</summary>
-        private List<(int Id, double Strength)> HandHunchesNow(int unknown) =>
-            _withoutHunches || _handHunches.Count == 0 ? new()
-            : (_handHunchesNow ??= _handHunches.Select(h => (h.Id, Strength: Strength(h, DealChance(h.Id, null)))).ToList()).Take(Math.Max(0, unknown)).ToList();
-
-        // The chance none of `unknown` cards is a hit, from the plain chance of none: each hunched card keeps its plain odds for the share its
-        // hunch doesn't count, and is a hit for the share it does when the hunch names one.
-        private static double NoneWithHunches(double plainNone, int unknown, List<(int Id, double Strength)> hunches, Func<int, bool> hit)
-        {
-            if (hunches.Count == 0 || unknown <= 0)
-                return plainNone;
-            double none = Math.Pow(plainNone, Math.Max(0, unknown - hunches.Sum(h => h.Strength)) / unknown);
-            foreach (var (id, strength) in hunches)
-                if (hit(id))
-                    none *= 1 - strength;
-            return none;
-        }
-
         /// <summary>The hunches as the log shows them.</summary>
         internal string DescribeHunches() => string.Join(", ",
-            _setHunches.Where(kv => KnownSet(kv.Key.Monster, kv.Key.Zone) == null && DealWeight(kv.Value.Id, kv.Key.Monster) > 0).OrderBy(kv => kv.Key).Select(kv => $"{(kv.Key.Monster ? "M" : "S")}{kv.Key.Zone + 1} {CardNames.Get(kv.Value.Id)}")
-                .Concat(_handHunches.Count == 0 ? Array.Empty<string>() : new[] { "hand " + string.Join(" / ", _handHunches.Select(h => CardNames.Get(h.Id)).OrderBy(x => x)) }));
+            _setHunches.Where(kv => KnownSet(kv.Key.Monster, kv.Key.Zone) == null).OrderBy(kv => kv.Key).Select(kv => $"{(kv.Key.Monster ? "M" : "S")}{kv.Key.Zone + 1} {CardNames.Get(kv.Value)}")
+                .Concat(_handHunches.Count == 0 ? Array.Empty<string>() : new[] { "hand " + string.Join(" / ", _handHunches.Select(id => CardNames.Get(id)).OrderBy(x => x)) }));
 
         /// <summary>This read becomes a copy of another (a search twin's: the playing brain's read, which the lines never change).</summary>
         internal void CopyReadFrom(OpponentDeckPredictor other)
@@ -318,20 +244,15 @@ namespace BotTest.Game.AI.Brains
                 (other._stamp, other._revealStamp, other._drawsSinceReveal, other._lastHandCount, other._lastHand, other._lastFaceDown);
             (_searched, _searchStamp, _searchSource) = (other._searched?.ToHashSet(), other._searchStamp, other._searchSource);
             _weights = other.Weights(); // replaced, never changed, when the read changes
-            (_setHunches, _handHunches, TrapsNegated) = (other._setHunches, other._handHunches, other.TrapsNegated);
+            (_setHunches, _handHunches, _hunchCopies, TrapsNegated) = (other._setHunches, other._handHunches, other._hunchCopies, other.TrapsNegated);
             _settableCache.Clear();
-            _hunchStrengths.Clear();
-            _handHunchesNow = null;
             _frozenChances.Clear();
             _frozenFlipChances.Clear();
             _frozenAttackers.Clear();
         }
 
-        /// <summary>The chance one unknown hand card of theirs is this card (hunches apart), or null without list data.</summary>
-        public double? HandSlotChance(int cardId) => HasListData ? DealChance(Normalize(cardId), null) : null;
-
         /// <summary>
-        /// How many of their unknown hand cards are expected to be a card this test accepts (an answer to our monsters...), hunches included.
+        /// How many of their unknown hand cards are expected to be a card this test accepts (an answer to our monsters...), from the deck read.
         /// Null without list data.
         /// </summary>
         public double? ExpectedInHand(int unknownCards, Func<int, bool> test)
@@ -359,12 +280,14 @@ namespace BotTest.Game.AI.Brains
             }
             if (included > 0)
                 share /= included;
-            var hunches = HandHunchesNow(unknownCards);
-            return share * (unknownCards - hunches.Sum(h => h.Strength)) + hunches.Where(h => test(h.Id)).Sum(h => h.Strength);
+            return share * unknownCards;
         }
 
         /// <summary>Their face-down card in this zone when we know it for certain, else null.</summary>
         public int? KnownSet(bool monster, int zone) => _knownSets.TryGetValue((monster, zone), out int id) ? id : null;
+
+        internal int? SetIdentity(bool monster, int zone) =>
+            !_withoutHunches && _setHunches.TryGetValue((monster, zone), out int id) ? id : KnownSet(monster, zone);
 
         // One new set zone, and the known hand holds only one kind of card that fits it (spell/trap or monster): that card.
         private void TryPinSet(List<int> newZones, bool monster)
@@ -383,7 +306,7 @@ namespace BotTest.Game.AI.Brains
         private readonly Dictionary<int, int> _setZoneStamp = new();
         // ...and each face-down monster zone.
         private readonly Dictionary<int, int> _monsterSetStamp = new();
-        private Dictionary<ListDeck, double>? _weights;
+        private Dictionary<ListDeck, double>? _weights, _plainWeights;
         private string? _leadingType;
 
         private void ClearLists()
@@ -399,13 +322,14 @@ namespace BotTest.Game.AI.Brains
             _knownSets.Clear();
             _setZoneStamp.Clear();
             _monsterSetStamp.Clear();
-            _weights = null;
+            _weights = _plainWeights = null;
             _leadingType = null;
             _searched = null;
             _searchStamp = -1;
             _deckCount = -1;
             _setHunches = new();
             _handHunches = new();
+            _hunchCopies = new();
         }
 
         /// <summary>
@@ -551,7 +475,7 @@ namespace BotTest.Game.AI.Brains
             _lastHandCount = hand;
 
             if (changed)
-                _weights = null;
+                _weights = _plainWeights = null;
             return LeadingTypeNote();
         }
 
@@ -605,7 +529,17 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>The cards we know are in their hand now (revealed, and not seen leaving it since), one entry per copy.</summary>
-        public List<int> KnownHand() => _knownHand.SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).ToList();
+        internal List<int> PublicKnownHand() => _knownHand.SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).ToList();
+
+        public List<int> KnownHand()
+        {
+            var known = PublicKnownHand();
+            if (!_withoutHunches)
+                known.AddRange(_handHunches);
+            return known;
+        }
+
+        private int KnownHandCount => _knownHand.Values.Sum() + (_withoutHunches ? 0 : _handHunches.Count);
 
         /// <summary> A card we just sent from their hand elsewhere (Trap Dustshoot to the deck): it leaves the
         /// known hand, and the hand count we compare against drops by one, so the next read doesn't mistake it for
@@ -617,6 +551,13 @@ namespace BotTest.Game.AI.Brains
             if (_knownHand.TryGetValue(id, out int n))
             {
                 if (n > 1) _knownHand[id] = n - 1; else _knownHand.Remove(id);
+                _weights = _plainWeights = null;
+            }
+            else if (_handHunches.Contains(id))
+            {
+                var hand = _handHunches.ToList();
+                hand.Remove(id);
+                SetHunchReads(_setHunches, hand);
             }
             if (_lastHand > 0)
                 _lastHand--;
@@ -636,36 +577,41 @@ namespace BotTest.Game.AI.Brains
                 int id = Normalize(raw);
                 _knownHand[id] = _knownHand.GetValueOrDefault(id) + 1;
             }
+            SetHunchReads(_setHunches, new());
             _revealStamp = ++_stamp;
             _drawsSinceReveal = 0;
-            _weights = null;
+            _weights = _plainWeights = null;
             return LeadingTypeNote();
         }
 
         // Copies of a card we know they have (seen out in the open, or known in hand).
-        private int Known(int id) => _seen.GetValueOrDefault(id) + _knownHand.GetValueOrDefault(id);
+        private int Known(int id) => _seen.GetValueOrDefault(id) + _knownHand.GetValueOrDefault(id) +
+            (_withoutHunches ? 0 : _hunchCopies.GetValueOrDefault(id));
 
         // Per list, its unseen settable cards (weighted), valid while the read is unchanged (built with the
         // weights): describing a zone asks for it once per candidate card, so recomputing it each time made a
         // decision take ~100 ms.
-        private readonly Dictionary<(ListDeck Deck, bool Monster), double> _settableCache = new();
+        private readonly Dictionary<(ListDeck Deck, bool Monster, bool Plain), double> _settableCache = new();
 
         private double RemainingSettable(ListDeck deck, bool monster, Func<int, double> weightOf)
         {
-            if (!_settableCache.TryGetValue((deck, monster), out double value))
-                _settableCache[(deck, monster)] = value = deck.Main.Keys.Sum(x => weightOf(x) * Remaining(deck, x));
+            if (!_settableCache.TryGetValue((deck, monster, _withoutHunches), out double value))
+                _settableCache[(deck, monster, _withoutHunches)] = value = deck.Main.Keys.Sum(x => weightOf(x) * Remaining(deck, x));
             return value;
         }
 
         private Dictionary<ListDeck, double> Weights()
         {
-            if (_weights != null)
-                return _weights;
+            bool plain = _withoutHunches && _hunchCopies.Count > 0;
+            ref var cached = ref (plain ? ref _plainWeights : ref _weights);
+            if (cached != null)
+                return cached;
             _settableCache.Clear(); // the read changed: recount
-            _hunchStrengths.Clear();
-            _handHunchesNow = null;
             var weights = new Dictionary<ListDeck, double>();
-            var known = _seen.Keys.Concat(_knownHand.Keys).Distinct().Where(id => Data.Value.Kinds.ContainsKey(id)).ToList();
+            var cards = _seen.Keys.Concat(_knownHand.Keys);
+            if (!plain)
+                cards = cards.Concat(_hunchCopies.Keys);
+            var known = cards.Distinct().Where(id => Data.Value.Kinds.ContainsKey(id)).ToList();
             foreach (var deck in Data.Value.Decks)
             {
                 int missing = 0;
@@ -679,7 +625,7 @@ namespace BotTest.Game.AI.Brains
             double total = weights.Values.Sum();
             foreach (var deck in weights.Keys.ToList())
                 weights[deck] = total > 0 ? weights[deck] / total : 1.0 / weights.Count;
-            return _weights = weights;
+            return cached = weights;
         }
 
         /// <summary>The deck types they're likely on, most likely first.</summary>
@@ -727,17 +673,25 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         public List<int> RemainingDeck()
         {
-            if (!HasListData)
-                return new List<int>();
-            var weights = Weights();
-            if (weights.Count == 0)
-                return new List<int>();
-            var deck = weights.OrderByDescending(kv => kv.Value).First().Key;
-            return deck.Main.Keys.SelectMany(id => Enumerable.Repeat(id, Remaining(deck, id))).ToList();
+            return MostLikelyList() is { } deck
+                ? deck.Main.Keys.SelectMany(id => Enumerable.Repeat(id, Remaining(deck, id))).ToList()
+                : new();
         }
 
+        /// <summary>The estimated Extra Deck from the same inferred list as the main deck, minus the copies currently outside it.</summary>
+        internal List<int> RemainingExtraDeck(IEnumerable<int> outsideExtra)
+        {
+            if (MostLikelyList() is not { } deck)
+                return new();
+            var copiesOut = outsideExtra.Select(Normalize).GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
+            return deck.Extra.SelectMany(card => Enumerable.Repeat(card.Key, Math.Max(0, card.Value - copiesOut.GetValueOrDefault(card.Key)))).ToList();
+        }
+
+        private ListDeck? MostLikelyList() =>
+            HasListData ? Weights().OrderByDescending(kv => kv.Value).FirstOrDefault().Key : null;
+
         private int Remaining(ListDeck deck, int id) =>
-            Math.Max(0, deck.Main.GetValueOrDefault(id) - _seen.GetValueOrDefault(id) - _knownHand.GetValueOrDefault(id));
+            Math.Max(0, deck.Main.GetValueOrDefault(id) - Known(id));
 
         /// <summary>
         /// Chance their face-down spell/trap in this zone is the given card, or null without list data. Per list: its
@@ -773,7 +727,6 @@ namespace BotTest.Game.AI.Brains
                     return;
                 _trapsNegated = value;
                 _frozenChances.Clear(); // a line of a search copy can negate traps or free them
-                _hunchStrengths.Clear();
             }
         }
         private bool _trapsNegated;
@@ -792,14 +745,7 @@ namespace BotTest.Game.AI.Brains
         private readonly System.Collections.Concurrent.ConcurrentDictionary<int, double?> _frozenFlipChances = new();
 
         private double? FaceDownChance(bool monster, int zone, int cardId) =>
-            Frozen ? _frozenChances.GetOrAdd((monster, zone, cardId), k => FaceDownChanceCore(k.Monster, k.Zone, k.Id)) : FaceDownChanceCore(monster, zone, cardId);
-
-        // Working out the plain chance of the card a hunch names.
-        [ThreadStatic] private static bool _inHunchOdds;
-
-        // A negated trap's hunch: its plain chance reads 0 (no threat), but it still says the card isn't something else.
-        private double HunchStrengthNow(bool monster, int zone, Hunch hunch, double plain) =>
-            !monster && TrapsNegated && IsTrap(hunch.Id) ? hunch.Strength : Strength(hunch, plain);
+            Frozen && !_withoutHunches ? _frozenChances.GetOrAdd((monster, zone, cardId), k => FaceDownChanceCore(k.Monster, k.Zone, k.Id)) : FaceDownChanceCore(monster, zone, cardId);
 
         private double? FaceDownChanceCore(bool monster, int zone, int cardId)
         {
@@ -808,8 +754,7 @@ namespace BotTest.Game.AI.Brains
             // A negated trap still takes up the zone (it can be the set card) but it can't be activated: as a threat it's 0.
             if (!monster && TrapsNegated && IsTrap(Normalize(cardId)))
                 return 0;
-            // Known for certain (set from a fully known hand): that card and no other.
-            if (KnownSet(monster, zone) is int pinned)
+            if (SetIdentity(monster, zone) is int pinned)
                 return Normalize(cardId) == pinned ? 1 : 0;
             Func<int, double> weightOf = monster ? MonsterSetWeight : SetWeight;
             int id = Normalize(cardId);
@@ -827,7 +772,7 @@ namespace BotTest.Game.AI.Brains
                 double p = fromDeck;
                 if (afterReveal && knownSettable > 0)
                 {
-                    int unknownPool = Math.Max(1, deck.MainSize - _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) - _knownHand.Values.Sum());
+                    int unknownPool = Math.Max(1, deck.MainSize - _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) - KnownHandCount);
                     double drawnSettable = _drawsSinceReveal * remainingSettable / unknownPool;
                     double fromHand = knownSettable / (knownSettable + drawnSettable);
                     p = fromHand * weightOf(id) * _knownHand.GetValueOrDefault(id) / knownSettable + (1 - fromHand) * fromDeck;
@@ -848,7 +793,7 @@ namespace BotTest.Game.AI.Brains
                     foreach (var (deck, weight) in Weights())
                         if (weight >= 1e-4)
                         {
-                            int unknownPool = Math.Max(1, deck.MainSize - _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) - _knownHand.Values.Sum());
+                            int unknownPool = Math.Max(1, deck.MainSize - _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) - KnownHandCount);
                             perCard += weight * RemainingSettable(deck, monster, weightOf) / unknownPool;
                         }
                     double others = Math.Max(0, _lastHand) * perCard; // the hand they set from, less the set card itself
@@ -856,22 +801,6 @@ namespace BotTest.Game.AI.Brains
                     double inSearch = shares.GetValueOrDefault(id) * weightOf(id) / searchSettable;
                     chance = fromSearch * inSearch + (1 - fromSearch) * chance;
                 }
-            }
-            // The hunch about this card: its odds lean on it for what it counts.
-            if (!_withoutHunches && _setHunches.TryGetValue((monster, zone), out var hunch) && hunch.Id > 0 && !_inHunchOdds)
-            {
-                if (!_hunchStrengths.TryGetValue((monster, zone), out double strength))
-                {
-                    double named = chance;
-                    if (hunch.Id != id)
-                    {
-                        _inHunchOdds = true;
-                        try { named = FaceDownChanceCore(monster, zone, hunch.Id) ?? 0; }
-                        finally { _inHunchOdds = false; }
-                    }
-                    _hunchStrengths[(monster, zone)] = strength = HunchStrengthNow(monster, zone, hunch, named);
-                }
-                chance = (1 - strength) * chance + (hunch.Id == id ? strength : 0);
             }
             return chance;
         }
@@ -881,7 +810,7 @@ namespace BotTest.Game.AI.Brains
         /// Assailant), or null without list data.
         /// </summary>
         public double? FlipDestroyChance(int zone) =>
-            Frozen ? _frozenFlipChances.GetOrAdd(zone, FlipDestroyChanceCore) : FlipDestroyChanceCore(zone);
+            Frozen && !_withoutHunches ? _frozenFlipChances.GetOrAdd(zone, FlipDestroyChanceCore) : FlipDestroyChanceCore(zone);
 
         private double? FlipDestroyChanceCore(int zone) =>
             HasListData ? Data.Value.Kinds.Where(kv => kv.Value == 'F').Sum(kv => MonsterZoneChance(zone, kv.Key) ?? 0) : null;
@@ -907,6 +836,8 @@ namespace BotTest.Game.AI.Brains
         {
             if (!HasListData)
                 return new List<(int, double)>();
+            if (SetIdentity(true, zone) is int known)
+                return new() { (known, 1) };
             return Data.Value.Kinds.Where(kv => kv.Value is 'M' or 'F' or 'f').Select(kv => (Id: kv.Key, Chance: FaceDownChance(true, zone, kv.Key) ?? 0))
                 .Where(x => x.Chance >= 0.01).OrderByDescending(x => x.Chance).Take(top).ToList();
         }
@@ -931,7 +862,7 @@ namespace BotTest.Game.AI.Brains
             if (!HasListData || handCount <= 0)
                 return new List<(int, double)>();
             // Only the cards of the lists they're likely on (thousands of cards across all lists otherwise).
-            return LikelyCards().Concat(_handHunches.Select(h => h.Id)).Distinct().Where(id => Data.Value.Kinds.TryGetValue(id, out char k) && k == 'M')
+            return LikelyCards().Concat(KnownHand()).Distinct().Where(id => Data.Value.Kinds.TryGetValue(id, out char k) && k == 'M')
                 .Select(id => (Id: id, Chance: HandChance(id, handCount) ?? 0))
                 .Where(x => x.Chance >= 0.05)
                 .OrderByDescending(x => x.Chance).Take(top).ToList();
@@ -999,7 +930,7 @@ namespace BotTest.Game.AI.Brains
             var monsters = new List<int>();
             for (int i = 0; i < setMonsters; i++)
                 monsters.Add(TakeWeighted(MonsterSetWeight));
-            var hand = _knownHand.SelectMany(kv => Enumerable.Repeat(kv.Key, kv.Value)).Take(handCount).ToList();
+            var hand = KnownHand().Take(handCount).ToList();
             while (hand.Count < handCount && pool.Count > 0)
                 hand.Add(TakeWeighted(_ => 1));
             var rest = pool.OrderBy(_ => rng.Next()).ToList();
@@ -1075,7 +1006,7 @@ namespace BotTest.Game.AI.Brains
         public double[]? AttackerChances(int[] thresholds, int unknownCards, Func<int, (int Attack, int Level)?> stats, int maxLevel = 4) =>
             // A frozen read (a search copy's) asks the same question at every decision of every line. The
             // thresholds are a fixed array, so its identity is part of the key.
-            Frozen
+            Frozen && !_withoutHunches
                 ? _frozenAttackers.GetOrAdd((thresholds, unknownCards, maxLevel), _ => AttackerChancesCore(thresholds, unknownCards, stats, maxLevel))?.ToArray()
                 : AttackerChancesCore(thresholds, unknownCards, stats, maxLevel);
 
@@ -1096,18 +1027,8 @@ namespace BotTest.Game.AI.Brains
             if (!HasListData || unknownCards <= 0)
                 return null;
             var result = new double[thresholds.Length];
-            int seen = _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) + _knownHand.Values.Sum();
+            int seen = _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) + KnownHandCount;
             double included = 0;
-            // (unknownCards counts their next draw too: no hunch about that one.)
-            var hunches = HandHunchesNow(unknownCards);
-            int HunchAttack(int id)
-            {
-                if (stats(id) is not { } s)
-                    return -1;
-                bool tagged = taggedThreat != null && taggedThreat(id);
-                return s.Level > maxLevel && !tagged ? -1 : tagged || effectThreat != null && effectThreat(id) ? int.MaxValue : s.Attack;
-            }
-            var hunchAttacks = hunches.Select(h => h.Id).Distinct().ToDictionary(id => id, HunchAttack);
             foreach (var (deck, weight) in Weights())
             {
                 if (weight < 1e-4)
@@ -1138,8 +1059,6 @@ namespace BotTest.Game.AI.Brains
                 {
                     int r = attackers.Where(a => a.Attack >= thresholds[t]).Sum(a => a.Count);
                     double none = NoneDrawn(deck.MainSize, r, draws);
-                    int threshold = thresholds[t];
-                    none = NoneWithHunches(none, unknownCards, hunches, id => hunchAttacks[id] >= threshold);
                     if (extraBest >= thresholds[t] && thresholds[t] > 0)
                         none *= 1 - BoardEvaluator.ExtraDeckAttackerChance;
                     result[t] += weight * (1 - none);
@@ -1160,15 +1079,13 @@ namespace BotTest.Game.AI.Brains
             if (!HasListData)
                 return null;
             int id = Normalize(cardId);
-            if (_knownHand.GetValueOrDefault(id) > 0)
+            if (_knownHand.GetValueOrDefault(id) > 0 || (!_withoutHunches && _handHunches.Contains(id)))
                 return 1;
-            int unknownHand = Math.Max(0, handCount - _knownHand.Values.Sum());
+            int unknownHand = Math.Max(0, handCount - KnownHandCount);
             double chance = 0;
-            var hunches = HandHunchesNow(unknownHand);
             foreach (var (deck, weight) in Weights())
             {
                 double none = NoneDrawn(deck.MainSize, Remaining(deck, id), CountedDraws(deck, unknownHand));
-                none = NoneWithHunches(none, unknownHand, hunches, named => named == id);
                 chance += weight * (1 - none);
             }
             // The unseen search: this card is the one fetched with its share.

@@ -37,7 +37,9 @@ public static class TexelFitter
             ("Spells/traps (count)", $"{plus} * (spells_us - spells_them)", "PlusOneBonus"),
             ("Set trap values", $"{plus} * (set_trap_value_us - set_trap_value_them)", "set trap values"),
             ("Graveyard values", $"{plus} * (grave_value_us - grave_value_them)", "GraveValue"),
-            ("Live Vayu pairs", $"{plus} * grave_pairs", "grave pairs"),
+            ("Live Vayu pairs", $"{plus} * CASE WHEN p.grave_pairs > 0 THEN COALESCE((SELECT part.value FROM {{parts_table}} part " +
+                $"JOIN part_names name ON name.id = part.part_id WHERE part.position_id = p.id AND name.name = '{BotTest.Game.AI.Brains.BoardEvaluator.LiveVayuPairPart}'), p.grave_pairs) ELSE 0 END",
+                "grave pairs"),
         };
     }
 
@@ -90,7 +92,7 @@ public static class TexelFitter
         double k = GoldenSection(x => LogLoss(rows, ones, x), 0.25, 50);
         Say();
         Say("Stage 1: the score's scale K (card units for a 73% win chance) with today's weights");
-        Say($"  fitted K = {k:0.00}  (log-loss {LogLoss(rows, ones, k):0.0000});  the search's Scale = {scale:0.##} (log-loss {LogLoss(rows, ones, scale):0.0000});  coin flip 0.6931");
+        Say($"  fitted K = {k:0.00}  (log-loss {LogLoss(rows, ones, k):0.0000});  baseline K = {scale:0.##} (log-loss {LogLoss(rows, ones, scale):0.0000});  coin flip 0.6931");
 
         // Stage 2: one multiplier per term at K, the L2 pull towards 1 picked by cross-validation over whole duels.
         var rng = new Random(seed);
@@ -176,7 +178,7 @@ public static class TexelFitter
         using (var command = connection.CreateCommand())
         {
             command.CommandText =
-                $"SELECT {columns}, p.result, p.duel_id, CASE p.seat WHEN 0 THEN d.deck0 ELSE d.deck1 END, " +
+                $"SELECT {columns.Replace("{parts_table}", "sim_parts")}, p.result, p.duel_id, CASE p.seat WHEN 0 THEN d.deck0 ELSE d.deck1 END, " +
                 "CASE p.seat WHEN 0 THEN d.tuning0 ELSE d.tuning1 END, d.error, d.reason, d.time " +
                 "FROM sim_positions p JOIN sim_duels d ON d.id = p.duel_id";
             using var reader = command.ExecuteReader();
@@ -213,7 +215,7 @@ public static class TexelFitter
         {
             using var command = connection.CreateCommand();
             command.CommandText =
-                $"SELECT {columns}, p.result, p.duel_id, d.deck, d.started " +
+                $"SELECT {columns.Replace("{parts_table}", "live_parts")}, p.result, p.duel_id, d.deck, d.started " +
                 "FROM live_positions p JOIN live_duels d ON d.id = p.duel_id";
             using var reader = command.ExecuteReader();
             int n = Terms.Length;

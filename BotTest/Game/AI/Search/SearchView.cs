@@ -7,6 +7,8 @@ namespace BotTest.Game.AI.Search
     /// <summary>A card on the field as the bot sees it. Code 0 = face-down and unknown.</summary>
     internal readonly record struct EffectMark(int Side, bool Monster, int Zone, int Code, int Source, int Text);
 
+    internal readonly record struct SearchHandHunch(int Id, double Chance);
+
     internal sealed record ViewCard(int Code, int Sequence, uint Position, int Owner, bool Attacked,
         (int Controller, int Location, int Sequence)? EquipTarget,
         List<(int Controller, int Location, int Sequence)> Targets,
@@ -93,6 +95,7 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Cards we know are in their hand (seen going back to it, revealed by Trap Dustshoot...): the search plays them.</summary>
         public List<int> EnemyKnownHand { get; } = new();
+        public List<SearchHandHunch> EnemyHandHunches { get; } = new();
 
         /// <summary>Effects other cards gave a face-up card, as Omega shows them on it (EffectHistory): side, whether a monster, zone, the card,
         /// the card that gave it and the number of the text. Not copied to clones: read once, as the board is seen.</summary>
@@ -218,6 +221,9 @@ namespace BotTest.Game.AI.Search
         /// <summary>Their Extra Deck monsters we saw them use this turn (a replay from the turn's start summons them again).</summary>
         public List<int> EnemyKnownExtra { get; } = new();
 
+        /// <summary>Their inferred Extra Deck at this snapshot, estimated from public information and the deck read.</summary>
+        public List<int> EnemyInferredExtra { get; } = new();
+
         /// <summary>Cards on top of their deck, first = next draw (a replay: the card their turn's draw really gave them).</summary>
         public List<int> EnemyDeckTop { get; } = new();
 
@@ -283,6 +289,7 @@ namespace BotTest.Game.AI.Search
             v.Forbidden.AddRange(Forbidden);
             v.Allowed.AddRange(Allowed);
             v.EnemyKnownExtra.AddRange(EnemyKnownExtra);
+            v.EnemyInferredExtra.AddRange(EnemyInferredExtra);
             v.EnemyDeckTop.AddRange(EnemyDeckTop);
             v.EnemyDeckKnown.AddRange(EnemyDeckKnown);
             v.EnemyDeckRest.AddRange(EnemyDeckRest);
@@ -297,6 +304,7 @@ namespace BotTest.Game.AI.Search
             v.OwnBanished.AddRange(OwnBanished); v.OwnExtra.AddRange(OwnExtra);
             v.OwnMonsters.AddRange(OwnMonsters); v.OwnSpells.AddRange(OwnSpells);
             v.EnemyGrave.AddRange(EnemyGrave); v.EnemyBanished.AddRange(EnemyBanished); v.EnemyKnownHand.AddRange(EnemyKnownHand);
+            v.EnemyHandHunches.AddRange(EnemyHandHunches);
             v.EnemyMonsters.AddRange(EnemyMonsters); v.EnemySpells.AddRange(EnemySpells);
             foreach (var kv in OwnGraveImproper) v.OwnGraveImproper[kv.Key] = kv.Value;
             foreach (var kv in EnemyGraveImproper) v.EnemyGraveImproper[kv.Key] = kv.Value;
@@ -421,13 +429,13 @@ namespace BotTest.Game.AI.Search
                 .Concat(OwnMonsters.Select(c => c.Code)).Concat(OwnSpells.Select(c => c.Code))
                 .Concat(EnemyGrave).Concat(EnemyBanished)
                 .Concat(EnemyMonsters.Select(c => c.Code)).Concat(EnemySpells.Select(c => c.Code))
-                .Concat(EnemyKnownHand).Concat(EnemyKnownExtra).Concat(EnemyDeckTop).Concat(EnemyDeckKnown).Concat(EnemyDeckRest).Concat(EnemySetMonsterOdds.Values.SelectMany(odds => odds.Select(o => o.Id)))
-                .Append(UnknownSetMonster).Append(InertCard).Append(HarmlessSetCard);
+                .Concat(EnemyKnownHand).Concat(EnemyKnownExtra).Concat(EnemyInferredExtra).Concat(EnemyDeckTop).Concat(EnemyDeckKnown).Concat(EnemyDeckRest).Concat(EnemySetMonsterOdds.Values.SelectMany(odds => odds.Select(o => o.Id)))
+                .Concat(EnemyHandHunches.Select(h => h.Id)).Append(UnknownSetMonster).Append(InertCard).Append(HarmlessSetCard);
 
         /// <summary>One complete position: our deck shuffled, their hidden cards dealt from the deck read.</summary>
         /// <param name="setCards">A scenario's cards for their unknown set spells/traps, by zone (Mcts.Scenarios); the zones it leaves out
         /// get the harmless stand-in.</param>
-        public SearchPosition Determinize(Random rng, IReadOnlyDictionary<int, int>? setCards = null)
+        public SearchPosition Determinize(Random rng, IReadOnlyDictionary<int, int>? setCards = null, bool includeAllHandHunches = false)
         {
             bool Known(int id) => SearchHost.Knows(id);
 
@@ -517,15 +525,22 @@ namespace BotTest.Game.AI.Search
                 int code = card.Code;
                 if (code <= 0)
                 {
-                    // Unknown: one of the deck read's likely sets for this zone, dealt by its chance (cards the engine knows only);
-                    // without a read, a plain body holds the zone.
+                    // Sample the named cards at their estimated probabilities. The plain body
+                    // represents the remaining probability for cards the deck read did not name.
                     code = UnknownSetMonster;
                     if (EnemySetMonsterOdds.TryGetValue(card.Sequence, out var odds))
                     {
-                        var usable = odds.Where(o => o.Chance > 0 && Known(o.Id)).ToList();
-                        double roll = rng.NextDouble() * usable.Sum(o => o.Chance);
-                        foreach (var (id, chance) in usable)
-                            if ((roll -= chance) <= 0) { code = id; break; }
+                        double roll = rng.NextDouble();
+                        foreach (var (id, chance) in odds)
+                        {
+                            if (chance <= 0 || !Known(id))
+                                continue;
+                            if ((roll -= chance) < 0)
+                            {
+                                code = id;
+                                break;
+                            }
+                        }
                     }
                 }
                 Field(card, 1, SearchPosition.LocMZone, code);
@@ -599,14 +614,16 @@ namespace BotTest.Game.AI.Search
                     position.Add(deck[i], 0, SearchPosition.LocDeck, 0, SearchPosition.PosFaceDown).KnownDeckTop = i < knownTopCount;
             Pile(EnemyGrave, 1, SearchPosition.LocGrave, SearchPosition.PosFaceUp, EnemyGraveImproper, EnemyArrivedThisTurn);
             Pile(EnemyBanished, 1, SearchPosition.LocRemoved, SearchPosition.PosFaceUp, EnemyBanishedImproper, EnemyArrivedThisTurn);
-            // No guessing at their unknown cards: only the cards we know are in their hand; their draws are inert
-            // (Bubble Blaster, an equip only for Bubbleman), so their turn plays out with what we know. What their
-            // unknown cards might do is the evaluator's threat term instead (BoardEvaluator.Threat).
             var knownHand = EnemyKnownHand.Where(Known).ToList();
             Pile(knownHand, 1, SearchPosition.LocHand, SearchPosition.PosFaceDown);
-            // Their other hand cards as inert stand-ins (still no guessing at what they are): effects that need
-            // cards in their hand see the right count.
-            Pile(Enumerable.Repeat(InertCard, Math.Max(0, EnemyHandCount - knownHand.Count)), 1, SearchPosition.LocHand, SearchPosition.PosFaceDown);
+            // Sample one hunch per unconfirmed slot, independently within each set-card scenario. Leave the
+            // rest as inert cards so effects still see the correct hand size.
+            int unknownHandCount = Math.Max(0, EnemyHandCount - knownHand.Count);
+            var hunchedHand = EnemyHandHunches.Take(unknownHandCount)
+                .Select(h => Known(h.Id) && (includeAllHandHunches || h.Chance >= 1 || rng.NextDouble() < h.Chance) ? h.Id : InertCard)
+                .ToList();
+            Pile(hunchedHand.Concat(Enumerable.Repeat(InertCard, unknownHandCount - hunchedHand.Count)),
+                1, SearchPosition.LocHand, SearchPosition.PosFaceDown);
             // Their deck: inert, each at sequence 0 (on top, no shuffle), then the cards we know are on top (EnemyDeckTop), last = top.
             for (int i = 0; i < 10; i++)
                 position.Add(InertCard, 1, SearchPosition.LocDeck, 0, SearchPosition.PosFaceDown);
@@ -619,8 +636,24 @@ namespace BotTest.Game.AI.Search
             foreach (int id in Enumerable.Reverse(EnemyDeckTop))
                 if (Known(id))
                     position.Add(id, 1, SearchPosition.LocDeck, 0, SearchPosition.PosFaceDown);
-            Pile(EnemyKnownExtra, 1, SearchPosition.LocExtra, SearchPosition.PosFaceDown);
+            Pile(EnemyExtraForLine(), 1, SearchPosition.LocExtra, SearchPosition.PosFaceDown);
             return position;
+        }
+
+        private IEnumerable<int> EnemyExtraForLine()
+        {
+            if (EnemyInferredExtra.Count == 0)
+                return EnemyKnownExtra;
+            var known = EnemyKnownExtra.Where(SearchHost.Knows).ToList();
+            var inferred = EnemyInferredExtra.Where(SearchHost.Knows).ToList();
+            foreach (int id in known)
+            {
+                int canonical = OpponentDeckPredictor.Normalize(id);
+                int duplicate = inferred.FindIndex(card => OpponentDeckPredictor.Normalize(card) == canonical);
+                if (duplicate >= 0)
+                    inferred.RemoveAt(duplicate);
+            }
+            return known.Concat(inferred.Take(Math.Max(0, EnemyExtraCount - known.Count)));
         }
     }
 }

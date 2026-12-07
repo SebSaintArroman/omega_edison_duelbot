@@ -3,6 +3,7 @@ using DuelSim.Engine;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.States;
 using OmegaBotWrapper.Struct;
+using static BotTest.Game.AI.CardId;
 
 namespace BotTest.Game.AI.Search
 {
@@ -28,13 +29,244 @@ namespace BotTest.Game.AI.Search
         [Tunable("A face-down monster's assumed strength (unknown: an average set monster).", Section = "Search")]
         private static readonly Tuned<int> UnknownStrength = new(1500);
 
-        public static byte[] Answer(Prompt prompt, Random rng, LineState line, DuelHost host)
+        // The engine offers legal chains, even if paying for removal can only hit our own cards.
+        internal static bool CanActivateRemoval(DuelHost host, int player, DynamicCard card)
+        {
+            int id = card.ID;
+            bool destroyCard = SearchHost.Is(id, RaigekiBreak);
+            bool bounceMonster = SearchHost.Is(id, CompulsoryEvacuationDevice);
+            bool destroyBackrow = SearchHost.Is(id, MysticalSpaceTyphoon) || SearchHost.Is(id, DustTornado);
+            if (!destroyCard && !bounceMonster && !destroyBackrow)
+                return true;
+
+            var at = card.CurrentCoordinates;
+            if (destroyCard && !CardRules.ReactiveTrapMayActivate(RaigekiBreak, host.TurnPlayer == player,
+                    (DuelPhase)host.Phase, host.Doomed(player, at.Location, at.Sequence), host.IsOpponentAttacking(player)))
+                return false;
+
+            var other = host.Summary(1 - player);
+            if (!destroyBackrow && other.Monsters.Count > 0)
+                return true;
+            if (!bounceMonster && other.SpellCodes.Any(spell => !spell.FaceUp ||
+                    (SearchHost.Type(spell.Code) & (int)(CardType.Continuous | CardType.Field | CardType.Equip)) != 0))
+                return true;
+
+            // Compulsory can save its controller's monster from an effect or a losing battle.
+            if (!bounceMonster)
+                return false;
+            if (EndangeredBattler(host, player) != null)
+                return true;
+            for (int zone = 0; zone < 7; zone++)
+                if (host.Doomed(player, (int)CardLocation.MonsterZone, zone) &&
+                    host.CardAt(player, 0, (int)CardLocation.MonsterZone, zone) != null)
+                    return true;
+            return false;
+        }
+
+        internal static HashSet<int> BlockedRemovalActivations(DuelHost? host, int player, DynamicCard[]? activable, bool futureFusion = false)
+        {
+            var blocked = new HashSet<int>();
+            if (host != null && activable != null)
+                foreach (var card in activable)
+                    if (!CanUseRemoval(host, player, card, futureFusion) && card.ActionActivateIndex is { } activations)
+                        foreach (var activation in activations)
+                            blocked.Add(activation.ActionIndex);
+            return blocked;
+        }
+
+        private static bool CanUseRemoval(DuelHost host, int player, DynamicCard card, bool futureFusion) =>
+            DestructionTargets.CanActivate(host, player, card.ID, futureFusion) &&
+            (player == 0 || CanActivateRemoval(host, player, card));
+
+        internal static List<int> ChainChoices(DuelHost? host, int player, DynamicCard[] offered, bool forced, bool futureFusion = false)
+        {
+            var indices = Enumerable.Range(0, offered.Length);
+            if (host == null)
+                return indices.ToList();
+            var choices = indices.Where(i => CanUseRemoval(host, player, offered[i], futureFusion)).ToList();
+            if (player == 1 && host.InDamageStep && host.BattlingCards(player) is { Own: { } battler, Opponent: var other })
+            {
+                var boosts = choices.Where(i => IsHandBattleBoost(offered[i])).ToList();
+                if (boosts.Count > 0)
+                {
+                    var useful = UsefulHandBoosts(host, player, offered, boosts, battler, other);
+                    choices.RemoveAll(i => boosts.Contains(i) && !useful.Contains(i));
+                }
+            }
+            // A forced prompt can include optional quick effects alongside a mandatory effect.
+            // Keep legal responses available if the engine requires a choice and every card was filtered.
+            return forced && choices.Count == 0 ? indices.ToList() : choices;
+        }
+
+        internal static bool IsUsefulRemovalTarget(DuelHost host, int player, int hint, DynamicCard target)
+        {
+            var at = target.CurrentCoordinates; // Controllers in a prompt are already relative to the chooser.
+            if (at.Location is not ((byte)CardLocation.MonsterZone or (byte)CardLocation.SpellZone))
+                return false;
+            if (at.Controller != 0)
+                return true;
+            if (hint != (int)DHint.RTOHAND || at.Location != (byte)CardLocation.MonsterZone)
+                return false;
+            return host.Doomed(player, at.Location, at.Sequence) ||
+                EndangeredBattler(host, player)?.CurrentCoordinates.Sequence == at.Sequence;
+        }
+
+        private static DynamicCard? EndangeredBattler(DuelHost host, int player)
+        {
+            if (!host.IsOpponentAttacking(player) ||
+                host.BattlingCards(player) is not { Own: { } defender, Opponent: { } attacker })
+                return null;
+            bool wouldBeDestroyed = (defender.Position & 0x1) != 0
+                ? attacker.Attack > 0 && attacker.Attack >= defender.Attack
+                : attacker.Attack > defender.Defense;
+            return wouldBeDestroyed ? defender : null;
+        }
+
+        // Cheap tactical checks at the engine's actual prompts, shared by tree and rollout play.
+        internal static (byte[] Packet, string Reason)? OpponentTactic(Prompt prompt, DuelHost host, LineState line)
+        {
+            if (prompt.Player != 1)
+                return null;
+            const int player = 1;
+            int opponentLp = host.LifePoints(0);
+            switch (prompt.Data)
+            {
+                case IdleCmdData { CanBattlePhase: true } idle:
+                {
+                    var defending = host.Summary(0);
+                    if (defending.Monsters.Any(m => !m.FaceUp))
+                        break;
+                    var own = host.Summary(player);
+                    var attackers = own.Monsters.Where(m => m.FaceUp && m.AttackPosition && m.Attack > 0)
+                        .Select(m => m.Attack).ToList();
+                    var defenders = VisibleDefenders(defending);
+                    if (LethalPlan(attackers, defenders, opponentLp, fixedFirst: false) != null)
+                        return (SearchActions.Packet((int)MainAction.ToBattlePhase, 0), "enter battle for lethal");
+                    // On an open Main Phase prompt, a legal change from defence can itself complete lethal.
+                    foreach (var card in idle.ReposableCards ?? Array.Empty<DynamicCard>())
+                    {
+                        if ((card.Position & 0x4) == 0 || card.Attack <= 0 ||
+                            card.ActionIndex is not { Length: > (int)MainAction.Repos } indices)
+                            continue;
+                        attackers.Add(card.Attack);
+                        bool lethal = LethalPlan(attackers, defenders, opponentLp, fixedFirst: false) != null;
+                        attackers.RemoveAt(attackers.Count - 1);
+                        if (lethal)
+                            return (SearchActions.Packet((int)MainAction.Repos, indices[(int)MainAction.Repos]), "switch to attack for lethal");
+                    }
+                    foreach (var card in idle.SummonableCards ?? Array.Empty<DynamicCard>())
+                        if (card.Level is > 0 and <= 4 && card.Attack > 0 &&
+                            card.ActionIndex is { Length: > (int)MainAction.Summon } indices && LethalWith(card.Attack))
+                            return (SearchActions.Packet((int)MainAction.Summon, indices[(int)MainAction.Summon]), "Normal Summon for lethal");
+                    foreach (var card in idle.ActivableCards ?? Array.Empty<DynamicCard>())
+                        if (card.CurrentCoordinates.Location == (byte)CardLocation.Grave &&
+                            SearchHost.Is(card.ID, BlackwingVayuTheEmblemOfHonor) &&
+                            card.ActionActivateIndex is { Length: > 0 } activations &&
+                            VayuAttacks(own.GraveCodes, host.ExtraDeckCodes(player)).Any(LethalWith))
+                            return (SearchActions.Packet((int)MainAction.Activate, activations[0].ActionIndex), "use Vayu to complete lethal");
+                    break;
+
+                    bool LethalWith(int attack)
+                    {
+                        attackers.Add(attack);
+                        bool lethal = LethalPlan(attackers, defenders, opponentLp, fixedFirst: false) != null;
+                        attackers.RemoveAt(attackers.Count - 1);
+                        return lethal;
+                    }
+                }
+                case BattleCmdData battle:
+                {
+                    var defending = host.Summary(0);
+                    if (defending.Monsters.All(m => m.FaceUp) && LethalAttack(battle, defending, line) is { } attack)
+                        return (attack, "attack for lethal");
+                    break;
+                }
+                case SelectCardData { SelectionHint: (int)DHint.ATTACKTARGET, SelectableCards: { Length: > 0 } cards }
+                    when cards.All(c => (c.Position & 0x5) != 0) && LethalTarget(cards, line, opponentLp) is { } lethal:
+                    return (new byte[] { 1, (byte)lethal[0] }, "choose the lethal attack target");
+                case SelectPositionData position when position.Positions?.Contains((byte)CardPosition.FaceUpAttack) == true:
+                {
+                    int atk = SearchHost.Cards.Get(position.CardID)?.Attack ?? 0;
+                    // Gorz's token has variable printed ATK. In its summon window it copies the direct hit.
+                    if (position.CardID == EmissaryOfDarknessToken && host.BattlingCards(player).Opponent is { } gorzAttacker)
+                        atk = gorzAttacker.Attack;
+                    var attackers = host.Summary(player).Monsters.Where(m => m.FaceUp && m.AttackPosition && m.Attack > 0)
+                        .Select(m => m.Attack).ToList();
+                    if (atk > 0)
+                    {
+                        attackers.Add(atk);
+                        if (LethalPlan(attackers, VisibleDefenders(host.Summary(0)), opponentLp, fixedFirst: false) != null)
+                            return (new byte[] { (byte)CardPosition.FaceUpAttack }, "summon in attack for lethal");
+                    }
+                    break;
+                }
+                case SelectChainData { Forced: false, SelectableCards: { } offered } when host.InDamageStep:
+                {
+                    var (own, other) = host.BattlingCards(player);
+                    if (GorzThreatensLethal(host, other, opponentLp))
+                    {
+                        int gorz = Array.FindIndex(offered, card => SearchHost.Is(card.ID, GorzTheEmissaryOfDarkness));
+                        if (gorz >= 0)
+                            return (BitConverter.GetBytes(gorz), "summon Gorz for a lethal counterattack");
+                    }
+                    if (own is not { } battler)
+                        break;
+                    var boosts = Enumerable.Range(0, offered.Length).Where(i => IsHandBattleBoost(offered[i])).ToList();
+                    if (boosts.Count == 0)
+                        break;
+                    var useful = UsefulHandBoosts(host, player, offered, boosts, battler, other);
+                    if (useful.Count > 0)
+                        return (BitConverter.GetBytes(useful.Min()), "use the hand boost that wins combat");
+                    break;
+                }
+                case SelectEffectYnData effect when SearchHost.Is(effect.EffectCard.ID, GorzTheEmissaryOfDarkness) &&
+                    GorzThreatensLethal(host, host.BattlingCards(player).Opponent, opponentLp):
+                    return (new byte[] { 1 }, "summon Gorz for a lethal counterattack");
+            }
+            return null;
+        }
+
+        private static bool GorzThreatensLethal(DuelHost host, DynamicCard? attacker, int lp) =>
+            host.IsDirectAttack && attacker is { Attack: > 0 } card &&
+            LethalPlan(new List<int> { 2700, card.Attack }, VisibleDefenders(host.Summary(0)), lp, fixedFirst: false) != null;
+
+        private static bool IsHandBattleBoost(DynamicCard card) =>
+            card.CurrentCoordinates.Location == (byte)CardLocation.Hand &&
+            (SearchHost.Is(card.ID, Honest) || SearchHost.Is(card.ID, BlackwingKalutTheMoonShadow));
+
+        private static IEnumerable<int> VayuAttacks(IEnumerable<int> grave, IEnumerable<int> extra)
+        {
+            var levels = grave.Select(SearchHost.Cards.Get).Where(c => c != null &&
+                (c.Type & (int)(CardType.Monster | CardType.Tuner)) == (int)CardType.Monster &&
+                c.SetCodes().Any(code => (code & 0xfff) == 0x33)).Select(c => c!.Level + 1).ToHashSet();
+            return extra.Select(SearchHost.Cards.Get).Where(c => c != null && levels.Contains(c.Level) &&
+                (c.Type & (int)CardType.Synchro) != 0 && c.SetCodes().Any(code => (code & 0xfff) == 0x33)).Select(c => c!.Attack);
+        }
+
+        private static HashSet<int> UsefulHandBoosts(DuelHost host, int player, DynamicCard[] offered, List<int> boosts,
+            DynamicCard battler, DynamicCard? other)
+        {
+            int pending = host.PendingChainEffects.Where(effect => effect.Player == player)
+                .Sum(effect => CardRules.AttackBoost(effect.Code, effect.Location, battler, other));
+            var effects = boosts.Select(i => (Index: i, offered[i].ID, Location: (int)offered[i].CurrentCoordinates.Location));
+            var useful = CardRules.AllowedAttackBoosts(effects, battler, other, host.IsDirectAttack, host.TurnPlayer == player,
+                host.LifePoints(1 - player), pending);
+            if (useful.Count == 0 && other is { } target && (battler.Position & 0x1) != 0 &&
+                (target.Position & 0x1) != 0 && !host.Doomed(player, battler.CurrentCoordinates.Location, battler.CurrentCoordinates.Sequence))
+                useful = CardRules.MinimumAttackBoosts(effects.Select(e =>
+                    (e.Index, CardRules.AttackBoost(e.ID, e.Location, battler, other))),
+                    target.Attack - battler.Attack - pending - host.LifePoints(player) + 1);
+            return useful;
+        }
+
+        public static byte[] Answer(Prompt prompt, Random rng, LineState line, DuelHost host, bool futureFusion = false)
         {
             switch (prompt.Data)
             {
                 case IdleCmdData idle:
                 {
                     var choices = SearchActions.Idle(idle);
+                    var blocked = BlockedRemovalActivations(host, prompt.Player, idle.ActivableCards, futureFusion);
                     var plays = new List<(SearchActions.Choice<IdleCmdResponse> Choice, double Weight)>();
                     bool canSummon = (idle.SummonableCards?.Length ?? 0) > 0;
                     // Played sensibly, cheaply: summons that beat the other side's board first, no pointless
@@ -54,7 +286,8 @@ namespace BotTest.Game.AI.Search
                             return 1; // face-down: a Flip Summon
                         bool attacking = (card.Position & 0x1) != 0;
                         if (!attacking)
-                            return theirWeakest < 0 || card.Attack > theirWeakest ? 1 : 0; // to attack: only with something to beat
+                            return theirWeakest < 0 || card.Attack > theirWeakest ||
+                                prompt.Player != 0 && other.Any(m => m.FaceUp && m.AttackPosition && card.Attack == m.Attack) ? 1 : 0;
                         return card.Attack < theirBest && card.Defense > card.Attack ? 0.5 : 0; // to defence: only when it would lose and DEF is better
                     }
                     bool summonOnOffer = false;
@@ -66,7 +299,7 @@ namespace BotTest.Game.AI.Search
                             {
                                 MainAction.Summon => SummonWeight(CardFor(idle.SummonableCards, MainAction.Summon, c.Response.Index)),
                                 MainAction.SpSummon => SummonWeight(CardFor(idle.SpecialSummonableCards, MainAction.SpSummon, c.Response.Index)),
-                                MainAction.Activate => 3,
+                                MainAction.Activate => blocked.Contains(c.Response.Index) ? 0 : 3,
                                 MainAction.SetMonster => canSummon ? 0.3 : 1,
                                 // Our sets share one weight: the set window is one move, however many cards could be set.
                                 MainAction.SetSpell => 0.8 / (prompt.Player == 0 ? Math.Max(1, choices.Count(o => o.Response.Action == MainAction.SetSpell)) : 1),
@@ -100,20 +333,19 @@ namespace BotTest.Game.AI.Search
                     {
                         var defending = host.Summary(1 - prompt.Player);
                         var defenders = defending.Monsters.Select(m => new Defender(Strength(m.FaceUp, m.AttackPosition, m.Attack, m.Defense), m.AttackPosition)).ToList();
-                        // Lethal first, always: a monster to clear goes before the hits that need the field clear.
-                        if (LethalPlan(attackers.Select(a => a.Attack).ToList(), defenders, defending.LifePoints, fixedFirst: false) is { } plan)
-                        {
-                            int pick = Enumerable.Range(0, attackers.Count).Where(i => plan[i] >= 0).DefaultIfEmpty(Array.IndexOf(plan, Direct)).First();
-                            return Attack(line, battle, attackers[pick]);
-                        }
-                        // Otherwise the strongest monster that beats something (or hits directly) attacks, mostly.
+                        if (LethalAttack(battle, defending, line) is { } lethal)
+                            return lethal;
+                        // Use a smaller attacker to probe a lone set monster and save the biggest to beat
+                        // anything it brings out. Against a visible board, lead with the strongest useful attack.
                         var worth = attackers.Where(a => defenders.Count == 0 || defenders.Any(d => a.Attack > d.Strength))
                             .OrderByDescending(a => a.Attack).ToList();
-                        var chosen = worth.Count > 0 ? worth[0] : attackers[0];
+                        bool probe = defending.Monsters is [{ FaceUp: false }];
+                        var chosen = worth.Count == 0 ? attackers[0] : probe ? worth[^1] : worth[0];
                         if (rng.NextDouble() < (worth.Count > 0 ? 0.95 : 0.1))
                             return Attack(line, battle, chosen);
                     }
-                    var activate = choices.Where(c => c.Key.StartsWith("bact:")).ToList();
+                    var blocked = BlockedRemovalActivations(host, prompt.Player, battle.ActivableCards, futureFusion);
+                    var activate = choices.Where(c => c.Response.Action == BattleAction.Activate && !blocked.Contains(c.Response.Index)).ToList();
                     if (activate.Count > 0 && rng.NextDouble() < 0.2)
                         return SearchActions.Packet(activate[rng.Next(activate.Count)].Response);
                     var leave = choices.FirstOrDefault(c => c.Key == "main2") ?? choices.FirstOrDefault(c => c.Key == "end");
@@ -121,17 +353,22 @@ namespace BotTest.Game.AI.Search
                 }
                 case SelectChainData chain:
                 {
-                    int count = chain.SelectableCards?.Length ?? 0;
+                    var offered = chain.SelectableCards ?? Array.Empty<DynamicCard>();
+                    var choices = ChainChoices(host, prompt.Player, offered, chain.Forced, futureFusion);
                     // A hand effect during an attack (Honest, Kalut): the reason they hold it, so nearly always.
-                    if (host.AttackPending && !chain.Forced && chain.SelectableCards is { } offered &&
-                        Array.FindIndex(offered, c => c.CurrentCoordinates.Location == (byte)CardLocation.Hand) is int fromHand and >= 0 &&
-                        rng.NextDouble() < 0.9)
-                        return BitConverter.GetBytes(fromHand);
+                    if (host.AttackPending && !chain.Forced)
+                    {
+                        int handPick = choices.FindIndex(i => offered[i].CurrentCoordinates.Location == (byte)CardLocation.Hand);
+                        if (handPick >= 0 && rng.NextDouble() < 0.9)
+                            return BitConverter.GetBytes(choices[handPick]);
+                    }
                     double chance = host.AttackPending ? 0.6 : 0.25;
-                    if (count > 0 && (chain.Forced || rng.NextDouble() < chance))
-                        return BitConverter.GetBytes(rng.Next(count));
+                    if (choices.Count > 0 && (chain.Forced || rng.NextDouble() < chance))
+                        return BitConverter.GetBytes(choices[rng.Next(choices.Count)]);
                     return BitConverter.GetBytes(chain.Forced ? 0 : -1);
                 }
+                case SelectEffectYnData effect when !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, futureFusion):
+                    return new byte[] { 0 };
                 case SelectEffectYnData:
                     return new byte[] { (byte)(rng.NextDouble() < 0.8 ? 1 : 0) };
                 case SelectYesNoData:
@@ -154,6 +391,17 @@ namespace BotTest.Game.AI.Search
                     var cards = select.SelectableCards ?? Array.Empty<DynamicCard>();
                     if (select.SelectionHint == (int)DHint.ATTACKTARGET)
                         return AttackTarget(cards, line, host.LifePoints(1 - prompt.Player), rng);
+                    if (prompt.Player != 0 && select.Minimum == 1 && select.Maximum == 1 &&
+                        select.SelectionHint is (int)DHint.DESTROY or (int)DHint.RTOHAND)
+                    {
+                        var useful = Enumerable.Range(0, cards.Length)
+                            .Where(i => IsUsefulRemovalTarget(host, prompt.Player, select.SelectionHint, cards[i])).ToList();
+                        if (useful.Count > 0)
+                        {
+                            byte chosen = Picks(useful.Select(i => cards[i]).ToArray(), 1, 1, rng)[1];
+                            return new byte[] { 1, (byte)useful[chosen] };
+                        }
+                    }
                     return Picks(cards, select.Minimum, select.Maximum, rng);
                 }
                 case SelectTributeData tribute:
@@ -178,9 +426,17 @@ namespace BotTest.Game.AI.Search
         private static int Strength(DynamicCard card) =>
             Strength((card.Position & 0x5) != 0, (card.Position & 0x3) != 0, card.Attack, card.Defense);
 
-        private readonly record struct Defender(int Strength, bool AttackPosition);
+        private readonly record struct Defender(int Strength, bool AttackPosition, bool BouncesAttacker = false);
+
+        private static List<Defender> VisibleDefenders(SideSummary defending) =>
+            defending.Monsters.Select(m => new Defender(Strength(m.FaceUp, m.AttackPosition, m.Attack, m.Defense),
+                m.FaceUp && m.AttackPosition, m.FaceUp && !m.Negated && BoardAssessment.KnownAttackerBouncers.ContainsKey(m.Code))).ToList();
 
         private const int Direct = -1, Idle = -2;
+
+        internal static bool CanDealLethal(List<int> attackers, List<BoardAssessment.Defender> defenders, int lp) =>
+            LethalPlan(attackers, defenders.Select(d => new Defender(d.Power, d.AttackPosition, d.BouncesAttacker)).ToList(),
+                lp, fixedFirst: false) != null;
 
         /// <summary>The attack declared now: its ATK, and the other attackers still to come (for the lethal check at the target pick).</summary>
         internal static void NoteAttacker(LineState line, BattleCmdData battle, DynamicCard attacker)
@@ -198,6 +454,27 @@ namespace BotTest.Game.AI.Search
             BattleCmdResponse response = (BattleAction.Attack, (ushort)attacker.ActionIndex![(int)BattleAction.Attack]);
             return SearchActions.Packet(response);
         }
+
+        private static byte[]? LethalAttack(BattleCmdData battle, SideSummary defending, LineState line)
+        {
+            var attackers = (battle.AttackableCards ?? Array.Empty<DynamicCard>())
+                .Where(card => card.ActionIndex is { Length: > (int)BattleAction.Attack } &&
+                    (defending.Monsters.Count > 0 || card.CanDirectAttack)).ToList();
+            if (LethalPlan(attackers.Select(a => a.Attack).ToList(), VisibleDefenders(defending), defending.LifePoints,
+                    fixedFirst: false) is not { } plan)
+                return null;
+            int pick = Array.FindIndex(plan, i => i >= 0);
+            if (pick < 0)
+                pick = Array.FindIndex(plan, i => i == Direct);
+            return pick >= 0 && (plan[pick] != Direct || attackers[pick].CanDirectAttack)
+                ? Attack(line, battle, attackers[pick]) : null;
+        }
+
+        private static int[]? LethalTarget(DynamicCard[] cards, LineState line, int lp) =>
+            LethalPlan(new[] { line.AttackerAtk }.Concat(line.OtherAttackers).ToList(),
+                cards.Select(card => new Defender(Strength(card), (card.Position & 0x1) != 0,
+                    (card.Position & 0x5) != 0 && BoardAssessment.KnownAttackerBouncers.ContainsKey(card.ID))).ToList(),
+                lp, fixedFirst: true);
 
         /// <summary>
         /// A way for these attackers to deal at least <paramref name="lp"/> this Battle Phase: for each attacker the defender
@@ -228,12 +505,12 @@ namespace BotTest.Game.AI.Search
                     if (taken[d])
                         continue;
                     var def = defenders[d];
-                    bool beats = atks[i] > def.Strength || def.AttackPosition && atks[i] == def.Strength;
+                    bool beats = def.BouncesAttacker || atks[i] > def.Strength || def.AttackPosition && atks[i] == def.Strength;
                     if (!beats)
                         continue;
                     taken[d] = true;
                     plan[i] = d;
-                    if (Try(i + 1, damage + (def.AttackPosition ? atks[i] - def.Strength : 0), cleared + 1))
+                    if (Try(i + 1, damage + (def.AttackPosition && !def.BouncesAttacker ? atks[i] - def.Strength : 0), cleared + 1))
                         return true;
                     taken[d] = false;
                 }
@@ -257,8 +534,7 @@ namespace BotTest.Game.AI.Search
             if (cards.Length == 0)
                 return new byte[] { 0 };
             int attackerAtk = line.AttackerAtk;
-            var lethal = LethalPlan(new[] { attackerAtk }.Concat(line.OtherAttackers).ToList(),
-                cards.Select(card => new Defender(Strength(card), (card.Position & 0x3) != 0)).ToList(), lp, fixedFirst: true);
+            var lethal = LethalTarget(cards, line, lp);
             if (lethal != null)
                 return new byte[] { 1, (byte)lethal[0] };
             int best = 0;

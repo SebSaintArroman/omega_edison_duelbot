@@ -468,7 +468,8 @@ function parseBreakdown(payload) {
     move: fields[0], score: num(fields[1]), lines: num(fields[2]), lossRate: num(fields[3]), lethal: num(fields[4]),
     parts: parts.filter((p) => !p.name.includes(SUB_PART)), subRows, cardChanges,
     played: fields.length < 7 || fields[6] === "played", interval: num(fields[7]), line,
-    divergence: fields[9] || "", basis: fields[10] || ""
+    divergence: fields[9] || "", basis: fields[10] || "", rawScore: fields[11] === "raw",
+    terminalLossScore: num(fields[12])
   };
 }
 
@@ -493,8 +494,10 @@ function renderBreakdownCard(b) {
     card.append(element("div", "breakdown-meta", b.basis === "shared"
       ? "Scores use simulations from the final shown position, shared across move orders."
       : "Scores use the simulations that reached the last shown step."));
+  const scoreText = (value) => b.rawScore ? String(value) : signed(value);
+  const intervalText = (value) => b.rawScore ? String(value) : value.toFixed(2);
   card.append(element("div", "breakdown-meta",
-    `score ${signed(b.score)} ±${b.interval.toFixed(2)} (95%) · contributions averaged over ${b.lines} scored lines · card units vs. the search baseline`));
+    `${b.rawScore ? "raw score" : "score"} ${scoreText(b.score)} ±${intervalText(b.interval)} (95%) · contributions averaged over ${b.lines} scored lines · card units vs. the search baseline`));
 
   const positive = b.parts.filter((p) => p.value > 0).sort((x, y) => y.value - x.value);
   const negative = b.parts.filter((p) => p.value < 0).sort((x, y) => x.value - y.value);
@@ -573,13 +576,13 @@ function renderBreakdownCard(b) {
     section("Negative contributions", "negative", negative);
     if (neutral.length) section("No net contribution", "neutral", neutral);
     const net = sum(b.parts);
-    card.append(sectionHead("Net contribution", net >= 0 ? "positive" : "negative", net, "breakdown-net"));
+    card.append(sectionHead(b.rawScore ? "Net contribution (card units)" : "Net contribution", net >= 0 ? "positive" : "negative", net, "breakdown-net"));
   } else {
     card.append(element("div", "breakdown-foot", "No scored lines through this move in this search."));
   }
   if (b.lossRate > 0 || b.lethal > 0) {
     const bits = [];
-    if (b.lossRate > 0) bits.push(`${Math.round(b.lossRate * 100)}% of its lines lost outright (scored 0)`);
+    if (b.lossRate > 0) bits.push(`${Math.round(b.lossRate * 100)}% of its lines lost outright (scored ${b.terminalLossScore})`);
     if (b.lethal > 0) bits.push(`lethal risk from the board left: ${Math.round(b.lethal * 100)}% on average (scales a line's score down)`);
     card.append(element("div", "breakdown-foot", bits.join(" · ")));
   }
@@ -594,7 +597,7 @@ function renderBreakdownCard(b) {
     const at = (v) => `${((v - low) / span) * 100}%`;
     const table = element("table", "breakdown-line");
     const header = element("tr");
-    for (const text of ["#", "Step", "", "Score", "±95%", "Lines"]) header.append(element("th", "", text));
+    for (const text of ["#", "Step", "", b.rawScore ? "Raw score" : "Score", "±95%", "Lines"]) header.append(element("th", "", text));
     table.append(header);
     let theirTurnShown = false;
     b.line.forEach((step, index) => {
@@ -631,7 +634,7 @@ function renderBreakdownCard(b) {
       track.append(band, dot);
       range.append(track);
       tr.append(element("td", "breakdown-index", String(index + 1)), label, range,
-        element("td", "breakdown-value", signed(step.score)), element("td", "breakdown-interval", `±${step.interval.toFixed(2)}`),
+        element("td", "breakdown-value", scoreText(step.score)), element("td", "breakdown-interval", `±${intervalText(step.interval)}`),
         element("td", "breakdown-lines", String(step.lines)));
       table.append(tr);
     });

@@ -8,8 +8,10 @@ namespace BotTest.Game.AI.Search
     /// <summary>One prompt of ours in the real turn (DeckBotBrain.TurnLog): its kind, the phase, the board as we saw it, the answer we sent.</summary>
     /// <param name="ChainCard">At a chain window: their card on the chain whose targets the real game reported (0: none reported).</param>
     /// <param name="ChainTargets">That link's targets in their graveyard (card codes): what D.D. Crow's rule reads.</param>
+    /// <param name="ChainFieldTargets">That link's known field targets, relative to the bot.</param>
     internal sealed record ReplayCheckpoint(BotState State, int Phase, SearchView View, ReplayStep? Answer,
-        IReadOnlyList<string>? ChainOptions = null, int ChainCard = 0, IReadOnlyList<int>? ChainTargets = null);
+        IReadOnlyList<string>? ChainOptions = null, int ChainCard = 0, IReadOnlyList<int>? ChainTargets = null,
+        IReadOnlyList<ChainFieldTarget>? ChainFieldTargets = null);
 
     /// <summary>How far one replayed line got: checkpoints reached in order, and where and why it left the real game (null: it reached all).</summary>
     internal sealed record ReplayRun(int Reached, string? Miss, int MissAt);
@@ -48,6 +50,7 @@ namespace BotTest.Game.AI.Search
         public int TurnCheckpoints { get; private set; }
 
         public bool DeckBeforeGraveForReturn { get; }
+        private bool StartsAfterTheirChain { get; set; }
 
         /// <summary>
         /// The root is a later card of a pick Omega asks one card at a time (select / unselect: Machina Fortress's discard) that the engine
@@ -156,6 +159,8 @@ namespace BotTest.Game.AI.Search
         private const int Prisma = 89312388;
         private const int Bonfire = 85106525;
         private const int VolcanicEmission = 58143766;
+        private const int BlackIllusionRitual = 41426869;
+        private const int Relinquished = 64631466;
 
         /// <summary>The unseen cards using this card adds to its owner's hand: a search from the Deck (Machina Gearframe) 1, a draw its count
         /// (Pot of Greed 2). 0 for anything else.</summary>
@@ -696,6 +701,10 @@ namespace BotTest.Game.AI.Search
             if (checkpoints.Any(cp => cp.View.EnemySpells.Any(c => Canon(c.Code) == VolcanicEmission && FaceUp(c.Position))) &&
                 !v.EnemyDeckRest.Concat(v.EnemyDeckKnown).Any(code => SearchHost.Cards.Get(code)?.Name.StartsWith("Volcanic ", StringComparison.Ordinal) == true))
                 v.EnemyDeckRest.Add(CardId.VolcanicShell);
+            // Once Black Illusion Ritual is activated, its required monster must be available in hand.
+            if (!ours && !v.EnemyKnownHand.Concat(fromHand).Any(id => Canon(id) == Relinquished) &&
+                checkpoints.Any(cp => cp.View.EnemySpells.Any(c => Canon(c.Code) == BlackIllusionRitual && FaceUp(c.Position))))
+                v.EnemyKnownHand.Add(Relinquished);
             v.EnemyKnownHand.AddRange(fromHand);
             // More cards than their hand holds as the turn starts: the rest came later (their draw, a draw effect, a search), from their deck's
             // top; their turn's draw first (an unknown one when we never saw it), then what was milled, then the rest.
@@ -833,6 +842,7 @@ namespace BotTest.Game.AI.Search
                     replay.TheirActivations.Add(id);
             replay.StartedAt = from;
             replay.TurnCheckpoints = turn.Count;
+            replay.StartsAfterTheirChain = !ours && from > 0 && FollowsTheirChain(turn[from - 1], at);
             replay.UndoneAttack = undone;
             replay.UndoneTargetZone = undone != null && undoSummon == 0 ? board.AttackInProgress?.Target?.Zone ?? -1 : -1;
             replay.UndoneAttacker = undone != null && undoSummon == 0 ? board.AttackInProgress?.Attacker : null;
@@ -1463,7 +1473,7 @@ namespace BotTest.Game.AI.Search
                                     Canon(old.Attacker.Code) == Canon(fresh.Attacker.Code) && old.Attacker.Zone == fresh.Attacker.Zone));
                             var attacker = nextAttack is { } observed
                                 ? (ourBattle.AttackableCards ?? Array.Empty<DynamicCard>())
-                                    .Where(card => SearchHost.Is(card.ID, observed.Attacker.Code) &&
+                                    .Where(card => Canon(card.ID) == Canon(observed.Attacker.Code) &&
                                         card.ActionIndex is { Length: > (int)BattleAction.Attack })
                                     .OrderByDescending(card => card.CurrentCoordinates.Sequence == observed.Attacker.Zone)
                                     .FirstOrDefault()
@@ -1484,6 +1494,10 @@ namespace BotTest.Game.AI.Search
                         IsBattle(checkpoints[_next].Phase) && host.Phase == (int)DuelPhase.Main1 &&
                         ReplayKeys.Packet(idle, transition) is { } retry && _extra++ < MaxExtraPerGap)
                         return (retry, false, null);
+                    // Omega omits mandatory activations such as Lyla's End Phase mill. A forced
+                    // chain with one answer must play out before matching the next recorded board.
+                    if (prompt.Data is SelectChainData { Forced: true, SelectableCards.Length: 1 } && _extra++ < MaxExtraPerGap)
+                        return (BitConverter.GetBytes(0), false, null);
                     if (Mcts.Passive(prompt) is { } skip && _extra++ < MaxExtraPerGap)
                     {
                         _moves.Add($"(we declined a {prompt.State}: the line has {Difference(Key(prompt.State, host), Key(prompt.State, checkpoints[_next].View))})");
@@ -1759,10 +1773,23 @@ namespace BotTest.Game.AI.Search
         /// that card as its last link too, or a link with the same targets: the card is a guess when the chain's real one is in their
         /// graveyard (Vayu's effect, read as the Armageddon Knight just used).
         /// </summary>
-        private static bool SameChainLink(ReplayCheckpoint cp, DuelHost host) =>
-            cp.State != BotState.SelectChain || cp.ChainCard <= 0 ||
-            host.CurrentSearchChain(0) is { Player: 1 } link && (Canon(link.CardId) == Canon(cp.ChainCard) ||
-                cp.ChainTargets is { Count: > 0 } targets && link.TargetCardIds.Any(id => targets.Any(t => Canon(t) == Canon(id))));
+        internal static bool SameChainLink(ReplayCheckpoint cp, DuelHost host) =>
+            cp.State != BotState.SelectChain || cp.ChainCard <= 0 || SameOpponentChainLink(cp, host.CurrentSearchChain(0));
+
+        private static bool SameOpponentChainLink(ReplayCheckpoint cp, SearchChainLink link)
+        {
+            if (link.Player != 1)
+                return false;
+            if (cp.ChainFieldTargets is { Count: > 0 } fieldTargets)
+                return Canon(link.CardId) == Canon(cp.ChainCard) && fieldTargets.All(link.FieldTargets.Contains);
+            return Canon(link.CardId) == Canon(cp.ChainCard) ||
+                   cp.ChainTargets is { Count: > 0 } targets && link.TargetCardIds.Any(id => targets.Any(t => Canon(t) == Canon(id)));
+        }
+
+        private static bool FollowsTheirChain(ReplayCheckpoint before, ReplayCheckpoint after) =>
+            before is { State: BotState.SelectChain, ChainCard: > 0, Answer.Key: "pass" } &&
+            after is { State: BotState.SelectChain, ChainCard: <= 0 } && before.Phase == after.Phase &&
+            Key(BotState.SelectChain, before.View) != Key(BotState.SelectChain, after.View);
 
         internal bool SameCheckpointBoard(string line, string real, int phase)
         {
@@ -2004,6 +2031,11 @@ namespace BotTest.Game.AI.Search
                                                                 RevivesFromGrave(Canon(SearchActions.KeyCardId(o.Key)))) is { } revive
                                     ? SearchActions.Packet(revive.Response) : null)
                                 ?? Pick(MainAction.Activate, c => c == Prisma && needs.Grave.ContainsKey(CardId.GladiatorBeastBestiari))
+                                // Relinquished's equip comes from our field, so it isn't a spell they can activate.
+                                ?? Pick(MainAction.Activate, c => c == Relinquished && cp.View.EnemySpells.Any(spell =>
+                                    spell is { Owner: 0, EquipTarget: (1, (int)CardLocation.MonsterZone, var zone) } &&
+                                    needs.UpSpells.ContainsKey(Canon(spell.Code)) &&
+                                    cp.View.EnemyMonsters.Any(monster => monster.Sequence == zone && Canon(monster.Code) == Relinquished)))
                                 ?? Pick(MainAction.Activate, c => needs.UpSpells.GetValueOrDefault(c) > 0 || needs.Grave.GetValueOrDefault(c) > 0)
                                 ?? (needs.SetMonsters > 0 ? Pick(MainAction.SetMonster, c => !needs.Any(c)) ?? Pick(MainAction.SetMonster, _ => true) : null)
                                 ?? (needs.SetSpells > 0 ? Pick(MainAction.SetSpell, c => c == SearchView.InertCard) ?? Pick(MainAction.SetSpell, c => !needs.Any(c)) : null)
@@ -2063,6 +2095,12 @@ namespace BotTest.Game.AI.Search
                     bool onlyMilled = !same && needs.Grave.Count > 0 && needs.UpMonsters.Count == 0 && needs.UpSpells.Count == 0 &&
                         needs.Defense.Count == 0 && needs.Attack.Count == 0 && needs.SetMonsters <= 0 && needs.SetSpells <= 0 &&
                         needs.Placed.Keys.All(needs.Grave.ContainsKey) && enemy.Hand == cp.View.EnemyHandCount;
+                    // At a response window with no active link and the right board, pass turn-player priority
+                    // before the phase advances. A sampled hand can otherwise enable unrelated ignition effects.
+                    bool afterTheirChain = next == 0 ? StartsAfterTheirChain : FollowsTheirChain(Checkpoints[next - 1], cp);
+                    if (same && afterTheirChain && cp.Phase == host.Phase &&
+                        host.OpenChain.Count == 0 && options.FirstOrDefault(o => o.Key == "end") is { } passPriority)
+                        return (SearchActions.Packet(passPriority.Response), null);
                     if ((same || onlyMilled) && cp.State == BotState.SelectChain && (IsBattle(cp.Phase) ? IsBattle(host.Phase) : cp.Phase == host.Phase) &&
                         (options.FirstOrDefault(o => cp.ChainCard > 0 && FieldEffect(o) && Canon(SearchActions.KeyCardId(o.Key)) == Canon(cp.ChainCard))
                          ?? (cp.ChainTargets is { Count: > 0 }
@@ -2245,6 +2283,10 @@ namespace BotTest.Game.AI.Search
                         return (new[] { (byte)1, (byte)index }, null);
                     break;
                 }
+                case SelectCardData fieldPick when cp.ChainFieldTargets is { Count: > 0 } fieldTargets &&
+                                                  Key(BotState.SelectChain, host) == Key(BotState.SelectChain, cp.View) &&
+                                                  SelectChainFieldTargets(fieldPick, fieldTargets) is { } packet:
+                    return (packet, null);
                 // The target of their effect the real chain reported (ChainTargets: Faultroll's revive targeting X-Saber Airbellum in their
                 // graveyard), not what the quick policy would pick: the window's target is what D.D. Crow answers.
                 case SelectCardData targetPick when ChainTargetIndex(targetPick, cp) is int target and >= 0 &&
@@ -2435,6 +2477,18 @@ namespace BotTest.Game.AI.Search
             var cards = pick.SelectableCards ?? Array.Empty<DynamicCard>();
             return Array.FindIndex(cards, card => card.CurrentCoordinates is { Controller: 0, Location: (byte)CardLocation.Grave } &&
                 targets.Any(t => Canon(t) == Canon(card.ID)));
+        }
+
+        internal static byte[]? SelectChainFieldTargets(SelectCardData pick, IReadOnlyList<ChainFieldTarget> targets)
+        {
+            var cards = pick.SelectableCards ?? Array.Empty<DynamicCard>();
+            var known = Enumerable.Range(0, cards.Length).Where(i =>
+            {
+                var at = cards[i].CurrentCoordinates;
+                return targets.Contains(new ChainFieldTarget(1 - at.Controller, at.Location, at.Sequence));
+            }).ToList();
+            return known.Count == targets.Count && known.Count >= pick.Minimum && known.Count <= pick.Maximum
+                ? [(byte)known.Count, .. known.Select(i => (byte)i)] : null;
         }
 
         /// <summary>A face-up monster of theirs whose only need is another face-up copy: it's already there, so its

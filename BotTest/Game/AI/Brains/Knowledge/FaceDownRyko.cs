@@ -28,7 +28,8 @@ namespace BotTest.Game.AI.Brains
         /// lists their cards fit (a deck without Ryko makes it unlikely). Without list data: assumed (1).
         /// </summary>
         protected double FaceDownRykoChance(DynamicCard faceDown) =>
-            BoardAssessment.KnownId(faceDown) is int known and > 0 ? (known == RykoLightswornHunter || FlipHitsACard(known) ? 1.0 : 0.0)
+            (OpponentDeck.SetIdentity(true, faceDown.CurrentCoordinates.Sequence) ?? BoardAssessment.KnownId(faceDown)) is int known and > 0
+                ? (known == RykoLightswornHunter || FlipHitsACard(known) ? 1.0 : 0.0)
             : HamsterSet(faceDown.CurrentCoordinates.Sequence) ? 1.0 // what Mega Hamster set: assumed Ryko
             : OpponentDeck.FlipDestroyChance(faceDown.CurrentCoordinates.Sequence) is double read
                 // While we have little idea what deck they're on, a face-down is overweighted as Ryko.
@@ -43,8 +44,8 @@ namespace BotTest.Game.AI.Brains
                 return $"known card {CardNames.Get(known)} (id {faceDown.ID}, alias {faceDown.Alias}, controller {faceDown.CurrentCoordinates.Controller})";
             if (HamsterSet(zone))
                 return "set by Mega Hamster";
-            if (OpponentDeck.KnownSet(true, zone) is int pinned)
-                return $"pinned by the deck read as {CardNames.Get(pinned)}";
+            if (OpponentDeck.SetIdentity(true, zone) is int identified)
+                return $"known set card {CardNames.Get(identified)}";
             return OpponentDeck.FlipDestroyChance(zone) is double read
                 ? $"deck read {read:P0}" + (OpponentDeck.TopTypeChance() < OpponentDeckPredictor.KnownTypeChance ? $", deck unclear: at least {UnknownDeckRykoChance:P0}" : "")
                 : "no deck data";

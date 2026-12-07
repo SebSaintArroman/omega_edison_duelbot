@@ -159,6 +159,9 @@ namespace BotTest.Game.AI.Brains
                     : null;
                 if (targetedHow == null)
                     continue;
+                int source = attacker.ID > 0 ? attacker.ID : b.EnemyCards.FirstOrDefault(c =>
+                    c.CurrentCoordinates.Location == by.Location && c.CurrentCoordinates.Sequence == by.Sequence).ID;
+                RecordThreatenedSetAtChain(b.Context.Header, source, at);
                 if (b.IsCostlyDoomed(options[i]))
                 {
                     if (await b.CostlyDoomed(i, attacker.ID > 0 ? attacker : null, 1, targetedHow) is int costlyIndex)

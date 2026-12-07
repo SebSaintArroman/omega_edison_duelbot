@@ -20,7 +20,8 @@ namespace BotTest.Game.AI.Brains
         /// Chooses and reports the search override after the thinking budget and confidence checks have run.
         /// Only answers the real prompt offers count.
         /// </summary>
-        private RootStat? Better(DuelBotWrapper bot, SearchOutcome outcome, string brainKey, IReadOnlySet<string> legal, string phase, int turn)
+        private RootStat? Better(DuelBotWrapper bot, SearchOutcome outcome, string brainKey, IReadOnlySet<string> legal,
+            string phase, int turn, string? firstDefensiveSet = null)
         {
             var mine = outcome.Stat(brainKey);
             var best = SearchVerdictCandidate(outcome, brainKey, legal);
@@ -37,7 +38,7 @@ namespace BotTest.Game.AI.Brains
             if (mine == null && best != null && legal.Contains(brainKey) && outcome.TreeVisits >= ScreenLines && !SearchMustKeep(_decisionRules))
             {
                 bot.LogNote($"search: RULES: the brain's move ({brainKey}) is one the rules never let the lines make ({outcome.TreeVisits} lines in the tree, " +
-                            $"none through it): playing the search's {best.Label} (score {BoardEvaluator.CuPm(best.Mean, best.StdErr)} over {best.Visits} lines)");
+                            $"none through it): playing the search's {best.Label} (score {BoardEvaluator.RawScoreWithError(best.Mean, best.StdErr)} over {best.Visits} lines)");
                 LogBreakdowns(bot, outcome, best.Key, legal);
                 return best;
             }
@@ -54,16 +55,17 @@ namespace BotTest.Game.AI.Brains
                 if (legal.Contains(a) && legal.Contains(b))
                     bot.LogNote($"search: {outcome.Stat(a)?.Label ?? a} and {outcome.Stat(b)?.Label ?? b} reach the same position (another order of the same play)");
             bool protectedChoice = SearchMustKeep(_decisionRules);
+            bool defensiveSetTie = KeepFirstDefensiveSetInTie(outcome, best, mine, firstDefensiveSet);
             // Any better score wins (no bar): the extra thinking above already ran until one side was significantly ahead or time ran out.
-            bool overrides = SearchOverrides(best, mine, brainKey, protectedChoice);
+            bool overrides = SearchOverrides(best, mine, brainKey, protectedChoice || defensiveSetTie);
             var rules = _decisionRules.Distinct().ToList();
 
             // What the user reads: the verdict, the best move the brain didn't play with its line, and why it
-            // wasn't played. Scores are the card units the line ends ahead of or behind the decision's own position
-            // (0 = no better or worse than now). The score is the move's line value (its best well-explored
+            // wasn't played. Scores use the same raw scale as the search verdict.
+            // The score is the move's line value (its best well-explored
             // follow-ups); the plain average of its lines is shown when it differs.
-            double Score(RootStat s) => Math.Round(BoardEvaluator.CardUnits(s.Mean), 2); // card units against the tree's starting position (MctsTree.Baseline)
-            string Avg(RootStat s) => !double.IsNaN(s.Average) && Math.Abs(s.Average - s.Mean) >= 0.005 ? $", lines average {BoardEvaluator.CuPm(s.Average, s.StdErr)}" : "";
+            string Score(RootStat s) => BoardEvaluator.RawScoreWithError(s.Mean, s.StdErr);
+            string Avg(RootStat s) => !double.IsNaN(s.Average) && Math.Abs(s.Average - s.Mean) >= 0.005 ? $", lines average {BoardEvaluator.RawScoreWithError(s.Average, s.StdErr)}" : "";
             string Line(RootStat s) => outcome.RootLines?.TryGetValue(s.Key, out var steps) == true && steps.Count > 1
                 ? string.Join(" -> ", steps.Select(step => step.Label))
                 : s.Label;
@@ -71,8 +73,8 @@ namespace BotTest.Game.AI.Brains
             string effort = $"{outcome.Elapsed.TotalSeconds:0.0} s, {outcome.Iterations} lines played out";
             if (overrides)
             {
-                bot.LogNote($"search: REPLACED the brain's {mine.Label} (score {Score(mine)} +/-{BoardEvaluator.CuErr(mine.Mean, mine.StdErr)} over {mine.Visits} lines{Avg(mine)}) with {best.Label} (score {Score(best)} +/-{BoardEvaluator.CuErr(best.Mean, best.StdErr)} over {best.Visits} lines{Avg(best)}, " +
-                            $"{Score(best) - Score(mine):0.00} card units better{Held(best)}); {effort}");
+                bot.LogNote($"search: REPLACED the brain's {mine.Label} (score {Score(mine)} over {mine.Visits} lines{Avg(mine)}) with {best.Label} (score {Score(best)} over {best.Visits} lines{Avg(best)}, " +
+                            $"{BoardEvaluator.ScoreGap(best.Mean, mine.Mean)} better{Held(best)}); {effort}");
                 bot.LogNote($"search: its line: {Line(best)}");
                 bot.LogNote($"search: its lines: {Detail(best)}");
                 bot.LogNote($"search: the brain's {mine.Label}: {Detail(mine)}; its line: {Line(mine)}");
@@ -81,8 +83,8 @@ namespace BotTest.Game.AI.Brains
                 double margin = 2 * Math.Sqrt(best.StdErr * best.StdErr + mine.StdErr * mine.StdErr);
                 if (best.Mean - mine.Mean <= margin)
                     FlagForReview(bot, "close-calls.jsonl",
-                        $"search: CLOSE CALL: {best.Label} ({Score(best)} +/-{BoardEvaluator.CuErr(best.Mean, best.StdErr)} over {best.Visits} lines) replaced the brain's {mine.Label} ({Score(mine)} +/-{BoardEvaluator.CuErr(mine.Mean, mine.StdErr)} over {mine.Visits} lines): " +
-                        $"{Score(best) - Score(mine):0.00} card units better, inside the uncertainty (+/-{BoardEvaluator.CuErr(best.Mean, margin)}). Its lines: {Detail(best)} | the brain's: {Detail(mine)}; " +
+                        $"search: CLOSE CALL: {best.Label} ({Score(best)} over {best.Visits} lines) replaced the brain's {mine.Label} ({Score(mine)} over {mine.Visits} lines): " +
+                        $"gap {BoardEvaluator.ScoreGap(best.Mean, mine.Mean, margin)}, inside the uncertainty. Its lines: {Detail(best)} | the brain's: {Detail(mine)}; " +
                         $"its line: {Line(best)} | the brain's: {Line(mine)}");
                 if (rules.Count > 0)
                     bot.LogNote($"search: the brain's rules it went past: {string.Join(", ", rules)}");
@@ -92,12 +94,13 @@ namespace BotTest.Game.AI.Brains
                 // The best move other than the brain's: the search's own favourite, or (when that is the brain's) the runner-up.
                 var other = best.Key != brainKey ? best
                     : outcome.Root.Where(s => s.Key != brainKey && legal.Contains(s.Key)).OrderByDescending(s => s.Mean).FirstOrDefault();
-                bot.LogNote($"search: kept the brain's {mine.Label} (score {Score(mine)} +/-{BoardEvaluator.CuErr(mine.Mean, mine.StdErr)} over {mine.Visits} lines{Avg(mine)}); {effort}");
+                bot.LogNote($"search: kept the brain's {mine.Label} (score {Score(mine)} over {mine.Visits} lines{Avg(mine)}); {effort}");
                 if (other != null)
                 {
-                    string why = other.Mean <= mine.Mean ? $"it scored {Score(mine) - Score(other):0.0} lower"
-                        : protectedChoice ? $"it scored {Score(other) - Score(mine):0.0} higher, but the brain's move is a protected engine play ({string.Join(", ", rules)})"
-                        : $"it scored {Score(other) - Score(mine):0.0} higher, but on too few lines to count ({other.Visits}; {MinPlayLines} needed)";
+                    string why = defensiveSetTie ? "the score difference is within the uncertainty, so the first defensive trap is set"
+                        : other.Mean <= mine.Mean ? $"it scored {BoardEvaluator.ScoreGap(mine.Mean, other.Mean)} lower"
+                        : protectedChoice ? $"it scored {BoardEvaluator.ScoreGap(other.Mean, mine.Mean)} higher, but the brain's move is a protected engine play ({string.Join(", ", rules)})"
+                        : $"it scored {BoardEvaluator.ScoreGap(other.Mean, mine.Mean)} higher, but on too few lines to count ({other.Visits}; {MinPlayLines} needed)";
                     bot.LogNote($"search: best move not played: {other.Label} (score {Score(other)} over {other.Visits} lines{Avg(other)}{Held(other)}): {why}");
                     bot.LogNote($"search: its line would have been: {Line(other)}");
                     bot.LogNote($"search: its lines: {Detail(other)}");
@@ -111,11 +114,20 @@ namespace BotTest.Game.AI.Brains
             var alternative = best.Key == brainKey ? outcome.Root.FirstOrDefault(s => s.Key != brainKey && legal.Contains(s.Key)) ?? best : best;
             string evt = string.Join('|', overrides ? "override" : "keep", turn, phase,
                 rules.Count == 0 ? "(none)" : string.Join(',', rules),
-                Clean(mine.Label), mine.Mean.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), mine.Visits,
-                Clean(alternative.Label), alternative.Mean.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), alternative.Visits,
+                Clean(mine.Label), BoardEvaluator.RawScore(mine.Mean), mine.Visits,
+                Clean(alternative.Label), BoardEvaluator.RawScore(alternative.Mean), alternative.Visits,
                 outcome.Iterations);
             SearchEventSink.Report(bot, evt);
             return overrides ? best : null;
+        }
+
+        internal static bool KeepFirstDefensiveSetInTie(SearchOutcome outcome, RootStat best, RootStat mine, string? firstDefensiveSet)
+        {
+            if (firstDefensiveSet == null || best.Key != "end" || mine.Key != SearchActions.SetWindowKey ||
+                best.Mean - mine.Mean > 2 * Math.Sqrt(best.StdErr * best.StdErr + mine.StdErr * mine.StdErr))
+                return false;
+            var plan = outcome.Plans?.GetValueOrDefault(SearchActions.SetWindowKey)?.FirstOrDefault();
+            return plan == null || SearchActions.MatchKey(firstDefensiveSet, SearchActions.SetPlanCards(plan.Key)) != null;
         }
     }
 }

@@ -1,4 +1,5 @@
 using DuelSim.Native;
+using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.Struct;
 
 namespace DuelSim.Engine;
@@ -146,9 +147,9 @@ internal sealed partial class DuelHost
         result.Defense = card.Defense;
         result.BaseDefense = card.BaseDefense;
         result.Reason = (int)card.Reason;
-        // Omega always reports Status 0 (checked across all BotTest/duel-logs: never "Disabled", never non-zero).
-        // Reporting the engine's real status made the bots ignore every negated monster (Vayu synchros) in battle.
-        result.Status = 0;
+        // Preserve summon provenance for the search's revival checks. Keep engine-only
+        // battle flags masked, including Disabled on a Vayu Synchro that can still attack.
+        result.Status = (int)card.Status & (int)Status.ProcComplete;
         result.IsSpecialSummoned = (card.Reason & Ocg.ReasonSpSummon) != 0;
         if (card.ReasonCard is { } reasonCard)
             result.ReasonCard = Coord(viewer, reasonCard);

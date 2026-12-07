@@ -333,7 +333,7 @@ namespace BotTest.Game.AI.Brains
                 DropPlan(context.Bot, "Allure is no longer the only card in hand");
                 return null;
             }
-            if (!await SharedIdleMoveAllowedAsync(context, chosen))
+            if (!await SharedIdleMoveAllowedAsync(context, chosen, deferSets: followingDesperateAllure ? false : null))
             {
                 DropPlan(context.Bot, "the next move fails a shared card rule");
                 return null;

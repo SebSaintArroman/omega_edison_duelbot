@@ -9,9 +9,8 @@ namespace BotTest.Game.AI.Brains
     internal enum CardPlace { Hand, Field, Set, Grave }
 
     /// <summary>
-    /// The MCTS position score where a line ends (0-1, 0.5 = even): a won or lost duel counts fully;
-    /// otherwise each side's cards, life points and setups, ours against theirs, squashed into 0-1. Not a measured
-    /// win chance: a yardstick to compare lines. Cards count by their effects and current ATK together
+    /// Scores each MCTS line in card units relative to the starting position, with fixed scores for
+    /// sure wins and losses. Cards count by their effects and current ATK together
     /// (EffectEvaluator, never printed ATK), plus what our deck brain says its own cards are worth where they stand
     /// (a Treeborn Frog in the graveyard, Kalut in hand). Life points mostly at the low end. Runs on search
     /// threads: reads only card data and the line's end position.
@@ -25,8 +24,8 @@ namespace BotTest.Game.AI.Brains
         /// <summary>The deck brain's pick among the good DARK discards a deck send may take (DeckBotBrain.SearchDeckSendPick); null: any.</summary>
         internal Func<int[], IReadOnlyCollection<int>, int[]>? DeckSendPick { get; init; }
         /// <summary>Weight of a card's effect points (EffectEvaluator: a searcher or negate ~4) next to its body.</summary>
-        [Tunable("Weight of a card's effect points (EffectEvaluator: a searcher or negate ~4) next to its body.")]
-        private static readonly Tuned<double> FieldEffectWeight = new(0.25), HeldEffectWeight = new(0.1);
+        [Tunable("Weight of a card's remaining effect points on the field, including unused effects on set monsters.")]
+        private static readonly Tuned<double> FieldEffectWeight = new(0.5), HeldEffectWeight = new(0.1);
 
         [Tunable("Additional card units for a face-up Stardust Dragon with active effects.")]
         public static readonly Tuned<double> StardustFieldBonus = new(2.0);
@@ -44,7 +43,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Effect points are linear up to this, then taper (see Taper).</summary>
         [Tunable("Effect points are linear up to this, then taper (see Taper).")]
-        public static readonly Tuned<double> TaperStart = new(2);
+        public static readonly Tuned<double> TaperStart = new(3);
         /// <summary>How slowly the taper bends: 1 puts Absolute Zero (5.25 points with the "all" factor) at 3.45, Stardust (9) at 4.1, Shura (10) at 4.2.</summary>
         [Tunable("How slowly the taper bends: 1 puts Absolute Zero (5.25 points with the \"all\" factor) at 3.45, Stardust (9) at 4.1, Shura (10) at 4.2.")]
         public static readonly Tuned<double> TaperScale = new(1);
@@ -55,9 +54,11 @@ namespace BotTest.Game.AI.Brains
         public static double Taper(double points) =>
             points <= TaperStart ? Math.Max(0, points) : TaperStart + TaperScale * Math.Log(1 + (points - TaperStart) / TaperScale);
 
-        /// <summary>How many card units of difference move the score from 0.5 to about 0.73 (the logistic's scale).</summary>
-        [Tunable("How many card units of difference move the score from 0.5 to about 0.73 (the logistic's scale).")]
+        /// <summary>Baseline logistic scale used for comparison in the Texel fitter.</summary>
+        [Tunable("Baseline logistic scale used for comparison in the Texel fitter.")]
         public static readonly Tuned<double> Scale = new(3);
+
+        internal const double TerminalScore = 20;
 
         private readonly CardValues _values;
         private readonly Func<int, CardPlace, double>? _cardBonus;
@@ -117,6 +118,10 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Printed monster ATK is divided by this before adding it to held effect points.")]
         public static readonly Tuned<double> HandAtkScale = new(2000);
 
+        /// <summary>Additional card units for each Vayu pair that can summon a Synchro from the Extra Deck.</summary>
+        public const double LiveVayuPairBonus = 0.6;
+        internal const string LiveVayuPairPart = "Live Vayu pairs";
+
         /// <summary>Our cards minus theirs, with standalone Graveyard values and live Vayu pairs scored separately.</summary>
         internal readonly record struct AdvantageCounts(int OurHand, int TheirHand, int OurMonsters, int TheirMonsters,
             int OurSpells, int TheirSpells, int GravePairs, double OurHandAdjustment, double TheirHandAdjustment,
@@ -124,7 +129,7 @@ namespace BotTest.Game.AI.Brains
             double OurGraveValue, double TheirGraveValue, double PressuringHandValue, double PressuringGraveValue)
         {
             public double Net => OurHand - TheirHand + MonsterCardValue * (OurMonsters - TheirMonsters) + OurSpells - TheirSpells +
-                GravePairs + OurGraveValue - TheirGraveValue;
+                LiveVayuPairBonus * GravePairs + OurGraveValue - TheirGraveValue;
         }
 
         public double CardAdvantage(SideSummary ours, SideSummary theirs) => CountAdvantage(ours, theirs).Net;
@@ -139,7 +144,7 @@ namespace BotTest.Game.AI.Brains
         {
             var c = CountAdvantage(ours, theirs);
             double our = c.OurHand + c.OurHandAdjustment + MonsterCardValue * c.OurMonsters + c.OurSpells + c.OurSetTrapAdjustment +
-                         c.GravePairs + c.OurGraveValue;
+                         LiveVayuPairBonus * c.GravePairs + c.OurGraveValue;
             double their = c.TheirHand + c.TheirHandAdjustment + MonsterCardValue * c.TheirMonsters + c.TheirSpells + c.TheirSetTrapAdjustment +
                            c.TheirGraveValue;
             return (our * PlusOneBonus, their * PlusOneBonus);
@@ -158,16 +163,16 @@ namespace BotTest.Game.AI.Brains
             }
             double ourGraveValue = ours.GraveCodes.Where(code => code > 0).Sum(code => GraveValue(code, 0));
             double theirGraveValue = theirs.GraveCodes.Where(code => code > 0).Sum(code => GraveValue(code, 1));
-            // A live Vayu pair has its own score, so remove both cards' standalone values.
+            // A live pair adds the option to summon; each card keeps its standalone graveyard value.
             int gravePairs = GraveSetup != null && ours.ExtraCodes.Count > 0
-                ? GraveSetup(ours, code => ourGraveValue -= GraveValue(code, 0))
+                ? GraveSetup(ours)
                 : 0;
             return new(ours.Hand, theirs.Hand, Monsters(ours), Monsters(theirs), ours.SpellCodes.Count, theirs.SpellCodes.Count,
                 gravePairs, HandAdjustment(ours, 0), HandAdjustment(theirs, 1),
                 SetTrapAdjustment(ours, 0), SetTrapAdjustment(theirs, 1),
                 ourGraveValue, theirGraveValue,
                 pressuring ? ours.HandCodes.Where(IsMonster).Sum(code => HandCardValue(code, 0)) : 0,
-                pressuring ? ourGraveValue + gravePairs : 0);
+                pressuring ? ourGraveValue + LiveVayuPairBonus * gravePairs : 0);
         }
 
         internal void AdvantageByCard(SideSummary summary, int player, bool pressuring, Action<string, double> add)
@@ -198,10 +203,7 @@ namespace BotTest.Game.AI.Brains
             foreach (int code in side.GraveCodes.Where(code => code > 0))
                 Card("Graveyard", code, GraveValue(code, player) * graveWeight);
             if (player == 0 && GraveSetup != null && side.ExtraCodes.Count > 0)
-            {
-                int pairs = GraveSetup(side, code => Card("Graveyard", code, -GraveValue(code, player) * graveWeight));
-                add("Graveyard" + SubPart + "Live Vayu pairs", pairs * graveWeight);
-            }
+                add("Graveyard" + SubPart + LiveVayuPairPart, LiveVayuPairBonus * GraveSetup(side) * graveWeight);
         }
 
         /// <param name="holderMonsters">Monsters on the holder's field, for a hand correction that lifts when it can be Tribute Summoned
@@ -376,8 +378,9 @@ namespace BotTest.Game.AI.Brains
         /// them, Stardust Dragon included: it's gone for next turn; not bounced to their hand or deck): each earns the worth
         /// (FieldWorth) of our best monster it could have hit that is still ours at the end (on the field where the trap reaches
         /// it, in hand, or in the GY able to come back); each monster credited once.
+        /// An Icarus that was never offered against our board in the line earns no credit.
         /// </summary>
-        internal double TrapDrainValue(SideSummary theirStart, SideSummary theirEnd, SideSummary oursEnd, List<string>? why)
+        internal double TrapDrainValue(SideSummary theirStart, SideSummary theirEnd, SideSummary oursEnd, bool icarusCouldFire, List<string>? why)
         {
             if (TrapDrainCredit <= 0)
                 return 0;
@@ -388,7 +391,8 @@ namespace BotTest.Game.AI.Brains
                 back.Remove(code);
             var drained = new List<int>();
             foreach (var (code, faceUp) in theirStart.SpellCodes)
-                if (!faceUp && TrapReach(code) != null && !left.Remove(code) && !back.Remove(code))
+                if (!faceUp && TrapReach(code) != null && !left.Remove(code) && !back.Remove(code) &&
+                    (icarusCouldFire || !SearchHost.Is(code, IcarusAttack)))
                     drained.Add(code);
             if (drained.Count == 0)
                 return 0;
@@ -531,18 +535,18 @@ namespace BotTest.Game.AI.Brains
         {
             // The score breakdown (parts, card units): each term of the line's board difference by name, the position terms against the
             // decision's own (centerParts), so the parts add up to the line's difference from the position now (penalty aside: the caller
-            // records its own parts of it). Lethal exposure scales the squashed score and isn't a card-unit part: Lethal holds it.
+            // records its own parts of it). Lethal exposure is also tracked separately as a probability.
             void Part(string name, double value)
             {
                 if (parts != null && value != 0)
                     parts[name] = (parts.TryGetValue(name, out var had) ? had : 0) + value;
             }
-            // A loss is 0. A win in the line is scored like any other line, plus a large bonus scaled down by the
+            // A definite loss is -20. A risky win gets a bonus scaled down by the
             // chance it really works: the lines never fire their unknown cards, so a "win" through their set cards
             // is only as sure as those cards being blanks.
             bool won = host.Result is { Winner: 0 };
             if (host.Result is { Winner: >= 0 } && !won)
-                return 0;
+                return -TerminalScore;
             var ours = ScoringSide(host.Summary(0));
             var theirs = host.Summary(1);
             // With a breakdown: each side's categories as sub-rows of its part (their side negated, as it counts against us).
@@ -635,13 +639,11 @@ namespace BotTest.Game.AI.Brains
                 bool usedMonsterEffect = host.TurnPlayer == 0 &&
                     host.ActivatedInTurn(0, host.Turn).Any(code => (SearchHost.Type(code) & 0x1) != 0);
                 double chance = WinChance(ourTurnEnd?.Attacked ?? true, theirs, ours, host.FirstDirectHitLethal, usedMonsterEffect, summonedIntoTraps);
-                // An actually sure win: the win chance alone decides ("the only cards in their hand that could
-                // matter" are Gorz, Battle Fader, Kalut, Honest and Herald of Orange Light, all in WinChance). It
-                // scores above every line still alive (1, past the alive ceiling), whatever it spent.
+                // Only certain wins get the fixed terminal score. Risky wins keep the card-unit formula below.
                 if (chance >= 1)
                 {
-                    Part("Sure win (above every line still alive)", center + WinBonus - before);
-                    return 1.0;
+                    Part("Sure win", center + TerminalScore - before);
+                    return TerminalScore;
                 }
                 // The bonus by the win's chance: the expected value below already weighs it by the chance, so the
                 // bonus itself is the full WinBonus. Cards still costed.
@@ -652,19 +654,16 @@ namespace BotTest.Game.AI.Brains
                 diff = Math.Max(diff, before);
                 Part("Win (by its chance, in place of the board)", diff - before);
             }
-            // A position still alive sits clearly between a loss and a win: far behind, the squashed score is ~0
-            // and a line that survives (the Dupe lock at 300 LP) looked no better than one that dies. Centred on
-            // the decision's own position (center: the root position): a line scores by how much better or worse it
-            // ends than the position it started from, so one card counts the same when far behind or far ahead as
-            // when even (the uncentred curve flattened differences there: Heavy Storm set at 10%, "0.0 better").
-            double score = AliveFloor + (1 - 2 * AliveFloor) / (1 + Math.Exp(-(diff - center) / Scale));
+            double score = diff - center;
             // The lines' unknown cards (their hand, their next draw) are inert, so a position that dies to any
             // monster they draw (300 LP, a 400-ATK Plaguespreader stuck in attack position) scored as safe. Weigh
             // the line by the chance they kill us from what we left as our turn ended.
             if (ourTurnEnd is { } turnEnd && !won)
             {
-                double lethal = LethalExposure(turnEnd.Ours);
-                score *= 1 - lethal;
+                double lethal = LethalExposure(turnEnd.Ours, turnEnd.Theirs);
+                double adjustment = lethal * (-TerminalScore - score);
+                score += adjustment;
+                Part("Lethal risk from their next attacker", adjustment);
                 if (parts != null && lethal > 0)
                     parts[LethalPart] = lethal;
             }
@@ -731,7 +730,7 @@ namespace BotTest.Game.AI.Brains
         /// <see cref="GenericAttackerOdds"/>. Null: no lethal-exposure check.
         /// </summary>
         public double[]? AttackerOdds { get; init; }
-        public Func<SideSummary, Action<int>?, int>? GraveSetup { get; init; }
+        public Func<SideSummary, int>? GraveSetup { get; init; }
 
         // ------------------------------------------------------------------ monster size and dominance
 
@@ -1057,10 +1056,6 @@ namespace BotTest.Game.AI.Brains
         public static readonly Tuned<double> DefenceShare = new(1.0);
         [Tunable("A face-down monster that gains from being set (a flip, a floater, a graveyard effect): its base worth.")]
         public static readonly Tuned<double> SetFlipBase = new(0.9);
-        // A set flip monster's effect is on the field already, ready to go: weighed like a field effect, so using
-        // it costs what it's worth.
-        [Tunable("Weight of a set flip / floater monster's effect points (its effect still to be used), like FieldEffectWeight: using it costs that much.")]
-        public static readonly Tuned<double> SetFlipEffectWeight = new(0.25);
         [Tunable("Any other face-down monster: just a wall (walls are worth little).")]
         public static readonly Tuned<double> WallValue = new(0.3);
         [Tunable("A face-up spell/trap's base worth, before its lasting effect.")]
@@ -1089,47 +1084,53 @@ namespace BotTest.Game.AI.Brains
         [Tunable("The chance they bring out their biggest Extra Deck attacker next turn, in the attacker odds behind the lethal exposure (user, 2026-11-25).")]
         public static readonly Tuned<double> ExtraDeckAttackerChance = new(0.3);
 
-        public double LethalExposure(SideSummary ours)
+        public double LethalExposure(SideSummary ours, SideSummary theirs)
         {
             int lp = ours.LifePoints;
-            if (lp <= 0 || AttackerOdds == null)
+            if (lp <= 0 || AttackerOdds is not { Length: > 1 } odds || theirs.Monsters.Count >= 5)
                 return 0;
-            var attackPosition = ours.Monsters.Where(m => m.FaceUp && m.AttackPosition).Select(m => m.Attack).ToList();
-            int needed = ours.Monsters.Count == 0 ? lp
-                : attackPosition.Count > 0 ? attackPosition.Min() + lp
-                : int.MaxValue; // only defence / face-down monsters: no damage
-            int index = (needed + AttackerOddsStep - 1) / AttackerOddsStep;
-            return needed == int.MaxValue || index >= AttackerOdds.Length ? 0 : AttackerOdds[index];
+            var attackers = theirs.Monsters.Where(m => m.FaceUp && m.Attack > 0).Select(m => m.Attack).ToList();
+            int boardAttack = attackers.Sum();
+            int step = AttackerOddsStep;
+            int first = Math.Max(1, (lp - boardAttack + step - 1) / step);
+            if (first >= odds.Length)
+                return 0;
+            // This term is for the additional attacker. The engine already plays out their existing attackers.
+            if (ours.Monsters.Count == 0)
+                return boardAttack >= lp ? 0 : odds[first];
+
+            var defenders = ours.Monsters.Select(m => new BoardAssessment.Defender(
+                m.FaceUp && m.AttackPosition ? m.Attack : m.Defense, m.FaceUp && m.AttackPosition,
+                !m.FaceUp, m.Negated ? 0 : m.Code)).ToList();
+            if (attackers.Count == 0 && (defenders.Count != 1 || !defenders[0].AttackPosition || defenders[0].BouncesAttacker))
+                return 0;
+            if (boardAttack >= lp && MctsPolicy.CanDealLethal(attackers, defenders, lp))
+                return 0;
+            // With the same choices available, increasing the new attacker's ATK cannot remove a lethal line.
+            // Find the first lethal ATK bucket, allowing a weaker attacker to clear a blocker for a stronger one.
+            int last = odds.Length - 1;
+            attackers.Add(last * step);
+            if (!MctsPolicy.CanDealLethal(attackers, defenders, lp))
+                return 0;
+            while (first < last)
+            {
+                int middle = (first + last) / 2;
+                attackers[^1] = middle * step;
+                if (MctsPolicy.CanDealLethal(attackers, defenders, lp))
+                    last = middle;
+                else
+                    first = middle + 1;
+            }
+            return odds[first];
         }
 
-        /// <summary> A won line's score: wins aren't all equal. Lowest risk first (what could still have stopped
-        /// it), then the fewest cards spent, then the shortest. Always above any position still alive (1 -
-        /// AliveFloor at most), so a win beats every non-win.
-        /// </summary>
-        /// <summary>The least a position still alive at the horizon scores (and 1 minus the most): survival over a loss.</summary>
-        [Tunable("The least a position still alive at the horizon scores (and 1 minus the most): survival over a loss.")]
-        public static readonly Tuned<double> AliveFloor = new(0.05);
+        public static string RawScore(double score) => score.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 
-        /// <summary>A search score (0-1, squashed) back in card units against the decision's own position: what the
-        /// user reads. Exact for one line; for an average of lines it's the card units of that average score. A won
-        /// line reads very high.</summary>
-        public static double CardUnits(double score)
-        {
-            double lo = AliveFloor, hi = 1 - AliveFloor, s = Math.Clamp(score, lo + 1e-6, hi - 1e-6);
-            return Scale * Math.Log((s - lo) / (hi - s));
-        }
+        public static string RawScoreWithError(double score, double error) => $"{RawScore(score)} +/-{RawScore(error)}";
 
-        /// <summary>A score's standard error (or margin) in card units, at that score.</summary>
-        public static double CardUnitsErr(double score, double err)
-        {
-            double lo = AliveFloor, hi = 1 - AliveFloor, s = Math.Clamp(score, lo + 1e-3, hi - 1e-3);
-            return err * (hi - lo) * Scale / ((s - lo) * (hi - s));
-        }
-
-        public static string Cu(double score) => CardUnits(score).ToString("+0.00;-0.00;0.00");
-        public static string CuErr(double score, double err) => CardUnitsErr(score, err).ToString("0.00");
-        /// <summary>A score with its uncertainty, in card units ("+1.25 +/-0.30"): an average over lines shows how sure it is.</summary>
-        public static string CuPm(double score, double err) => $"{Cu(score)} +/-{CuErr(score, err)}";
+        internal static string ScoreGap(double better, double worse, double? margin = null) =>
+            $"{RawScore(better - worse)} card units" +
+            (margin is double error ? $" (uncertainty +/-{RawScore(error)})" : "");
 
         // A monster's worth as a body (current ATK, or DEF in defence), as SideScore counts it.
         private static double Body((int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated) m) =>
@@ -1177,7 +1178,7 @@ namespace BotTest.Game.AI.Brains
             var card = _values.Get(m.Code, side);
             double field = m.FaceUp
                 ? MonsterBase + AtkValue(Power(m)) + (m.Negated ? 0 : MonsterFieldEffect(m.Code, card.Field))
-                : card.LikesSet ? SetFlipBase + SetFlipEffectWeight * Taper(card.Held) : WallValue;
+                : card.LikesSet ? SetFlipBase + FieldEffectWeight * Taper(card.Held) : WallValue;
             field += Bonus(m.Code, m.FaceUp ? CardPlace.Field : CardPlace.Set, side);
             bool token = (m.Type & 0x4000) != 0;
             // The card itself too (CardAdvantageDelta's non-token monsters), so an exposure is the change the board and card counts would show.
@@ -1248,6 +1249,18 @@ namespace BotTest.Game.AI.Brains
         private double SpellLoss((int Code, bool FaceUp) s) =>
             s.FaceUp ? FaceUpSpellBase + FieldEffectWeight * Taper(_values.Get(s.Code, 0).Field) + Bonus(s.Code, CardPlace.Field, 0)
                      : SetCardWorth(s.Code) + (IsKnownTrap(s.Code) ? 0 : Bonus(s.Code, CardPlace.Set, 0));
+
+        internal double IcarusTargetLoss(OmegaBotWrapper.Struct.DynamicCard card)
+        {
+            bool faceUp = (card.Position & 0x5) != 0;
+            if (!faceUp)
+                return card.CurrentCoordinates.Location == SearchPosition.LocMZone
+                    ? WallValue + PlusOneBonus * MonsterCardValue
+                    : UnknownSetWorth;
+            return card.CurrentCoordinates.Location == SearchPosition.LocMZone
+                ? MonsterLoss((card.ID, card.Attack, card.Defense, faceUp, (card.Position & 0x1) != 0, card.Level, card.Type, false), 0)
+                : SpellLoss((card.ID, faceUp));
+        }
 
         /// <summary> Single-card removal now (D-Prison, Bottomless, Raigeki Break, Compulsory...: OtherStopChance):
         /// our best monster, at LesserExposureWeight of a mass wipe's weight. Still worth tracking when Mirror Force and
@@ -1620,7 +1633,7 @@ namespace BotTest.Game.AI.Brains
                 }
                 else if (card.LikesSet)
                     AddPair("Set monsters with effects: base value", SetFlipBase,
-                        "Set monsters: unused effects", Effect(card.Held, SetFlipEffectWeight));
+                        "Set monsters: unused effects", Effect(card.Held, FieldEffectWeight));
                 else
                     Add("Set monsters: walls", WallValue);
                 Add(SideOverrides, Bonus(m.Code, m.FaceUp ? CardPlace.Field : CardPlace.Set, side));

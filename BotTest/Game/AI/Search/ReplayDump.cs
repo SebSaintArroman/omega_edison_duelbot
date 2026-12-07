@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using BotTest.Game.AI.Brains;
+using DuelSim.Engine;
 using OmegaBotWrapper.Enum;
 
 namespace BotTest.Game.AI.Search
@@ -113,6 +114,7 @@ namespace BotTest.Game.AI.Search
             public List<string>? ChainOptions { get; set; }
             public int ChainCard { get; set; }
             public List<int>? ChainTargets { get; set; }
+            public List<ChainFieldTarget>? ChainFieldTargets { get; set; }
         }
 
         internal sealed class CardDto
@@ -171,6 +173,7 @@ namespace BotTest.Game.AI.Search
             public int[]? Attack { get; set; } // player, attacker code, attacker zone, target code, target zone (-1: direct)
             public int[] LifePoints { get; set; } = new int[2];
             public List<int> EnemyKnownHand { get; set; } = new();
+            public List<SearchHandHunch> EnemyHandHunches { get; set; } = new();
             public List<int> OwnHand { get; set; } = new();
             public List<int> OwnDeck { get; set; } = new();
             public List<int> OwnGrave { get; set; } = new();
@@ -213,6 +216,7 @@ namespace BotTest.Game.AI.Search
             public int SkipTurns { get; set; }
             public bool BlankNextDraw { get; set; }
             public List<int> EnemyKnownExtra { get; set; } = new();
+            public List<int> EnemyInferredExtra { get; set; } = new();
             public List<int> EnemyDeckTop { get; set; } = new();
             public List<int> EnemyDeckKnown { get; set; } = new();
             public List<int> EnemyDeckRest { get; set; } = new();
@@ -226,6 +230,7 @@ namespace BotTest.Game.AI.Search
                     ? new[] { a.Player, a.Attacker.Code, a.Attacker.Zone, a.Target?.Code ?? 0, a.Target?.Zone ?? -1 } : null,
                 LifePoints = v.LifePoints.ToArray(),
                 EnemyKnownHand = v.EnemyKnownHand.ToList(), OwnHand = v.OwnHand.ToList(), OwnDeck = v.OwnDeck.ToList(), OwnGrave = v.OwnGrave.ToList(),
+                EnemyHandHunches = v.EnemyHandHunches.ToList(),
                 OwnBanished = v.OwnBanished.ToList(), OwnExtra = v.OwnExtra.ToList(),
                 OwnMonsters = v.OwnMonsters.Select(CardDto.Of).ToList(), OwnSpells = v.OwnSpells.Select(CardDto.Of).ToList(),
                 EnemyHandCount = v.EnemyHandCount, EnemyExtraCount = v.EnemyExtraCount,
@@ -241,6 +246,7 @@ namespace BotTest.Game.AI.Search
                 KnownTop = v.KnownTop.ToList(), ForcedDraws = v.ForcedDraws.ToList(), RandomPicks = v.RandomPicks.ToList(),
                 ArrivedThisTurn = new(v.ArrivedThisTurn), EnemyArrivedThisTurn = new(v.EnemyArrivedThisTurn),
                 SkipTurns = v.SkipTurns, BlankNextDraw = v.BlankNextDraw, EnemyKnownExtra = v.EnemyKnownExtra.ToList(), EnemyDeckTop = v.EnemyDeckTop.ToList(), EnemyDeckKnown = v.EnemyDeckKnown.ToList(), EnemyDeckRest = v.EnemyDeckRest.ToList(),
+                EnemyInferredExtra = v.EnemyInferredExtra.ToList(),
                 EnemyLikelySetDefense = v.EnemyLikelySetDefense, EnemyHonestSuspected = v.EnemyHonestSuspected,
                 TheirWabokuThisTurn = v.TheirWabokuThisTurn, NoAttackAfterWaboku = v.NoAttackAfterWaboku,
                 History = v.History.ToList(),
@@ -264,6 +270,7 @@ namespace BotTest.Game.AI.Search
                 v.LifePoints[0] = LifePoints.ElementAtOrDefault(0);
                 v.LifePoints[1] = LifePoints.ElementAtOrDefault(1);
                 v.EnemyKnownHand.AddRange(EnemyKnownHand); v.OwnHand.AddRange(OwnHand); v.OwnDeck.AddRange(OwnDeck); v.OwnGrave.AddRange(OwnGrave);
+                v.EnemyHandHunches.AddRange(EnemyHandHunches);
                 v.OwnBanished.AddRange(OwnBanished); v.OwnExtra.AddRange(OwnExtra);
                 // Dumps written before the Negated field can identify Vayu's improper Blackwing Synchros from the banished Vayu.
                 bool legacyVayu = OwnBanished.Contains(CardId.BlackwingVayuTheEmblemOfHonor);
@@ -281,6 +288,7 @@ namespace BotTest.Game.AI.Search
                 foreach (var kv in ArrivedThisTurn) v.ArrivedThisTurn[kv.Key] = kv.Value;
                 foreach (var kv in EnemyArrivedThisTurn) v.EnemyArrivedThisTurn[kv.Key] = kv.Value;
                 v.EnemyKnownExtra.AddRange(EnemyKnownExtra); v.EnemyDeckTop.AddRange(EnemyDeckTop); v.EnemyDeckKnown.AddRange(EnemyDeckKnown); v.EnemyDeckRest.AddRange(EnemyDeckRest);
+                v.EnemyInferredExtra.AddRange(EnemyInferredExtra);
                 v.History.AddRange(History);
                 return v;
             }
@@ -316,6 +324,7 @@ namespace BotTest.Game.AI.Search
                 State = cp.State, Phase = cp.Phase, View = ViewDto.Of(cp.View),
                 AnswerState = cp.Answer?.State, AnswerKey = cp.Answer?.Key, AnswerLabel = cp.Answer?.Label, AnswerExact = cp.Answer?.Exact,
                 ChainOptions = cp.ChainOptions?.ToList(), ChainCard = cp.ChainCard, ChainTargets = cp.ChainTargets?.ToList(),
+                ChainFieldTargets = cp.ChainFieldTargets?.ToList(),
             }).ToList(),
         };
 
@@ -326,7 +335,7 @@ namespace BotTest.Game.AI.Search
         public static List<ReplayCheckpoint> Checkpoints(File dump) =>
             dump.Checkpoints.Select(cp => new ReplayCheckpoint(cp.State, cp.Phase, cp.View.ToView(),
                 cp.AnswerKey == null ? null : new ReplayStep(cp.AnswerState ?? cp.State, cp.AnswerKey, cp.AnswerLabel ?? cp.AnswerKey) { Exact = cp.AnswerExact },
-                cp.ChainOptions, cp.ChainCard, cp.ChainTargets)).ToList();
+                cp.ChainOptions, cp.ChainCard, cp.ChainTargets, cp.ChainFieldTargets)).ToList();
 
         /// <summary>The dump's board built at checkpoint <paramref name="from"/> (TurnReplay.AtDecision), as live.</summary>
         public static TurnReplay AtDecision(File dump, IReadOnlyList<ReplayCheckpoint> checkpoints, int from, TurnReplay.AttackUndo undoAttack = TurnReplay.AttackUndo.None,

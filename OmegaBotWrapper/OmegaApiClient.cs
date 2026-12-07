@@ -30,65 +30,83 @@ namespace OmegaBotWrapper
             _http = new HttpClient { Timeout = timeout ?? TimeSpan.FromSeconds(5) };
         }
 
-        private async Task<string> GetStringAsync(string url, CancellationToken ct = default) =>
-            await _http.GetStringAsync(url, ct);
-
-        private async Task<T> GetAsync<T>(string url, CancellationToken ct = default)
+        private async Task<string> GetStringAsync(string path, CancellationToken ct, bool retryOnTimeout)
         {
-            string json = await GetStringAsync(url, ct);
+            string url = $"{_baseUrl}{path}";
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    return await _http.GetStringAsync(url, ct);
+                }
+                catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && ex.InnerException is TimeoutException)
+                {
+                    if (retryOnTimeout && attempt == 0)
+                        continue;
+
+                    string endpoint = path.Split('/', 3)[1];
+                    throw new TimeoutException($"YGO Omega did not respond to /{endpoint} within {_http.Timeout.TotalSeconds:g} seconds.", ex);
+                }
+            }
+        }
+
+        private async Task<T> GetAsync<T>(string path, CancellationToken ct, bool retryOnTimeout = true)
+        {
+            string json = await GetStringAsync(path, ct, retryOnTimeout);
             using StringReader sr = new(json);
             using JsonTextReader jr = new(sr);
             return _serializer.Deserialize<T>(jr)!;
         }
 
         public Task<BotList> GetBotList(CancellationToken ct = default) =>
-            GetAsync<BotList>($"{_baseUrl}/bot-list", ct);
+            GetAsync<BotList>("/bot-list", ct);
 
         public Task<BotGeneralState> GetBotState(int botId, CancellationToken ct = default) =>
-            GetAsync<BotGeneralState>($"{_baseUrl}/get-bot-state/{botId}", ct);
+            GetAsync<BotGeneralState>($"/get-bot-state/{botId}", ct);
 
         public virtual Task<BotStateHeader> GetBotStateHeader(int botId, CancellationToken ct = default) =>
-            GetAsync<BotStateHeader>($"{_baseUrl}/get-bot-state-header/{botId}", ct);
+            GetAsync<BotStateHeader>($"/get-bot-state-header/{botId}", ct);
 
         public virtual Task<T> GetBotStateAs<T>(int botId, CancellationToken ct = default) =>
-            GetAsync<T>($"{_baseUrl}/get-bot-state/{botId}", ct);
+            GetAsync<T>($"/get-bot-state/{botId}", ct);
 
+        // These GET endpoints change duel state. Omega may have acted before its reply timed out.
         public async Task<bool> SetBotData(int botId, string deckName, string deckHashSafe, CancellationToken ct = default)
         {
-            var result = await GetAsync<ResponseReason>($"{_baseUrl}/set-bot-data/{botId}/{deckName}/{deckHashSafe}", ct);
+            var result = await GetAsync<ResponseReason>($"/set-bot-data/{botId}/{deckName}/{deckHashSafe}", ct, retryOnTimeout: false);
             return result.Code == 200;
         }
 
         public async Task<bool> SendBotResponse(int botId, string packetBase64Safe, CancellationToken ct = default)
         {
-            var result = await GetAsync<ResponseReason>($"{_baseUrl}/set-bot-response/{botId}/{packetBase64Safe}", ct);
+            var result = await GetAsync<ResponseReason>($"/set-bot-response/{botId}/{packetBase64Safe}", ct, retryOnTimeout: false);
             return result.Code == 200;
         }
 
         public virtual Task<FieldInfo> GetBotFieldInfo(int botId, CancellationToken ct = default) =>
-            GetAsync<FieldInfo>($"{_baseUrl}/bot-field-info/{botId}", ct);
+            GetAsync<FieldInfo>($"/bot-field-info/{botId}", ct);
 
         public virtual Task<FieldInfo> GetPlayerFieldInfo(CancellationToken ct = default) =>
-            GetAsync<FieldInfo>($"{_baseUrl}/field-info", ct);
+            GetAsync<FieldInfo>("/field-info", ct);
 
         public virtual Task<DynamicCard> GetPlayerFieldCardInfo(int controller, int location, int sequence, CancellationToken ct = default) =>
-            GetAsync<DynamicCard>($"{_baseUrl}/field-card-info/{controller}/{location}/{sequence}", ct);
+            GetAsync<DynamicCard>($"/field-card-info/{controller}/{location}/{sequence}", ct);
 
         public virtual Task<DynamicCard> GetBotFieldCardInfo(int botId, int controller, int location, int sequence, CancellationToken ct = default) =>
-            GetAsync<DynamicCard>($"{_baseUrl}/bot-field-card-info/{botId}/{controller}/{location}/{sequence}", ct);
+            GetAsync<DynamicCard>($"/bot-field-card-info/{botId}/{controller}/{location}/{sequence}", ct);
 
         public Task<DeckData> GetPlayerDeck(CancellationToken ct = default) =>
-            GetAsync<DeckData>($"{_baseUrl}/current-deck", ct);
+            GetAsync<DeckData>("/current-deck", ct);
 
         public virtual Task<DBCardList> GetMatchingCards(int[]? filters = null, CancellationToken ct = default)
         {
-            string url = $"{_baseUrl}/card-list";
+            string path = "/card-list";
             if (filters != null && filters.Length > 0)
-                url += $"/{string.Join(",", filters)}";
-            return GetAsync<DBCardList>(url, ct);
+                path += $"/{string.Join(",", filters)}";
+            return GetAsync<DBCardList>(path, ct);
         }
 
         public Task<string> RematchDuel(CancellationToken ct = default) =>
-            GetStringAsync($"{_baseUrl}/rematch-duel", ct);
+            GetStringAsync("/rematch-duel", ct, retryOnTimeout: false);
     }
 }

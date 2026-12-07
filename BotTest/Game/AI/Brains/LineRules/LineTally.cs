@@ -283,7 +283,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         private int _sets, _equips;
-        private bool _battle, _lyla, _fusion, _turnOver, _battleInLine, _attackedInLine;
+        private bool _battle, _lyla, _fusion, _turnOver, _battleInLine;
         private readonly bool _noBattlePossible;
         private bool _normalSummonOrSetAvailable, _usedNormalSummonOrSet;
         private readonly List<int> _idleSummons;
@@ -327,7 +327,6 @@ namespace BotTest.Game.AI.Brains
                     var attacker = SearchActions.AttackerFor(battle, BitConverter.ToUInt16(packet, 2));
                     if (attacker.ActionIndex == null)
                         return 0;
-                    _attackedInLine = true;
                     _idleSummons.Remove(Canonical(attacker.ID));
                     return 0;
                 }
@@ -563,13 +562,13 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Our turn is over (ours: our side's board as it ended). Returns the cost of what never paid off.</summary>
-        public double OnOurTurnEnd(SideSummary ours, SideSummary theirs, Action<string>? note)
+        public double OnOurTurnEnd(SideSummary ours, SideSummary theirs, bool declaredAttack, Action<string>? note)
         {
             if (_turnOver)
                 return 0;
             _turnOver = true;
             double cost = 0;
-            if (_battleInLine && !_attackedInLine)
+            if (_battleInLine && !declaredAttack)
             {
                 cost += Charge("Battle Phase with no attack", LineRules.EmptyBattleCost);
                 note?.Invoke($"  (the Battle Phase with no attack: -{LineRules.EmptyBattleCost:0.##})");
