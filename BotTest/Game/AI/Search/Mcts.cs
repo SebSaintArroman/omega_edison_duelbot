@@ -2157,7 +2157,7 @@ namespace BotTest.Game.AI.Search
                                 phaseStart = reachedAt;
                             }
                         }
-                        else if (prompt.State == _rootState)
+                        else if (SameRootState(prompt.State))
                         {
                             rootReached = true;
                             ourMonsters = host.CountIn(0, SearchPosition.LocMZone);
@@ -2744,10 +2744,11 @@ namespace BotTest.Game.AI.Search
             double threatGainsStopped = ThreatGainFear * (wipeStopped + (1 - wipeChance) * singleStopped);
             if (threatGainsStopped > 0.05)
                 trace?.Add($"  (attack gains their set cards would stop: {threatGainsStopped:0.00})");
-            double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck - baited;
+            double gladiatorLiability = turnEnd is { } glEnd ? _evaluator.GladiatorLiability(ownedAtTurnEnd ?? glEnd.Ours, trace) : 0;
+            double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck + gladiatorLiability - baited;
             if (Math.Abs(exposure) > 0.05 || baited > 0.05)
                 trace?.Add($"  (overexposure: Torrential {peakTorrential:0.00}, Mirror Force {peakMirror:0.00}, Heavy Storm {heavyExposure:0.00}, " +
-                           $"single removal {peakSpot:0.00}, Icarus Attack {peakIcarus:0.00}, sitting duck {sittingDuck:0.00}; traps baited -{baited:0.00})");
+                           $"single removal {peakSpot:0.00}, Icarus Attack {peakIcarus:0.00}, sitting duck {sittingDuck:0.00}, Gladiator liability {gladiatorLiability:0.00}; traps baited -{baited:0.00})");
             var start = Volatile.Read(ref _lineStart)!;
             var endOurs = host.Summary(0);
             var endTheirs = host.Summary(1);
@@ -3313,6 +3314,10 @@ namespace BotTest.Game.AI.Search
             return list;
         }
 
+        /// <summary>The prompt's state is the root's, or the other kind of card pick (Omega's plain pick the engine asks as select / unselect).</summary>
+        private bool SameRootState(BotState state) => state == _rootState ||
+            state is BotState.SelectCard or BotState.SelectUnselectCard && _rootState is BotState.SelectCard or BotState.SelectUnselectCard;
+
         private bool IsRootPrompt(Prompt p, DuelHost h, string? key, Random rng)
         {
             // Omega's chain window after a chain resolved in our turn, the engine's Main Phase prompt in its place: the same board.
@@ -3326,7 +3331,10 @@ namespace BotTest.Game.AI.Search
             }
 
             bool sumForPick = p.State == BotState.SelectSum && _rootState == BotState.SelectUnselectCard;
-            if (key == null || p.State != _rootState && !sumForPick)
+            // A cost pick Omega shows as a plain card pick (Icarus Attack's "release 1 Winged Beast") where the engine asks it as a select /
+            // unselect pick: the same decision.
+            bool pickKinds = p.State is BotState.SelectCard or BotState.SelectUnselectCard && _rootState is BotState.SelectCard or BotState.SelectUnselectCard;
+            if (key == null || p.State != _rootState && !sumForPick && !pickKinds)
                 return false;
             string mine = DecisionKey.Of(_rootState, h.Summary(0), h.Summary(1), ReplayOptionKeys(p, h, rng));
             if (FromTurnStart is { } replay && replay.SameCheckpointBoard(mine, key, replay.Checkpoints[^1].Phase))
@@ -3725,7 +3733,7 @@ namespace BotTest.Game.AI.Search
                                 Answer(host, prompt, SearchActions.Packet((int)MainAction.ToBattlePhase, 0));
                                 continue;
                             }
-                            rootReached = prompt.State == _rootState;
+                            rootReached = SameRootState(prompt.State);
                             if (rootReached)
                                 host.HideUnseenDeckReveals();
                         }
@@ -3734,7 +3742,15 @@ namespace BotTest.Game.AI.Search
                             Answer(host, prompt, pass);
                             continue;
                         }
-                        // Their side passes: no responses (see above).
+                        // Their side passes: no responses (see above), except the one set card the search's lines fire too: a War Chariot we
+                        // know negates our first monster effect worth negating (user, 2026-12-08), so a routine that rests on that effect
+                        // isn't adopted on a check that never sees it negated.
+                        host.TheirSetCardsStayDown = rootReached && _evaluator.PricesTheirSetCards;
+                        if (!ours && rootReached && MctsPolicy.OpponentTactic(prompt, host, line, _evaluator) is { Reason: MctsPolicy.ChariotReason } chariot)
+                        {
+                            Answer(host, prompt, chariot.Packet);
+                            continue;
+                        }
                         if (!ours)
                         {
                             Answer(host, prompt, Passive(prompt) ?? MctsPolicy.Answer(prompt, rng, line, host));

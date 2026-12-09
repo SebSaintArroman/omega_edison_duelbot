@@ -1518,7 +1518,7 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                             // checkpoint waits for the next one.
                             if (Mcts.Passive(prompt) is { } wait && _extra++ < MaxExtraPerGap)
                                 return (wait, false, null);
-                            return (null, false, $"our answer ({cp.Answer.Label}) not on offer at {prompt.State}");
+                            return (null, false, $"our answer ({cp.Answer.Label}) not on offer at {prompt.State}{(prompt.Data is SelectOptionData { Options: { } offered } ? $" (offered: {string.Join(',', offered)})" : "")}");
                         }
                         if (prompt.Data is BattleCmdData ourBattle && cp.Answer.Key.StartsWith("attack:", StringComparison.Ordinal))
                         {
@@ -1561,9 +1561,17 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                     // chain with one answer must play out before matching the next recorded board.
                     if (prompt.Data is SelectChainData { Forced: true, SelectableCards.Length: 1 } && _extra++ < MaxExtraPerGap)
                         return (BitConverter.GetBytes(0), false, null);
+                    // An optional "do you want to...?" of ours that Omega never asked (it went straight to the pick: Dust Tornado's "set 1
+                    // Spell/Trap from your hand?" then the SET pick) is answered yes when the real game's next checkpoint is that pick.
+                    if (prompt.Data is SelectYesNoData && checkpoints[_next] is { State: BotState.SelectCard or BotState.SelectUnselectCard or BotState.SelectTribute } &&
+                        _extra++ < MaxExtraPerGap)
+                    {
+                        _moves.Add($"(we accepted a {prompt.State} #{((SelectYesNoData)prompt.Data).Description}: the real game's next checkpoint is a {checkpoints[_next].State})");
+                        return (new byte[] { 1 }, false, null);
+                    }
                     if (Mcts.Passive(prompt) is { } skip && _extra++ < MaxExtraPerGap)
                     {
-                        _moves.Add($"(we declined a {prompt.State}: the line has {Difference(Key(prompt.State, host), Key(prompt.State, checkpoints[_next].View))})");
+                        _moves.Add($"(we declined a {prompt.State}{(prompt.Data is SelectYesNoData yesNo ? $" #{yesNo.Description}" : prompt.Data is SelectChainData declinedChain ? $" offering {string.Join('/', SearchActions.ChainOptionKeys(declinedChain))}, wanted {string.Join('/', checkpoints[_next].ChainOptions ?? new List<string>())} at {checkpoints[_next].State}" : "")}: the line has {Difference(Key(prompt.State, host), Key(prompt.State, checkpoints[_next].View))})");
                         return (skip, false, null);
                     }
                     // A pick the real game made for us (a lone tribute): what really moved.
@@ -2174,7 +2182,7 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         phaseKey = "end";
                     if (phaseKey != null && options.FirstOrDefault(o => o.Key == phaseKey) is { } move)
                         return (SearchActions.Packet(move.Response), null);
-                    return (null, $"no move toward checkpoint {next + 1} ({cp.State} in phase 0x{cp.Phase:x}): {Describe(needs)}");
+                    return (null, $"no move toward checkpoint {next + 1} ({cp.State} in phase 0x{cp.Phase:x}): {Describe(needs)} [on offer: {string.Join(' ', options.Select(o => o.Key))}]");
                 }
                 case BattleCmdData battle:
                 {

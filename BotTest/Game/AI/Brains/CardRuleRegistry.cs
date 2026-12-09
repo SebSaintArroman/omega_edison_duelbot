@@ -45,7 +45,9 @@ namespace BotTest.Game.AI.Brains
             IReadOnlyCollection<int>? OwnSpellTrapIds = null,
             // The phase (DuelPhase as int; -1 unknown) and how many of their face-down spells/traps were set this
             // turn (-1 unknown): MST's End Phase snipe.
-            int Phase = -1, int OpponentSetThisTurn = -1, IReadOnlyCollection<int>? OwnBanished = null)
+            int Phase = -1, int OpponentSetThisTurn = -1, IReadOnlyCollection<int>? OwnBanished = null,
+            // Our monster in the battle now is a Gladiator Beast (Shield Warrior only ever protects one). False when there's no battle.
+            bool OwnBattlerIsGladiator = false)
         {
             /// <summary> Stardust Dragon on their field: the flag a caller set, or read from their monsters when
             /// the caller listed them.

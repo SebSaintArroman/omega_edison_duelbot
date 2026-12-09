@@ -7,6 +7,6 @@ namespace BotTest.Game.AI.Brains
         /// turn (not tributed, not Synchro material, no win): this cost.
         /// </summary>
         [Tunable("Brain Control whose monster goes back to them at the end of our turn (not tributed, not Synchro material, no win): this small cost. User, 2026-11-19: \"the goal of it is to tribute or synchro with my monster, or win that turn\".")]
-        public static readonly Tuned<double> BrainControlUnusedCost = new(3);
+        public static readonly Tuned<double> BrainControlUnusedCost = new(6);
     }
 }

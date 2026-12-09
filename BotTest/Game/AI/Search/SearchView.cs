@@ -113,6 +113,14 @@ namespace BotTest.Game.AI.Search
         public int EnemyHandCount { get; set; }
         public int EnemyExtraCount { get; set; }
         public List<int> EnemyGrave { get; } = new();
+
+        /// <summary>Their deck is Gladiator Beasts: one of their cards on the field, in the graveyard, banished or known in their hand or deck
+        /// is a Gladiator Beast monster (user, 2026-12-09: against Gladiators, our monsters they can attack are a liability).</summary>
+        public bool TheirDeckIsGladiator() =>
+            SearchHost.Available && EnemyMonsters.Select(c => c.Code).Concat(EnemyGrave).Concat(EnemyBanished).Concat(EnemyKnownHand)
+                .Concat(EnemyDeckKnown).Concat(EnemyDeckTop)
+                .Any(code => code > 0 && !IsStandIn(code) && (SearchHost.Type(code) & 0x1) != 0 &&
+                             SearchHost.Cards.Get(SearchHost.CanonicalId(code) is > 0 and var official ? official : code)?.SetCodes().Any(set => (set & 0x0fff) == 0x19) == true);
         public List<int> EnemyBanished { get; } = new();
         /// <summary>Graveyard copies that weren't properly summoned (can't be revived), by id: ours, theirs.</summary>
         public Dictionary<int, int> OwnGraveImproper { get; } = new();

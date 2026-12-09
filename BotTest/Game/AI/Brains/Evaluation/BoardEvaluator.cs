@@ -88,6 +88,7 @@ namespace BotTest.Game.AI.Brains
             OwnBanished = view.OwnBanished;
             OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList();
             GraveSetup = graveSetup;
+            FacingGladiators = view.TheirDeckIsGladiator();
         }
 
         /// <summary>Each unknown card's share of the risk to our board (the explosiveness scales it). Tune from logs.</summary>
@@ -982,6 +983,39 @@ namespace BotTest.Game.AI.Brains
         /// Kalut), and a known Honest wins any battle. As our turn ends: the most valuable monster of ours
         /// that attacker would destroy (ATK in attack position, DEF in defence or set), at SittingDuckWeight.
         /// </summary>
+        /// <summary>Their deck is Gladiator Beasts (seen: any of their cards at the decision, in a zone, the graveyard or banished). Set by the
+        /// decision's view (SearchView.TheirDeckIsGladiator).</summary>
+        public bool FacingGladiators { get; set; }
+
+        [Tunable("Against a Gladiator Beast deck, each of our monsters in defence position (set or face-up; a set Ryko excepted) and each face-up Ryko costs this many cards at the turn's end, an attack-position monster under 1200 ATK the same, under 1500 0.75 of it, under 1800 0.5 of it: any attack on it feeds their tag-out. User, 2026-12-09 (comments 2, 3).")]
+        public static readonly Tuned<double> GladiatorDefenseLiability = new(1.0);
+
+        /// <summary>What our monsters a Gladiator Beast can attack cost as the turn ends, against a Gladiator Beast deck (user, 2026-12-09): their
+        /// attack on a monster of ours pays them with a tag-out whatever the battle. Defence position monsters (set Ryko excepted) and face-up
+        /// Ryko. Zero when their deck isn't Gladiator Beasts.</summary>
+        public double GladiatorLiability(SideSummary ours, List<string>? why = null)
+        {
+            if (!FacingGladiators || GladiatorDefenseLiability <= 0)
+                return 0;
+            double total = 0;
+            foreach (var m in ours.Monsters)
+            {
+                bool ryko = SearchHost.Is(m.Code, RykoLightswornHunter);
+                if (ryko && !m.FaceUp)
+                    continue;
+                // Defence position and face-up Ryko: the whole cost. Attack position: by current ATK (user, 2026-12-09), under 1200 the whole
+                // cost, under 1500 three quarters, under 1800 half; from 1800 up nothing.
+                double share = ryko || !(m.FaceUp && m.AttackPosition) ? 1
+                    : m.Attack < 1200 ? 1 : m.Attack < 1500 ? 0.75 : m.Attack < 1800 ? 0.5 : 0;
+                if (share > 0)
+                {
+                    total += share;
+                    why?.Add($"  (against Gladiator Beasts {CardNames.Get(m.Code)} is a liability: {GladiatorDefenseLiability * share:0.00})");
+                }
+            }
+            return GladiatorDefenseLiability * total;
+        }
+
         public double SittingDuckExposure(SideSummary ours, SideSummary theirs, bool lylaEffectUsed = false)
         {
             bool tribute = theirs.Monsters.Count > 0;

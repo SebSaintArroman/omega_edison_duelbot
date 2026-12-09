@@ -155,6 +155,13 @@ namespace BotTest.Game.AI.Search
                     for (int i = 0; i < options.Length; i++)
                         if ($"option:{options[i]}" == key)
                             return BitConverter.GetBytes(i);
+                    // The same effect under another print's id (Omega's Stratos, the engine's): compared by card.
+                    if (key.StartsWith("option:") && int.TryParse(key.AsSpan(7), out int recorded) && recorded >= 16)
+                        for (int i = 0; i < options.Length; i++)
+                            if (options[i] >= 16 && (options[i] & 15) == (recorded & 15) &&
+                                (SearchHost.CanonicalId(options[i] >> 4) is > 0 and var offeredCard ? offeredCard : options[i] >> 4) ==
+                                (SearchHost.CanonicalId(recorded >> 4) is > 0 and var recordedCard ? recordedCard : recorded >> 4))
+                                return BitConverter.GetBytes(i);
                     return null;
                 }
                 case SelectPositionData position when key.StartsWith("pos:") && byte.TryParse(key.AsSpan(4), out byte p):

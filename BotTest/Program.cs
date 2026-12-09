@@ -9,6 +9,21 @@ Console.WriteLine($"info: Duel Bot {BuildVersion.Label}");
 // The AI Room shows the full terminal output (each decision with its reasoning): copy the console from the start.
 TerminalCapture.Install();
 
+// Crash and exit trail (duel-logs/crash.log): a duel log that stops with no exception was a kill, a hang or an unobserved task failure;
+// this says which (and when the process ended). Never allowed to throw.
+static void CrashNote(string what)
+{
+    try
+    {
+        Directory.CreateDirectory(OmegaBotWrapper.Logging.DuelLogOptions.Directory);
+        File.AppendAllText(Path.Combine(OmegaBotWrapper.Logging.DuelLogOptions.Directory, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {what}{Environment.NewLine}");
+    }
+    catch { }
+}
+AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashNote($"UNHANDLED{(e.IsTerminating ? " (terminating)" : "")}: {e.ExceptionObject}");
+TaskScheduler.UnobservedTaskException += (_, e) => CrashNote($"UNOBSERVED TASK: {e.Exception}");
+AppDomain.CurrentDomain.ProcessExit += (_, _) => CrashNote("process exit");
+
 var builder = WebApplication.CreateBuilder(args);
 // Only warnings and errors from ASP.NET itself: its per-request "info" lines (every /api/state poll) flooded the terminal.
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);

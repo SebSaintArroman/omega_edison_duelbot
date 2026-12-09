@@ -763,6 +763,7 @@ namespace BotTest.Game.AI.Brains
                 OwnMonsterIds = ourSide?.Monsters.Select(monster => monster.Code).ToArray(),
                 OpponentIsAttacking = opponentIsAttacking,
                 InDamageStep = inDamageStep, InAttackDeclaration = inAttackDeclaration, BattleWouldKillUs = battleWouldKillUs, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
+                OwnBattlerIsGladiator = battlers is { Own: { } battlingOwn } && CardRules.IsGladiatorBeast(battlingOwn.ID),
                 DrawTrapException = drawTrapException,
                 OwnFutureFusionInDrawPhase = OwnFutureFusionInDrawPhase(host, ourSide),
                 BattleAhead = ourTurn && host != null && RealPhase(host) == (int)DuelPhase.Main1,

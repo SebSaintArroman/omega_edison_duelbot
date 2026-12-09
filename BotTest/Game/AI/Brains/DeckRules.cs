@@ -43,7 +43,7 @@ namespace BotTest.Game.AI.Brains
         public const string BackrowRemovalProtects = "deck.backrow-removal-protects";
         [BrainPick]
         public const string ChargeOfTheLightBrigade = "deck.charge-of-the-light-brigade";
-        [BrainPick]
+        [BreakCost(HoldCosts.Standard)]
         public const string CheapIntoFaceDown = "deck.cheap-into-face-down";
         [BrainPick]
         public const string CheapestIntoBouncer = "deck.cheapest-into-bouncer";

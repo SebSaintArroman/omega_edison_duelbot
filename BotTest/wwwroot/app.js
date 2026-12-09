@@ -905,7 +905,23 @@ window.addEventListener("beforeunload", (event) => {
   event.returnValue = "";
 });
 
+// One poll in flight at a time: while the bot is busy a reply can take longer than the 1 s timer, and two overlapping polls both
+// appended the same lines (user comments 6 and 8: duplicated log blocks).
+let terminalFetching = false;
+
 async function refreshTerminal() {
+  if (terminalFetching) {
+    return;
+  }
+  terminalFetching = true;
+  try {
+    await refreshTerminalOnce();
+  } finally {
+    terminalFetching = false;
+  }
+}
+
+async function refreshTerminalOnce() {
   const chunk = await fetchJson(`/api/terminal?after=${terminalLast}&page=${pageId}`);
   if (knownReloadToken === null) {
     knownReloadToken = chunk.reload || "";

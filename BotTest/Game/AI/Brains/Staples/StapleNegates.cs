@@ -105,7 +105,7 @@ namespace BotTest.Game.AI.Brains
 
         // A summon effect that takes a card off the field: Caius (banish), Raiza (top of the deck),....
         private static readonly System.Text.RegularExpressions.Regex SummonRemovesCardText = new(
-            @"(destroy|banish|return|place|send|shuffle)[^.]{0,80}\bcards?\b",
+            @"(destroy|banish|return|place|send|shuffle)[^.]{0,80}\b(cards?|targets?)\b", // (user, 2026-12-09: Gyzarus's "destroy those targets")
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>
@@ -236,12 +236,19 @@ namespace BotTest.Game.AI.Brains
                         continue;
                     var best = ourMonsters.Where(m => m.IsFaceup() && m.ID > 0 && !IsExpendable(m) && EffectiveAttack(m) >= StrongMonsterAttack)
                         .OrderByDescending(EffectiveAttack).FirstOrDefault();
-                    bool spellsToo = System.Text.RegularExpressions.Regex.IsMatch(info.CardText ?? "", @"\bcard\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    bool spellsToo = System.Text.RegularExpressions.Regex.IsMatch(info.CardText ?? "", @"\bcards?\b|\btargets?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                     bool solemnTarget = spellsToo && best.ID <= 0; // with nothing better of ours there, the set Solemn is the likely target
                     if (best.ID <= 0 && !solemnTarget)
                         continue;
                     bool tribute = info.Level >= 5 || System.Text.RegularExpressions.Regex.IsMatch(info.CardText ?? "", @"Tribute Summoned", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    double gain = SolemnSummonGain + (tribute ? SolemnTributeBonus : 0) + (best.ID > 0 ? SolemnSavedCardGain : 0);
+                    // "up to 2 cards": each further card it would take that this Solemn saves is another saved card (the Solemn itself is one of
+                    // the cards at risk and lost either way: Gyzarus, destroying up to 2 of our 3 set cards; user, 2026-12-09, comments 4, 29, 30).
+                    var upTo = System.Text.RegularExpressions.Regex.Match(info.CardText ?? "", @"up to (\d+|two|three) (cards|targets)|target (\d+|two) cards", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    string upToWord = (upTo.Groups[1].Success ? upTo.Groups[1].Value : upTo.Groups[3].Value).ToLowerInvariant();
+                    int takesUpTo = !upTo.Success ? 1 : upToWord switch { "two" => 2, "three" => 3, var n when int.TryParse(n, out int v) => v, _ => 1 };
+                    int atRisk = ourMonsters.Count(m => m.ID != 0) + (await CurrentField.GetCardsInSpellZone()).Count(c => c.ID != 0);
+                    int alsoSaved = best.ID > 0 ? 0 : Math.Max(0, Math.Min(takesUpTo, atRisk) - 1);
+                    double gain = SolemnSummonGain + (tribute ? SolemnTributeBonus : 0) + (best.ID > 0 ? SolemnSavedCardGain : 0) + alsoSaved * SolemnSavedCardGain;
                     double cost = (solemnTarget ? 0 : 1) + lpCost / (double)LifePointsPerCard;
                     string weigh = $"{CardNames.Get(card.ID)}'s summon effect would take " +
                                    (best.ID > 0 ? $"our {CardNames.Get(best.ID)}" : "this Solemn (lost either way)") +

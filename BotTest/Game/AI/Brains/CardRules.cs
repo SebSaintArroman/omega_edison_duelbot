@@ -10,6 +10,21 @@ namespace BotTest.Game.AI.Brains
     /// <summary>Per-card rules. Shared keyword behavior is defined in TagRules.cs.</summary>
     internal static partial class CardRules
     {
+
+        // Mystical Space Typhoon and Dust Tornado's shared activation timing (see their rules above).
+        private static TagRules.Tag RemovalSpellTags(CardRuleRegistry.Context context)
+        {
+            var disabled = context.OpponentRemovableSpellTraps != 0 || context.OwnFutureFusionInDrawPhase
+                ? TagRules.Tag.DoNotActivate : TagRules.Tag.None;
+            bool theirFreshSet = !context.IsOurTurn && context.Phase == (int)DuelPhase.End &&
+                context.OpponentSetSpellTraps == 1 && context.OpponentSetThisTurn == 1;
+            bool ourThreat = context.OwnHand.Concat(context.OwnMonsterIds ?? Array.Empty<int>()).Any(id =>
+                id > 0 && (CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.Threat) ||
+                    Search.SearchHost.Available && Search.SearchHost.Cards.Get(id) is { } card && (card.Type & 0x1) != 0 &&
+                    ((card.Type & (0x40 | 0x2000 | 0x800000 | 0x4000000)) != 0 || card.Attack >= 2000)));
+            return disabled | (theirFreshSet && ourThreat ? TagRules.Tag.None : TagRules.Tag.ActivateAtFirstOpportunity);
+        }
+
         [Tunable("Hand effect-score correction for Gorz.")]
         private static readonly Tuned<double> GorzHandBonus = new(3);
         [Tunable("General effect-score correction for Grand Mole.")]
@@ -186,19 +201,15 @@ namespace BotTest.Game.AI.Brains
             // when the caller can't count their spells/traps (-1). Fired in their End Phase
             // (ActivateAtFirstOpportunity) when they have exactly one set spell/trap, set that turn, and we have a
             // threat in hand or on the field: the Threat tag, an Extra Deck monster, or 2000+ ATK.
-            new(new[] { MysticalSpaceTyphoon, CardId.DustTornado }, TagRules.Tag.Bait | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity,
-                TagsToDisableWhen: context =>
-                {
-                    var disabled = context.OpponentRemovableSpellTraps != 0 || context.OwnFutureFusionInDrawPhase
-                        ? TagRules.Tag.DoNotActivate : TagRules.Tag.None;
-                    bool theirFreshSet = !context.IsOurTurn && context.Phase == (int)DuelPhase.End &&
-                        context.OpponentSetSpellTraps == 1 && context.OpponentSetThisTurn == 1;
-                    bool ourThreat = context.OwnHand.Concat(context.OwnMonsterIds ?? Array.Empty<int>()).Any(id =>
-                        id > 0 && (CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.Threat) ||
-                            Search.SearchHost.Available && Search.SearchHost.Cards.Get(id) is { } card && (card.Type & 0x1) != 0 &&
-                            ((card.Type & (0x40 | 0x2000 | 0x800000 | 0x4000000)) != 0 || card.Attack >= 2000)));
-                    return disabled | (theirFreshSet && ourThreat ? TagRules.Tag.None : TagRules.Tag.ActivateAtFirstOpportunity);
-                }),
+            new(new[] { MysticalSpaceTyphoon }, TagRules.Tag.Bait | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity,
+                TagsToDisableWhen: RemovalSpellTags),
+
+            // Dust Tornado: the same timings as Mystical Space Typhoon (user, 2026-12-09, comment 7), and set whenever they have a
+            // spell/trap on the field (comment 5), except while Gorz is in our hand (he wants an empty back row).
+            new(new[] { CardId.DustTornado }, TagRules.Tag.Bait | TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity | TagRules.Tag.AlwaysSet,
+                TagsToDisableWhen: context => RemovalSpellTags(context) |
+                    (context.OpponentRemovableSpellTraps != 0 && !context.OwnHand.Any(id => Search.SearchHost.Is(id, GorzTheEmissaryOfDarkness))
+                        ? TagRules.Tag.None : TagRules.Tag.AlwaysSet)),
 
             new(new[] { RaigekiBreak }, TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => ReactiveTrapMayActivate(RaigekiBreak, context.IsOurTurn, (DuelPhase)context.Phase,
@@ -223,6 +234,11 @@ namespace BotTest.Game.AI.Brains
                 TagsToDisableWhen: context => context.IsDoomed || context.InAttackDeclaration && (context.GladiatorWouldBeDestroyed || context.BattleWouldKillUs)
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
+
+            // Shield Warrior: a hard card rule (user 2026-12-09, comments 10 and 23): only ever to keep a Gladiator Beast of ours alive in the
+            // battle. Never for any other monster, and never with no battle (banished at Battle Start for nothing, 170633 #18).
+            new(new[] { CardId.ShieldWarrior }, TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => context.OwnBattlerIsGladiator ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
 
             // Blackwing - Sirocco the Dawn Never without another Blackwing of ours on the field. Never onto their
             // empty field, unless the boost makes one lethal attack; a one-attack lethal

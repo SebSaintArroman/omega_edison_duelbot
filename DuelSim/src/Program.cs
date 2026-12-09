@@ -466,7 +466,7 @@ public static class Program
                     deckBrain == null ? null : deckBrain.SearchCardBonus,
                     Math.Max(0, view.EnemyHandCount - view.EnemyKnownHand.Count) + view.EnemySpells.Count(c => c.Code <= 0), 0.5)
                     {
-                        AttackerOdds = BenchAttackerOdds(benchOpponent, view, sc, ss),
+                        AttackerOdds = BenchAttackerOdds(benchOpponent, view, sc, ss), FacingGladiators = view.TheirDeckIsGladiator(),
                         OwnDeck = view.OwnDeck, OwnHand = view.OwnHand, OwnGrave = view.OwnGrave, OwnBanished = view.OwnBanished, OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList(),
                         GraveSetup = deckBrain?.SearchGraveSetup,
                         RewardGladiatorBattles = deckBrain?.RewardGladiatorBattles == true,
