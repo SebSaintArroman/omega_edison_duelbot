@@ -78,6 +78,18 @@ namespace BotTest.Game.AI.Brains
             _explosiveness = explosiveness;
         }
 
+        internal BoardEvaluator(CardValues values, Func<int, CardPlace, double>? cardBonus, SearchView view,
+            Func<SideSummary, int>? graveSetup, int unknownCards = 0, double explosiveness = 0.5)
+            : this(values, cardBonus, unknownCards, explosiveness)
+        {
+            OwnDeck = view.OwnDeck;
+            OwnHand = view.OwnHand;
+            OwnGrave = view.OwnGrave;
+            OwnBanished = view.OwnBanished;
+            OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList();
+            GraveSetup = graveSetup;
+        }
+
         /// <summary>Each unknown card's share of the risk to our board (the explosiveness scales it). Tune from logs.</summary>
         [Tunable("Each unknown card's share of the risk to our board (the explosiveness scales it). Tune from logs.")]
         public static readonly Tuned<double> UnknownCardRisk = new(0.08);
@@ -336,6 +348,13 @@ namespace BotTest.Game.AI.Brains
             return PlusOneBonus * MonsterCardValue + MonsterBase + AtkValue(card.Attack) + MonsterFieldEffect(id, _values.Get(id, 0).Field) + Bonus(id, CardPlace.Field, 0);
         }
 
+        [Tunable("A known War Chariot of theirs negates our monster effect in a line when that monster is worth at least this share of a plain 2000-ATK monster on the field. User, 2026-12-08.")]
+        public static readonly Tuned<double> NegationTargetShare = new(0.5);
+
+        /// <summary>Whether this monster of ours is worth their negating its effect.</summary>
+        public bool WorthTheirNegation(int code) =>
+            FieldWorth(code) >= NegationTargetShare * (PlusOneBonus * MonsterCardValue + MonsterBase + AtkValue(2000));
+
         [Tunable("Their trap used up or removed in a line (fired on a lesser monster, destroyed): the line earns this share of the worth of our best monster it could have hit and didn't (on the field, in hand, or able to come back from the GY). Their traps only: ours are scored as before. User, 2026-12-04.")]
         public static readonly Tuned<double> TrapDrainCredit = new(0.75);
 
@@ -402,9 +421,8 @@ namespace BotTest.Game.AI.Brains
                     candidates.Add((m.Code, m.Attack, FieldWorth(m.Code), "field"));
             foreach (int code in oursEnd.HandCodes.Where(IsMonster))
                 candidates.Add((code, SearchHost.Cards.Get(code)!.Attack, FieldWorth(code), "hand"));
-            foreach (int code in oursEnd.GraveCodes.Where(IsMonster))
-                if (OmegaBotWrapper.CardDatabase.TryGetCached(code, out var data) && data.CardText is { } text && EffectEvaluator.HasGraveyardPlay(text))
-                    candidates.Add((code, SearchHost.Cards.Get(code)!.Attack, FieldWorth(code), "GY"));
+            foreach (int code in oursEnd.GraveCodes.Where(ComesBack))
+                candidates.Add((code, SearchHost.Cards.Get(code)!.Attack, FieldWorth(code), "GY"));
             double total = 0;
             foreach (int trap in drained)
             {
@@ -483,10 +501,15 @@ namespace BotTest.Game.AI.Brains
             // on the way. While a face-up Jinzo / Royal Decree negates traps, only the stoppers that aren't traps
             // (Book of Moon...) can.
             bool trapsOff = theirsAtEnd is { } th && oursAtEnd is { } ou && TrapsNegatedIn(ou, th);
-            double mirror = trapsOff ? 0 : MirrorForceChance;
+            // A set card we know (seen or hunched) is certain. One that needs our attack or summon is gone if the line destroyed
+            // it; the others could be chained to their own destruction, so having had it counts.
+            bool Seen(Func<int, bool> test) => PricesTheirSetCards && SeenSets.Any(test);
+            bool StillDown(Func<int, bool> test) => theirsAtEnd is { } end ? KnownDown(end, test) : Seen(test);
+            double mirror = trapsOff ? 0 : StillDown(IsMirrorForce) ? 1 : MirrorForceChance;
             // A summon made while traps still worked could meet Torrential, even with Jinzo out by the end.
-            double torrential = trapsOff && !summonedIntoTraps ? 0 : TorrentialChance;
-            double other = trapsOff ? QuickPlayStopChance : OtherStopChance;
+            double torrential = trapsOff && !summonedIntoTraps ? 0 : StillDown(IsTorrential) ? 1 : TorrentialChance;
+            double other = trapsOff ? Seen(IsQuickStopper) ? 1 : QuickPlayStopChance
+                : StillDown(IsTriggerStopper) || Seen(c => IsOtherStopper(c) && !IsTriggerStopper(c)) ? 1 : OtherStopChance;
             double chance = (attacked ? Not(mirror) : 1) * Not(torrential) * Not(other);
             // Herald of Orange Light: a monster effect of ours on the way to the win could be negated.
             if (usedMonsterEffect)
@@ -513,6 +536,54 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>The chance one of their unknown sets is a stopper that isn't a trap (Book of Moon...): what's left under Jinzo / Royal Decree.</summary>
         public double QuickPlayStopChance { get; init; }
+
+        /// <summary>Their face-down cards the bot has seen or has a hunch on are in the lines as themselves and never activate there
+        /// (user, 2026-12-08): while one is down, the chance they have it is 100%. False with set scenarios (UseSetScenarios).</summary>
+        public bool PricesTheirSetCards { get; init; }
+        /// <summary>Their face-down spells/traps the bot knew (seen or hunched) as the decision began.</summary>
+        public IReadOnlyCollection<int> SeenSets { get; init; } = Array.Empty<int>();
+
+        private bool KnownDown(SideSummary theirs, Func<int, bool> test) =>
+            PricesTheirSetCards && theirs.SpellCodes.Any(s => !s.FaceUp && !SearchView.IsStandIn(s.Code) && test(s.Code));
+
+        // The chance one of their set cards is this: certain with a known one down, else the unknown ones' read.
+        private double SetChance(SideSummary theirs, Func<int, bool> test, double unknownChance, int setsNow) =>
+            KnownDown(theirs, test) ? 1 : ChanceWith(unknownChance, setsNow);
+
+        private static bool IsMirrorForce(int code) => SearchHost.Is(code, MirrorForce);
+        private static bool IsTorrential(int code) => SearchHost.Is(code, TorrentialTribute);
+        private static bool IsIcarus(int code) => SearchHost.Is(code, IcarusAttack);
+        private static bool IsOtherStopper(int code) => !IsMirrorForce(code) && !IsTorrential(code) && !IsIcarus(code) &&
+            OpponentDeckPredictor.IsStopper(OpponentDeckPredictor.Normalize(code));
+        private static bool IsQuickStopper(int code) => IsOtherStopper(code) && (SearchHost.Type(code) & 0x4) == 0;
+        // Other stoppers that only answer our attack or summon.
+        private static bool IsTriggerStopper(int code) =>
+            SearchHost.Is(code, DimensionalPrison) || SearchHost.Is(code, SakuretsuArmor) || SearchHost.Is(code, BottomlessTrapHole);
+
+        // Our best monster a trap can't take now: the ones it leaves on the field, in hand, or in the GY with a way back.
+        private double BestSafe(SideSummary ours, IEnumerable<(int Code, int Attack, int Defense, bool FaceUp, bool AttackPosition, int Level, int Type, bool Negated)> fieldLeft) =>
+            fieldLeft.Where(m => (m.Type & 0x4000) == 0).Select(m => m.Code)
+                .Concat(ours.HandCodes.Where(IsMonster))
+                .Concat(ours.GraveCodes.Where(ComesBack))
+                .Select(FieldWorth).DefaultIfEmpty(0).Max();
+
+        private static bool ComesBack(int code) => IsMonster(code) &&
+            OmegaBotWrapper.CardDatabase.TryGetCached(code, out var data) && data.CardText is { } text && EffectEvaluator.HasGraveyardPlay(text);
+
+        /// <summary>What baiting a trap is worth: Priced at the chance they have it, Whole as if certain (one safe monster is credited
+        /// once, however many traps could be baited: a line's total is capped at its largest Whole).</summary>
+        public readonly record struct TrapBait(double Priced, double Whole);
+
+        // Trap baiting without firing anything (user, 2026-12-08): when what's in front of a trap is worth their using it, and another
+        // monster is safe from it, using it up is a gain: the same share as a trap really used up (TrapDrainCredit), at the same
+        // chance as the cost. Never when it isn't worth their trap: we don't count on them wasting one.
+        private TrapBait Bait(double chance, double cost, double weight, Func<double> bestSafe)
+        {
+            if (chance <= 0 || cost <= 0 || TrapDrainCredit <= 0)
+                return default;
+            double whole = weight * TrapDrainCredit * bestSafe();
+            return new(chance * whole, whole);
+        }
 
         /// <summary>Their hand monsters that stop a lethal battle, each the deck read's chance it's in their hand (0 when it can't act here:
         /// Honest needs an attack-position LIGHT monster of theirs, Kalut a Blackwing).</summary>
@@ -1211,21 +1282,62 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Torrential Tribute springing now (on our summon): what we'd lose, net of what they'd lose (their monsters and the trap
         /// itself), by its chance now (Floor: never below 0 unless we threaten lethal).</summary>
-        public double TorrentialExposure(SideSummary ours, SideSummary theirs) =>
-            TrapsNegatedIn(ours, theirs) ? 0 : ChanceWith(TorrentialChance, UnknownSetsIn(theirs)) *
-            Floor(ours.Monsters.Sum(m => MonsterLoss(m, 0)) - theirs.Monsters.Sum(m => MonsterLoss(m, 1)) - WipeTrapCost, ours, theirs);
+        public double TorrentialExposure(SideSummary ours, SideSummary theirs, out TrapBait bait)
+        {
+            bait = default;
+            if (TrapsNegatedIn(ours, theirs))
+                return 0;
+            double chance = SetChance(theirs, IsTorrential, TorrentialChance, UnknownSetsIn(theirs));
+            if (chance <= 0)
+                return 0;
+            double cost = Floor(ours.Monsters.Sum(m => MonsterLoss(m, 0)) - theirs.Monsters.Sum(m => MonsterLoss(m, 1)) - WipeTrapCost, ours, theirs);
+            bait = Bait(chance, cost, 1, () => BestSafe(ours, ours.Monsters.Take(0)));
+            return chance * cost;
+        }
 
         /// <summary>Mirror Force springing now (on our attack): our attack-position monsters net of the trap they spend, by its chance now.
         /// Floor: never below 0 (a cheap attacker just risks little) unless we threaten lethal.</summary>
         /// <param name="read">The line's own read so far (MirrorReadResidual per attack worth a Mirror Force their sets stayed down through).</param>
-        public double MirrorExposure(SideSummary ours, SideSummary theirs, double read = 1) =>
-            TrapsNegatedIn(ours, theirs) ? 0 : ChanceWith(MirrorForceChance * read, UnknownSetsIn(theirs)) *
-            Floor(ours.Monsters.Where(m => m.FaceUp && m.AttackPosition).Sum(m => MonsterLoss(m, 0)) - WipeTrapCost, ours, theirs);
+        public double MirrorExposure(SideSummary ours, SideSummary theirs, double read, out TrapBait bait)
+        {
+            bait = default;
+            if (TrapsNegatedIn(ours, theirs))
+                return 0;
+            double chance = SetChance(theirs, IsMirrorForce, MirrorForceChance * read, UnknownSetsIn(theirs));
+            if (chance <= 0)
+                return 0;
+            double cost = Floor(ours.Monsters.Where(m => m.FaceUp && m.AttackPosition).Sum(m => MonsterLoss(m, 0)) - WipeTrapCost, ours, theirs);
+            bait = Bait(chance, cost, 1, () => BestSafe(ours, ours.Monsters.Where(m => !(m.FaceUp && m.AttackPosition))));
+            return chance * cost;
+        }
 
         /// <summary>Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential
         /// count.</summary>
         [Tunable("Single-card removal and Icarus Attack count at this share of what Mirror Force / Torrential count (user, 2026-12-03: 40%, was 25%).")]
         public static readonly Tuned<double> LesserExposureWeight = new(0.4);
+
+        [Tunable("A trap that only disrupts (Waboku, Book of Moon, Threatening Roar, Shrink...) counts at this share of single removal in the exposure price and next turn's answers (user, 2026-12-08: far less than destructive ones).")]
+        public static readonly Tuned<double> DisruptionWeight = new(0.25);
+
+        /// <summary>The part of OtherStopChance that only disrupts.</summary>
+        public double DisruptionStopChance { get; init; }
+
+        private static bool IsRemovalStopper(int code) => IsOtherStopper(code) && !OpponentDeckPredictor.IsDisruption(code);
+        private static bool IsDisruptionStopper(int code) => IsOtherStopper(code) && OpponentDeckPredictor.IsDisruption(code);
+
+        // Their known cards that cancel every attack this turn, or one attack: what the line's attacks won past them didn't happen.
+        private static bool StopsEveryAttack(int code) =>
+            IsMirrorForce(code) || SearchHost.Is(code, Waboku) || SearchHost.Is(code, ThreateningRoar);
+        private static bool StopsOneAttack(int code) =>
+            SearchHost.Is(code, DimensionalPrison) || SearchHost.Is(code, SakuretsuArmor) || SearchHost.Is(code, MagicCylinder) ||
+            SearchHost.Is(code, BookOfMoon) || SearchHost.Is(code, EnemyController) || SearchHost.Is(code, Shrink) ||
+            SearchHost.Is(code, FiendishChain) || SearchHost.Is(code, CompulsoryEvacuationDevice) || SearchHost.Is(code, RaigekiBreak) ||
+            SearchHost.Is(code, IcarusAttack) || SearchHost.Is(code, PhoenixWingWindBlast) || SearchHost.Is(code, KarmaCut) ||
+            SearchHost.Is(code, OfferingsToTheDoomed);
+
+        /// <summary>Whether a set card of theirs the bot knows would cancel an attack (AttackStopChances).</summary>
+        public bool KnownAttackStopper(SideSummary theirs) =>
+            KnownDown(theirs, c => StopsEveryAttack(c) || StopsOneAttack(c) || IsTorrential(c) || SearchHost.Is(c, BottomlessTrapHole));
 
         /// <summary>The chance one of their unknown set cards is Icarus Attack (Blackwing lists).</summary>
         public double IcarusChance { get; init; }
@@ -1266,32 +1378,54 @@ namespace BotTest.Game.AI.Brains
         /// our best monster, at LesserExposureWeight of a mass wipe's weight. Still worth tracking when Mirror Force and
         /// Torrential are gone, so lines don't tie.
         /// </summary>
-        public double SpotExposure(SideSummary ours, SideSummary theirs, bool trapsOff = false)
+        public double SpotExposure(SideSummary ours, SideSummary theirs, out TrapBait bait, bool trapsOff = false, bool attacking = false)
         {
+            bait = default;
             // Not "how much can their removal take" but "how much do we still accomplish if they have it": what our
             // best monster is worth, times its share of our whole board's worth. One monster: all of it; two
             // equally good: half (the other one still does its job), so more good cards make this better, not
             // worse.
             // Traps negated (Jinzo, Royal Decree): only the stoppers that aren't traps (Book of Moon...).
-            double stop = trapsOff || TrapsNegatedIn(ours, theirs) ? Math.Min(OtherStopChance, QuickPlayStopChance) : OtherStopChance;
-            if (stop <= 0 || ours.Monsters.Count == 0)
+            bool off = trapsOff || TrapsNegatedIn(ours, theirs);
+            double stop = off ? Math.Min(OtherStopChance, QuickPlayStopChance) : OtherStopChance;
+            // Removal in full; what only disrupts at DisruptionWeight of it.
+            double disrupt = Math.Min(DisruptionStopChance, Math.Min(1, stop));
+            int sets = UnknownSetsIn(theirs);
+            // A known Dimensional Prison or Sakuretsu Armor can't touch a monster that doesn't attack.
+            bool Removes(int c) => IsRemovalStopper(c) && (!off || IsQuickStopper(c)) &&
+                (attacking || !SearchHost.Is(c, DimensionalPrison) && !SearchHost.Is(c, SakuretsuArmor));
+            double removing = SetChance(theirs, Removes, Math.Min(1, stop) - disrupt, sets);
+            double disrupting = SetChance(theirs, off ? c => IsQuickStopper(c) && IsDisruptionStopper(c) : IsDisruptionStopper, disrupt, sets);
+            double chance = removing + (1 - removing) * DisruptionWeight * disrupting;
+            if (chance <= 0 || ours.Monsters.Count == 0)
                 return 0;
             // The monsters we hold back in hand count too: their removal can't touch them, so baiting it with the
             // worse card (Gearframe attacking, Fortress kept) beats committing both.
             var worth = ours.Monsters.Select(m => MonsterLoss(m, 0)).ToList();
             double total = worth.Sum() + ReserveWorth(ours), best = worth.Max();
             // Net of the trap they spend.
-            return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(Math.Min(1, stop), UnknownSetsIn(theirs)) * Floor(best * (best / total) - SingleTrapCost, ours, theirs);
+            if (total <= 0)
+                return 0;
+            double cost = Floor(best * (best / total) - SingleTrapCost, ours, theirs);
+            // The share of a wipe's weight is for guesses: a removal card we know is there counts in full (user, 2026-12-08).
+            double weight = KnownDown(theirs, Removes) ? 1 : LesserExposureWeight;
+            bait = Bait(chance, cost, weight, () => BestSafe(ours, ours.Monsters.OrderByDescending(m => MonsterLoss(m, 0)).Skip(1)));
+            return weight * chance * cost;
         }
 
         /// <summary>The chances now that a wipe trap (Mirror Force, Torrential) or a single-card stopper among their set cards stops an attack
         /// of ours. <paramref name="read"/>: the line's Mirror Force read. The fears: per strategic state.</summary>
-        public (double Wipe, double Single) AttackStopChances(int setsNow, bool trapsOff, double read, double mirrorFear, double torrentialFear, double singleFear)
+        /// <param name="setsNow">Their unknown sets to count (0: only the cards we know).</param>
+        /// <param name="summoned">We summoned this turn: a known Torrential or Bottomless could have taken the attacker first.</param>
+        public (double Wipe, double Single) AttackStopChances(SideSummary theirs, int setsNow, bool trapsOff, bool summoned, double read,
+            double mirrorFear, double torrentialFear, double singleFear)
         {
-            double mirror = trapsOff ? 0 : ChanceWith(MirrorForceChance * read, setsNow) * mirrorFear;
-            double torrential = trapsOff ? 0 : ChanceWith(TorrentialChance, setsNow) * torrentialFear;
+            double mirror = trapsOff ? 0 : SetChance(theirs, StopsEveryAttack, MirrorForceChance * read, setsNow) * mirrorFear;
+            double torrential = trapsOff ? 0 : (summoned && KnownDown(theirs, IsTorrential) ? 1 : ChanceWith(TorrentialChance, setsNow)) * torrentialFear;
             double stop = trapsOff ? Math.Min(OtherStopChance, QuickPlayStopChance) : OtherStopChance;
-            return (1 - (1 - Math.Min(1, mirror)) * (1 - Math.Min(1, torrential)), Math.Min(1, ChanceWith(Math.Min(1, stop), setsNow) * singleFear));
+            bool Known(int c) => (StopsOneAttack(c) || summoned && SearchHost.Is(c, BottomlessTrapHole)) && (!trapsOff || (SearchHost.Type(c) & 0x4) == 0);
+            double single = SetChance(theirs, Known, Math.Min(1, stop), setsNow);
+            return (1 - (1 - Math.Min(1, mirror)) * (1 - Math.Min(1, torrential)), Math.Min(1, single * singleFear));
         }
 
         /// <summary>What an attack won us, from the boards before and after it (card units): their monsters gone, the monsters it brought us
@@ -1310,9 +1444,11 @@ namespace BotTest.Game.AI.Brains
         /// while they have a Winged Beast (a face-down monster may be one) to tribute and a set card it could be.
         /// At LesserExposureWeight of a mass wipe's weight.
         /// </summary>
-        public double IcarusExposure(SideSummary ours, SideSummary theirs)
+        public double IcarusExposure(SideSummary ours, SideSummary theirs, out TrapBait bait)
         {
-            if (IcarusChance <= 0 || UnknownSetsIn(theirs) == 0 || TrapsNegatedIn(ours, theirs))
+            bait = default;
+            double chance = SetChance(theirs, IsIcarus, IcarusChance, UnknownSetsIn(theirs));
+            if (chance <= 0 || TrapsNegatedIn(ours, theirs))
                 return 0;
             bool tribute = theirs.Monsters.Any(m => !m.FaceUp || SearchHost.Cards.Get(m.Code) is { } r && ((long)r.Race & 0x200) != 0);
             if (!tribute)
@@ -1326,7 +1462,14 @@ namespace BotTest.Game.AI.Brains
             // their share of our whole board, so more good cards beyond those two soften it.
             double two = losses[0] + losses[1], total = losses.Sum() + ReserveWorth(ours);
             // Net of the trap they spend.
-            return total <= 0 ? 0 : LesserExposureWeight * ChanceWith(IcarusChance, UnknownSetsIn(theirs)) * Floor(two * (two / total) - SingleTrapCost, ours, theirs);
+            if (total <= 0)
+                return 0;
+            double cost = Floor(two * (two / total) - SingleTrapCost, ours, theirs);
+            // Safe from it: the monsters beyond its two targets (our most valuable cards).
+            double second = losses[1];
+            double weight = KnownDown(theirs, IsIcarus) ? 1 : LesserExposureWeight;
+            bait = Bait(chance, cost, weight, () => BestSafe(ours, ours.Monsters.Where(m => MonsterLoss(m, 0) < second)));
+            return weight * chance * cost;
         }
 
         /// <summary>Heavy Storm on their turn: our set spells/traps (each by what it would do), by its chance.</summary>

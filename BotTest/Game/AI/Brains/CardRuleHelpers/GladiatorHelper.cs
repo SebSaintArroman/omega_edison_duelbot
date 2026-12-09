@@ -11,6 +11,20 @@ namespace BotTest.Game.AI.Brains
             (Search.SearchHost.Type(id) & 0x1) != 0 &&
             Search.SearchHost.Cards.Get(id)?.SetCodes().Any(code => (code & 0x0fff) == 0x19) == true;
 
+        /// <summary>The battle in progress would take all our life points. <paramref name="own"/> null: a direct attack on us.</summary>
+        internal static bool BattleWouldKillUs(DynamicCard? own, DynamicCard? opponent, bool weAttack, int lifePoints)
+        {
+            if (opponent is not { ID: > 0 } theirs)
+                return false;
+            if (own is not { } ours)
+                return !weAttack && theirs.Attack >= lifePoints;
+            // Our defending monster in Defence Position takes the hit for us.
+            if (!weAttack && (ours.Position & (byte)CardPosition.FaceUpAttack) == 0)
+                return false;
+            int theirPower = weAttack && (theirs.Position & (byte)CardPosition.FaceUpAttack) == 0 ? theirs.Defense : theirs.Attack;
+            return theirPower - ours.Attack >= lifePoints;
+        }
+
         internal static bool GladiatorWouldBeDestroyed(DynamicCard own, DynamicCard opponent)
         {
             if (!IsGladiatorBeast(own.ID) || (opponent.Position & (byte)CardPosition.FaceUpAttack) == 0)

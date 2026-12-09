@@ -693,8 +693,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             var inHand = allowed.Where(id => hand.Any(card => IsId(card, id))).ToArray();
             if (inHand.Length == 0)
             {
-                Note(context, $"{firstStep.Label}: no Monarch in hand that fits (their field {(theirCards > 0 ? "has cards" : "is empty: not Caius / Raiza")}), so no routine follows");
-                return first;
+                Note(context, $"{firstStep.Label}: no Monarch in hand that fits (their field {(theirCards > 0 ? "has cards" : "is empty: not Caius / Raiza")}), so it is no Monarch setup");
+                // No setup then (2026-12-09, comment 55: Prodigy was special summoned as fodder for a Caius the empty field made unusable, and the "Monarch takes
+                // the Normal Summon" hold then cost every other summon 1.5, Substitoad's included).
+                return null;
             }
             string label = theirCards > 0 ? "tribute summon a Monarch" : "tribute summon Thestalos / Des Frog (their field is empty: not Caius / Raiza)";
             // Rejected by the engine check (the Monarch can't follow): no setup either, the brain decides without it.
@@ -1717,20 +1719,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             int id = context.StateData.CardID;
             bool smallFrog = id is CardId.DupeFrog or CardId.TreebornFrog or CardId.Substitoad or CardId.SwapFrog
                 or CardId.SwapFrog + 20 or CardId.BattleFader;
-            // Swap Frog in attack position when it can hit something this turn: our Main Phase 1 with a battle to
-            // come, and their field empty, a face-down (assumed beaten by 1000), or a face-up monster it beats.
-            if (id is CardId.SwapFrog or CardId.SwapFrog + 20 && positions.Contains((byte)CardPosition.FaceUpAttack) &&
-                context.Header.CurrentPlayer == 0 && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 && context.Header.CurrentTurn > 1)
-            {
-                await PrepareContextAsync(context, ct);
-                var theirs = (await GetEnemyMonsterCardsAsync()).Where(card => card.ID > 0 || !card.IsFaceup()).ToList();
-                bool canHit = theirs.Count == 0 || theirs.Any(card => !card.IsFaceup() ? 1000 > OpponentMemory.FaceDownDefense(card) : 1000 > card.GetRealPower());
-                if (canHit && Rule(HeroFrogRules.SwapAttacks))
-                {
-                    Note(context, "Swap Frog in attack position: it can attack this turn");
-                    return CardPosition.FaceUpAttack;
-                }
-            }
+            // Swap Frog is always summoned in defence (user, 2026-12-09, comment 52): the card rule (RequiredBoardSummonPosition) says so.
             if (smallFrog && positions.Contains((byte)CardPosition.FaceUpDefence))
                 return CardPosition.FaceUpDefence;
             return await base.OnSelectPositionAsync(context, ct);

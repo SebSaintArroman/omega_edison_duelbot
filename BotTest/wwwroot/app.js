@@ -440,10 +440,17 @@ function parseBreakdown(payload) {
   const advantageParts = ["CardAdvantageDelta (ours)", "CardAdvantageDelta (opponent)"];
   const hasCardDetail = new Set(advantageParts.filter(parent =>
     parts.some(part => part.name.startsWith(parent + SUB_PART + byCard))));
+  const moved = { shown: [], later: [] };
   for (const part of parts.filter((p) => p.name.includes(SUB_PART))) {
     const at = part.name.indexOf(SUB_PART);
     const parent = part.name.slice(0, at);
     const name = part.name.slice(at + SUB_PART.length);
+    if (parent === "@moves") {
+      const split = name.indexOf(SUB_PART);
+      if (part.value >= 0.05)
+        (name.slice(0, split) === "shown" ? moved.shown : moved.later).push({ text: name.slice(split + SUB_PART.length), value: part.value });
+      continue;
+    }
     const cardPrefix = "Cards changed" + SUB_PART;
     if (name.startsWith(cardPrefix)) {
       const raw = name.slice(cardPrefix.length);
@@ -466,7 +473,7 @@ function parseBreakdown(payload) {
   }).filter(Boolean);
   return {
     move: fields[0], score: num(fields[1]), lines: num(fields[2]), lossRate: num(fields[3]), lethal: num(fields[4]),
-    parts: parts.filter((p) => !p.name.includes(SUB_PART)), subRows, cardChanges,
+    parts: parts.filter((p) => !p.name.includes(SUB_PART)), subRows, cardChanges, moved,
     played: fields.length < 7 || fields[6] === "played", interval: num(fields[7]), line,
     divergence: fields[9] || "", basis: fields[10] || "", rawScore: fields[11] === "raw",
     terminalLossScore: num(fields[12])
@@ -571,6 +578,12 @@ function renderBreakdownCard(b) {
     }
     card.append(table);
   };
+  for (const [rows, title] of [[b.moved.shown, "Cards moved in the steps shown"], [b.moved.later, "Cards moved later in the lines"]]) {
+    if (!rows.length) continue;
+    card.append(element("div", "breakdown-section", `${title} (times per line)`));
+    for (const row of rows.sort((x, y) => y.value - x.value))
+      card.append(element("div", "breakdown-meta", `${row.text} · ${Number(row.value.toFixed(2))}`));
+  }
   if (b.parts.length || neutral.length) {
     section("Positive contributions", "positive", positive);
     section("Negative contributions", "negative", negative);

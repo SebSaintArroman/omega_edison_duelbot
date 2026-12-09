@@ -13,19 +13,25 @@ namespace BotTest.Game.Field
         public async Task<List<DynamicCard>> GetBotMonsterCards(bool onlyFaceUp = false)
         {
             var monsters = await GetCardsInLocation(CardLocation.MonsterZone);
-            return onlyFaceUp ? monsters.Where(card => card.IsFaceup()).ToList() : monsters;
+            if (onlyFaceUp)
+                monsters.RemoveAll(static card => !card.IsFaceup());
+            return monsters;
         }
 
         public async Task<List<DynamicCard>> GetEnemyMonsterCards(bool onlyFaceUp = false)
         {
             var monsters = await GetPlayerCardsInLocation(CardLocation.MonsterZone);
-            return onlyFaceUp ? monsters.Where(card => card.IsFaceup()).ToList() : monsters;
+            if (onlyFaceUp)
+                monsters.RemoveAll(static card => !card.IsFaceup());
+            return monsters;
         }
 
         public async Task<List<DynamicCard>> GetEnemySpellCards(bool onlyFaceUp = false)
         {
             var spells = await GetPlayerCardsInLocation(CardLocation.SpellZone);
-            return onlyFaceUp ? spells.Where(card => card.IsFaceup()).ToList() : spells;
+            if (onlyFaceUp)
+                spells.RemoveAll(static card => !card.IsFaceup());
+            return spells;
         }
 
         public async Task<bool> HasBotHandCard(params int[] ids)

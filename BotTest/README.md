@@ -2,6 +2,8 @@
 
 `Program.cs` starts the AI Room and connects its controls to the live bot. Start the bot with `Launch-DuelBot.ps1` from the repository root. See the [architecture guide](../docs/architecture.md) for rule and scoring ownership.
 
+Set `DUELBOT_DECISION_TIMINGS=1` before launching to log the time from polling Omega through sending each answer. The terminal's `decision-timing` entries show board and prompt reads, the decision, logging and the response request separately. Search worker timings are in the duel log.
+
 ## Scoring table
 
 Edit [scoring-table.csv](scoring-table.csv) in a spreadsheet or text editor and restart the bot. Each row is a named value. Each deck/state column is a complete scoring set. For example, editing `LineRules.LineScoring.DustshootBonus` under `MachinaJinzo@Desperate` affects only that combination. Keep every cell populated and save as comma-separated CSV with a period for decimal values.

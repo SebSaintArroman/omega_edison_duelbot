@@ -21,6 +21,8 @@ namespace OmegaBotWrapper.Logging
         /// (how the two sides' cards are worked out) and aren't counted again in the totals.</summary>
         public const string SubPart = " :: ";
         public const string CardChanges = SubPart + "Cards changed" + SubPart;
+        /// <summary>Starts the card-move rows: "@moves :: shown|later :: what", valued at copies per scored line.</summary>
+        public const string Moves = "@moves" + SubPart;
 
         public string Move { get; private init; } = "";
         public double Score { get; private init; }
@@ -180,6 +182,17 @@ namespace OmegaBotWrapper.Logging
                         sb.AppendLine($"{indent}        - {WithoutCardId(card.Substring(cardPrefix.Length))} ({count})");
                     }
                 }
+            }
+            foreach (var (when, title) in new[] { ("shown", "Cards moved in the steps shown"), ("later", "Cards moved later in the lines") })
+            {
+                string prefix = Moves + when + SubPart;
+                var moved = Parts.Where(p => p.Name.StartsWith(prefix, StringComparison.Ordinal) && p.Value >= 0.05)
+                    .OrderByDescending(p => p.Value).ToList();
+                if (moved.Count == 0)
+                    continue;
+                sb.AppendLine($"{indent}{title} (times per line)");
+                foreach (var (name, times) in moved)
+                    sb.AppendLine($"{indent}  - {name.Substring(prefix.Length)} ({times.ToString("0.##", CultureInfo.InvariantCulture)})");
             }
             Section("Positive contributions", Positive);
             Section("Negative contributions", Negative);

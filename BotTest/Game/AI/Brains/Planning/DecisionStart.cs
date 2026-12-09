@@ -38,7 +38,7 @@ namespace BotTest.Game.AI.Brains
             try
             {
                 (replay, tried, _) = await Task.Run(() => TurnReplay.FindStart(checkpoints, turnStart, ours, turn, options, !ours, DecisionStartsTried,
-                    start => ProbeStart(bot, start, rootState, options, rootKey)));
+                    start => ProbeStart(start, rootState, options, rootKey)));
             }
             catch (Exception ex)
             {
@@ -63,7 +63,7 @@ namespace BotTest.Game.AI.Brains
                 var checkpoints = _checkpoints.Select(c => c.ToReplay()).ToList();
                 checkpoints[^1] = checkpoints[^1] with { View = view };
                 var replay = TurnReplay.AtDecision(checkpoints, checkpoints.Count - 1, true, start.Turn, options, start.View);
-                var (reached, why) = await Task.Run(() => TurnReplay.ProbeAndAdjust(replay, options, start => ProbeStart(bot, start, rootState, options, rootKey)));
+                var (reached, why) = await Task.Run(() => TurnReplay.ProbeAndAdjust(replay, options, start => ProbeStart(start, rootState, options, rootKey)));
                 if (reached > 0)
                 {
                     if (replay.Start.Ghosts.Count > 0 || replay.TakenOut.Count > 0 || replay.LetIn.Count > 0)
@@ -95,16 +95,27 @@ namespace BotTest.Game.AI.Brains
             view.Record = await BuildTurnRecordAsync();
         }
 
-        private TurnReplay.ProbeResult ProbeStart(DuelBotWrapper bot, TurnReplay replay, BotState rootState, IReadOnlyList<string> options, string rootKey)
+        private TurnReplay.ProbeResult ProbeStart(TurnReplay replay, BotState rootState, IReadOnlyList<string> options, string rootKey)
         {
             var tree = new MctsTree { Label = "probe" };
             var settings = new SearchSettings(BudgetMs: 700, Threads: 1, MaxIterations: DecisionProbeLines, Horizon: DefaultSearchHorizon);
-            var probe = new Mcts(replay.Start, tree, tree.Root, rootState, null, Array.Empty<int>(), settings, MakeEvaluator(replay.Start), SearchBrains(bot))
+            var view = replay.Start;
+            // Replay can use card and prompt rules on the way to the root. The probe never scores a
+            // completed line, so it does not need the opponent's attacker or trap odds.
+            var evaluator = new BoardEvaluator(new CardValues(view.OwnGrave, view.EnemyGrave), SearchCardBonus, view, SearchGraveSetup)
             {
-                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey, LiveRootKeys = options.ToList(),
+                BackrowDoomRule = SearchBackrowDoomRule,
+                MstOwnFutureFusion = SearchMstOwnFutureFusion,
+                DeckSendPick = SearchDeckSendPick,
+                StrongMonsterAttack = StrongMonsterAttack,
+            };
+            var probe = new Mcts(view, tree, tree.Root, rootState, null, Array.Empty<int>(), settings, evaluator, null)
+            {
+                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions,
+                FromTurnStart = replay, RootKey = rootKey, LiveRootKeys = options, ProbeRootOnly = true,
             };
             var outcome = probe.Run(Interlocked.Increment(ref _searchSeed));
-            return new(Math.Max(0, outcome.Iterations - probe.ReplayMisses), probe.FirstReplayMiss ?? outcome.FirstFailure ?? "no line",
+            return new(probe.ProbeArrivals, probe.FirstReplayMiss ?? outcome.FirstFailure ?? "no line",
                 probe.RootExtras.Keys.ToList(), probe.RootLacks.Keys.ToList());
         }
     }

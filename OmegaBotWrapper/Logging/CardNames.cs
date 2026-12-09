@@ -22,7 +22,8 @@ namespace OmegaBotWrapper.Logging
         /// <summary>Sets the name, replacing any earlier one (used for official names from the card database).</summary>
         public static void Set(int id, string name)
         {
-            if (id > 0 && !string.IsNullOrWhiteSpace(name))
+            if (id > 0 && !string.IsNullOrWhiteSpace(name) &&
+                (!_names.TryGetValue(id, out var current) || current != name))
                 _names[id] = name;
         }
 

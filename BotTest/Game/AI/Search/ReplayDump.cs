@@ -32,6 +32,8 @@ namespace BotTest.Game.AI.Search
             public MidChainDto? MidChain { get; set; }
             /// <summary>The real chain at the decision ("player:card id" per link; empty: none). DuelSim duels only (Omega doesn't show it).</summary>
             public List<string>? RealChain { get; set; }
+            /// <summary>The searched decision's scorer and answers, to search it again as live (duel-logs/decisions).</summary>
+            public DecisionCapture? Capture { get; set; }
         }
 
         /// <summary>The running duel's chain, set by DuelSim (one duel at a time per process).</summary>

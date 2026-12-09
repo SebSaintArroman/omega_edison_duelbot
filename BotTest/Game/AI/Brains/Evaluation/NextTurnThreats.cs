@@ -56,7 +56,8 @@ namespace BotTest.Game.AI.Brains
             foreach (var (code, faceUp) in theirs.SpellCodes.Where(c => !c.FaceUp))
                 answers += code == SearchView.InertCard ? SetStopPerCard
                     : code == SearchView.HarmlessSetCard ? 0
-                    : OpponentDeckPredictor.IsStopper(OpponentDeckPredictor.Normalize(code)) ? 1 : 0;
+                    : !OpponentDeckPredictor.IsStopper(OpponentDeckPredictor.Normalize(code)) ? 0
+                    : OpponentDeckPredictor.IsDisruption(code) ? DisruptionWeight : 1;
             foreach (int code in theirs.HandCodes)
                 answers += code == SearchView.InertCard ? HandAnswerPerCard : AnswersMonsters(code) ? 1 : 0;
             // The biggest threat takes the first answer: the k-th (from 0) is reached for the share of answers past k.

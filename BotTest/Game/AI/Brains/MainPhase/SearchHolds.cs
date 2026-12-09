@@ -10,7 +10,7 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>Torrential chance (the brain's backrow read) from which the test-for-Torrential rule applies.</summary>
-        [Tunable("Whatever the brain chose, sets wait for Main Phase 2 when a battle worth entering is ahead (deck.sets-after-battle): recorded for every deck after its decision, so a line that sets now pays even where the brain's flow picked its play before it ever considered sets (seen 2026-11-11: Icarus Attack set before Goyo's synchro, Raigeki Break before Indomitable, both unpenalised). Not when the brain s...", Group = TableGroups.RuleParams)]
+        [Tunable("Torrential chance (the brain's backrow read) from which the test-for-Torrential rule applies.", Group = TableGroups.RuleParams)]
         public double TorrentialTestChance { get; set; } = 0.1;
 
         /// <summary>
@@ -90,35 +90,6 @@ namespace BotTest.Game.AI.Brains
                 if (id > 0 && await CardDatabase.GetAsync(id) is DBCardInfo info && (info.Type & 0x1) != 0)
                     return; // a banished monster of ours: Burial can be bait or a play
             Hold(BurialFromADifferentDimension, MainAction.SetSpell, DeckRules.NoEmptyBurialSet);
-        }
-
-        /// <summary> Whatever the brain chose, sets wait for Main Phase 2 when a battle worth entering is ahead
-        /// (deck.sets-after-battle): recorded for every deck after its decision, so a line that sets now pays even
-        /// where the brain's flow picked its play before it ever considered sets. Not when the brain set something
-        /// itself, or its flow already recorded the hold.
-        /// </summary>
-        private async Task HoldSetsBeforeBattleAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse brainChoice)
-        {
-            try
-            {
-                if (brainChoice.Action is MainAction.SetSpell or MainAction.SetMonster)
-                    return;
-                var data = context.StateData;
-                var spells = data.SpellSetableCards ?? Array.Empty<DynamicCard>();
-                var monsters = data.MonsterSetableCards ?? Array.Empty<DynamicCard>();
-                if (spells.Length + monsters.Length == 0 || Holds.Any(h => h.Rule is DeckRules.HoldSetsForBattle or DeckRules.HoldMonsterSetsForBattle))
-                    return;
-                if (!await SetsWaitForMainPhase2Async(context))
-                    return;
-                foreach (var card in spells)
-                    Hold(card.ID, MainAction.SetSpell, DeckRules.HoldSetsForBattle);
-                foreach (var card in monsters)
-                    Hold(card.ID, MainAction.SetMonster, DeckRules.HoldMonsterSetsForBattle);
-            }
-            catch
-            {
-                // A hold is only a penalty for the search; it must never cost the bot its answer.
-            }
         }
     }
 }

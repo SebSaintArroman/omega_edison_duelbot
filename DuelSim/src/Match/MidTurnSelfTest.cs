@@ -433,8 +433,9 @@ internal static class MidTurnSelfTest
                 var blocked = brain.BlockedIdleMoves(prompt, idle);
                 bool blockedSet = options.Any(move => move.Response.Action == MainAction.SetSpell &&
                     blocked.Contains((move.Response.Action, move.Response.Index)));
-                check(phase == Ocg.PhaseMain1 ? "search defers sets before a worthwhile battle" : "search allows sets in Main Phase 2",
-                    blockedSet == (phase == Ocg.PhaseMain1), $"set blocked={blockedSet}, battle offered={idle.CanBattlePhase}");
+                // deck.sets-after-battle only trims the brain's own options now; the search keeps the sets and prices setting now itself.
+                check(phase == Ocg.PhaseMain1 ? "search keeps sets before a worthwhile battle (it weighs them itself)" : "search allows sets in Main Phase 2",
+                    !blockedSet, $"set blocked={blockedSet}, battle offered={idle.CanBattlePhase}");
             }
             finally
             {

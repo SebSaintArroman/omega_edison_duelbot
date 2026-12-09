@@ -205,7 +205,7 @@ namespace OmegaBotWrapper.Logging
                     sb.AppendLine($"  Drew: {drew}");
                 if (changes.Count > 0)
                     sb.AppendLine($"  Since last: {string.Join("; ", changes)}");
-                if (board != null && (_previous == null || BoardText(board) != BoardText(_previous)))
+                if (board != null && !ReferenceEquals(board, _previous) && (_previous == null || BoardText(board) != BoardText(_previous)))
                 {
                     sb.AppendLine($"  BOT (LP {board.Bot.LifePoints})");
                     sb.AppendLine(SideText(board.Bot, isBot: true, indent: "      "));
@@ -219,15 +219,20 @@ namespace OmegaBotWrapper.Logging
                 sb.AppendLine($"  Options: {options}");
                 // The generic fallback's "brain score" lines are noise in the readable log (still kept in the .jsonl).
                 // Score breakdowns: the played move and the next one in full (table and line), the other moves on offer one line each.
-                int breakdowns = 0;
+                var breakdowns = new List<ScoreBreakdown>();
+                var compactNotes = new List<string>(notes.Count);
                 for (int i = 0; i < notes.Count; i++)
+                {
                     // (Rule events are machine data for DuelSim's analyze command: JSONL only.)
                     if (ScoreBreakdown.Parse(notes[i]) is { } breakdown)
                     {
                         string head = $"  . [{Stamp(i < noteTimes.Count ? noteTimes[i] : now)}] ";
-                        sb.Append(breakdowns++ < 2 ? breakdown.ToText(head, "      ") : breakdown.ToShortText(head));
+                        sb.Append(breakdowns.Count < 2 ? breakdown.ToText(head, "      ") : breakdown.ToShortText(head));
+                        breakdowns.Add(breakdown);
+                        continue;
                     }
-                    else if (notes[i].StartsWith(PlanKeptPrefix, StringComparison.Ordinal))
+                    compactNotes.Add(notes[i]);
+                    if (notes[i].StartsWith(PlanKeptPrefix, StringComparison.Ordinal))
                     {
                         // "plan kept|pick|score|lines|needed|step^step": the plan's line it follows, readable.
                         var kept = notes[i].Substring(PlanKeptPrefix.Length).Split('|');
@@ -237,12 +242,13 @@ namespace OmegaBotWrapper.Logging
                     }
                     else if (!notes[i].StartsWith("brain score", StringComparison.Ordinal) && !notes[i].StartsWith("rule-event|", StringComparison.Ordinal))
                         sb.AppendLine($"  . [{Stamp(i < noteTimes.Count ? noteTimes[i] : now)}] {notes[i]}");
+                }
                 sb.AppendLine($"  => [{Stamp(now)}] {chosen}");
                 if (sent != null)
                     sb.AppendLine($"  !! [{Stamp(now)}] validator changed the response, actually sent: {sent}");
 
                 // Machine-readable log: compact, for Claude's duel reviews (the .log is the human copy).
-                var record = CompactDecision(header, phase, state, options, chosen, sent, drew, notes, changes, board);
+                var record = CompactDecision(header, phase, state, options, chosen, sent, drew, compactNotes, breakdowns, changes, board);
 
                 Write(sb.ToString(), record);
 
@@ -516,15 +522,12 @@ namespace OmegaBotWrapper.Logging
             { "brain score", "search-timing|", "scoring: " };
 
         private Dictionary<string, object?>? CompactDecision(BotStateHeader header, string phase, BotState state, string options,
-            string chosen, string? sent, string? drew, List<string> notes, List<string> changes, BoardSnapshot? board)
+            string chosen, string? sent, string? drew, List<string> notes, List<ScoreBreakdown> breakdowns, List<string> changes, BoardSnapshot? board)
         {
-            var breakdowns = new List<ScoreBreakdown>();
             var other = new List<string>();
             foreach (var note in notes)
             {
-                if (ScoreBreakdown.Parse(note) is { } b)
-                    breakdowns.Add(b);
-                else if (DroppedNotePrefixes.Any(p => note.StartsWith(p, StringComparison.Ordinal)))
+                if (DroppedNotePrefixes.Any(p => note.StartsWith(p, StringComparison.Ordinal)))
                     continue;
                 else if (note.StartsWith("strategic state: ", StringComparison.Ordinal))
                 {

@@ -67,6 +67,76 @@ index f61744e..0e13ebe 100644
  			if (peffect->type & EFFECT_TYPE_FIELD)
  				pduel->game_field->update_disable_check_list(peffect);
  			else if ((peffect->type & EFFECT_TYPE_EQUIP) && equiping_target)
+diff --git a/card.h b/card.h
+--- a/card.h
++++ b/card.h
+@@ -85,7 +85,6 @@
+ 			return std::hash<uint16_t>()(v.second);
+ 		}
+ 	};
+-	using effect_container = std::multimap<uint32_t, effect*>;
+ 	using effect_relation = std::unordered_set<std::pair<effect*, uint16_t>, effect_relation_hash>;
+ 	using relation_map = std::unordered_map<card*, uint32_t>;
+ 	using counter_map = std::map<uint16_t, std::array<uint16_t, 2>>;
+diff --git a/containers_fwd.h b/containers_fwd.h
+--- a/containers_fwd.h
++++ b/containers_fwd.h
+@@ -24,7 +24,54 @@
+
+ class effect;
+ using effect_vector = std::vector<effect*>;
+-using effect_container = std::multimap<uint32_t, effect*>;
++// Preserve multimap iteration and duplicate order. Most lookups ask for an
++// effect code that isn't present, so remember possible codes in one word.
++class effect_container {
++	using map_type = std::multimap<uint32_t, effect*>;
++	map_type entries;
++	uint64_t possible_codes = 0;
++
++	static uint64_t code_bit(uint32_t code) {
++		return uint64_t{ 1 } << ((code * 0x9e3779b1u) >> 26);
++	}
++	bool maybe_contains(uint32_t code) const {
++		return (possible_codes & code_bit(code)) != 0;
++	}
++public:
++	using iterator = map_type::iterator;
++	using const_iterator = map_type::const_iterator;
++	iterator begin() { return entries.begin(); }
++	iterator end() { return entries.end(); }
++	const_iterator begin() const { return entries.begin(); }
++	const_iterator end() const { return entries.end(); }
++	bool empty() const { return entries.empty(); }
++	auto size() const { return entries.size(); }
++	iterator emplace(uint32_t code, effect* value) {
++		auto it = entries.emplace(code, value);
++		possible_codes |= code_bit(code);
++		return it;
++	}
++	iterator erase(iterator it) {
++		auto next = entries.erase(it);
++		// A stale bit for a removed entry can only cause an extra tree lookup.
++		if(entries.empty())
++			possible_codes = 0;
++		return next;
++	}
++	void clear() {
++		entries.clear();
++		possible_codes = 0;
++	}
++	iterator find(uint32_t code) {
++		return maybe_contains(code) ? entries.find(code) : end();
++	}
++	auto count(uint32_t code) const {
++		return maybe_contains(code) ? entries.count(code) : 0;
++	}
++	std::pair<iterator, iterator> equal_range(uint32_t code) {
++		return maybe_contains(code) ? entries.equal_range(code) : std::make_pair(end(), end());
++	}
++};
+ using effect_indexer = std::unordered_map<effect*, effect_container::iterator>;
+ using effect_set = std::vector<effect*>;
+ using effect_set_v = effect_set;
 diff --git a/duel.cpp b/duel.cpp
 index fe27d2e..635dc4f 100644
 --- a/duel.cpp
@@ -513,40 +583,56 @@ index ffe92f5..cb8e28b 100644
  	pduel = pd;
  	no_action = 0;
 diff --git a/libdebug.cpp b/libdebug.cpp
-index 34e962c..16d3572 100644
 --- a/libdebug.cpp
 +++ b/libdebug.cpp
-@@ -4,8 +4,10 @@
+@@ -4,8 +4,12 @@
   *
   * SPDX-License-Identifier: AGPL-3.0-or-later
   */
 +#include <algorithm>
++#include <array>
++#include <charconv>
  #include "card.h"
  #include "duel.h"
 +#include "effect.h"
  #include "field.h"
  #include "scriptlib.h"
- 
-@@ -29,6 +31,32 @@ LUA_STATIC_FUNCTION(Message) {
- 	}
- 	return 0;
- }
+
+@@ -26,6 +30,44 @@
+ 		if(str)
+ 			pduel->handle_message(str, OCG_LOG_TYPE_FROM_SCRIPT);
+ 		lua_pop(L, 1);
++	}
++	return 0;
++}
 +// DuelSim: many AddCards at once, AddCards(table, "index code owner player location sequence position proc ..."): table[index] = the card.
 +// One text to read instead of a script line to compile per card.
 +LUA_STATIC_FUNCTION(AddCards) {
 +	check_param_count(L, 2);
-+	const char* text = lua_tostring(L, 2);
++	size_t length = 0;
++	const char* text = lua_tolstring(L, 2, &length);
++	if(!text)
++		return 0;
++	const char* limit = text + length;
 +	lua_getglobal(L, "Debug");
 +	lua_getfield(L, -1, "AddCard");
 +	const int add = lua_gettop(L);
 +	while(text && *text) {
 +		lua_Integer v[8]{};
 +		for(auto& value : v) {
-+			char* end = nullptr;
-+			value = static_cast<lua_Integer>(std::strtoll(text, &end, 10));
-+			if(end == text)
-+				return 0;
-+			text = end;
++			auto start = text;
++			while(text != limit && *text == ' ')
++				++text;
++			auto parsed = std::from_chars(text, limit, value);
++			if(parsed.ec == std::errc{}) {
++				text = parsed.ptr;
++			} else {
++				char* end = nullptr;
++				value = static_cast<lua_Integer>(std::strtoll(start, &end, 10));
++				if(end == start)
++					return 0;
++				text = end;
++			}
 +		}
 +		lua_pushvalue(L, add);
 +		for(int i = 1; i < 7; ++i)
@@ -554,13 +640,10 @@ index 34e962c..16d3572 100644
 +		lua_pushboolean(L, v[7] != 0);
 +		lua_call(L, 7, 1);
 +		lua_seti(L, 1, v[0]);
-+	}
-+	return 0;
-+}
- LUA_STATIC_FUNCTION(AddCard) {
- 	check_param_count(L, 6);
- 	auto code = lua_get<uint32_t>(L, 1);
-@@ -44,7 +72,20 @@ LUA_STATIC_FUNCTION(AddCard) {
+ 	}
+ 	return 0;
+ }
+@@ -44,7 +86,28 @@
  		return 0;
  	auto& field = pduel->game_field;
  	if(field->is_location_useable(playerid, location, sequence)) {
@@ -570,19 +653,27 @@ index 34e962c..16d3572 100644
 +			pcard = pooled->second.back();
 +			pooled->second.pop_back();
 +			// Numbered as if made now: cards and effects are ordered by these.
-+			std::vector<effect*> own;
++			std::array<effect*, 8> inline_effects;
++			std::vector<effect*> many_effects;
++			const auto count = pcard->indexer.size();
++			auto* own = inline_effects.data();
++			if(count > inline_effects.size()) {
++				many_effects.resize(count);
++				own = many_effects.data();
++			}
++			size_t num = 0;
 +			for(auto& entry : pcard->indexer)
-+				own.push_back(entry.first);
-+			std::sort(own.begin(), own.end(), [](effect* a, effect* b) { return a->id < b->id; });
-+			for(auto* peffect : own)
-+				peffect->id = peffect->initial_id = field->infos.field_id++;
++				own[num++] = entry.first;
++			std::sort(own, own + num, [](effect* a, effect* b) { return a->id < b->id; });
++			for(size_t i = 0; i < num; ++i)
++				own[i]->id = own[i]->initial_id = field->infos.field_id++;
 +			pcard->cardid = field->infos.card_id++;
 +		} else
 +			pcard = pduel->new_card(code);
  		pcard->owner = owner;
  		if(location == LOCATION_EXTRA && (position == 0 || (pcard->data.type & TYPE_PENDULUM) == 0))
  			position = POS_FACEDOWN_DEFENSE;
-@@ -164,7 +205,10 @@ LUA_STATIC_FUNCTION(ReloadFieldBegin) {
+@@ -164,7 +227,10 @@
  	auto flag = lua_get<uint64_t>(L, 1);
  	auto rule = lua_get<uint8_t, 3>(L, 2);
  	bool build = lua_get<bool, false>(L, 3);
@@ -632,7 +723,7 @@ index 6f7907b..ed0805b 100644
  	auto* pduel = static_cast<duel*>(ocg_duel);
  	auto& game_field = *(pduel->game_field);
  	const auto& info = *info_ptr;
-@@ -97,11 +105,353 @@ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr)
+@@ -97,11 +105,356 @@ OCGAPI void OCG_DuelNewCard(OCG_Duel ocg_duel, const OCG_NewCardInfo* info_ptr)
  }
  
  OCGAPI void OCG_StartDuel(OCG_Duel ocg_duel) {
@@ -780,7 +871,9 @@ index 6f7907b..ed0805b 100644
 +	effect* activation = nullptr;
 +	uint32_t matches = 0, activations = 0;
 +	for(effect* peffect : pduel->effects) {
-+		if(peffect->owner != pcard || !peffect->operation)
++		// An activation with no operation (a Continuous Spell/Trap, a Field Spell) is what an answer without a number means when the card has one:
++		// the card going to the field, nothing to resolve (Black Whirlwind's other effect is a trigger that reads an event the ghost doesn't have).
++		if(peffect->owner != pcard || !peffect->operation && !(description == 0 && (peffect->type & EFFECT_TYPE_ACTIVATE)))
 +			continue;
 +		if(description != 0 && peffect->description != description)
 +			continue;
@@ -821,7 +914,8 @@ index 6f7907b..ed0805b 100644
 +		game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 3 }, 0, nullptr, player, target_group);
 +	}
 +	game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 4 });
-+	game_field.emplace_process<Processors::ExecuteOperation>(found, player);
++	if(found->operation)
++		game_field.emplace_process<Processors::ExecuteOperation>(found, player);
 +	game_field.emplace_process<Processors::DuelsimGhost>(uint8_t{ 1 });
 +	return 1;
 +}

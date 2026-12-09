@@ -466,7 +466,9 @@ namespace BotTest.Game.AI.Brains
             {
                 var view = await BuildSearchViewAsync(bot);
                 var (ours, theirs) = ViewSummaries(view);
-                var (our, their) = MakeEvaluator(view).CardAdvantageScores(ours, theirs);
+                // Standing uses card advantage alone, so it only needs target values and graveyard setup.
+                var evaluator = new BoardEvaluator(new CardValues(view.OwnGrave, view.EnemyGrave), SearchCardBonus, view, SearchGraveSetup);
+                var (our, their) = evaluator.CardAdvantageScores(ours, theirs);
                 _lastStanding = StandingState.Describe(ours.LifePoints, our, their);
                 return StandingState.Assess(ours.LifePoints, our, their);
             }
@@ -666,21 +668,21 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>The answer we sent at the current prompt (from ResponseSent): onto its checkpoint.</summary>
-        private void RecordCheckpointAnswer(BotState state, object? data, byte[] response)
+        private void RecordCheckpointAnswer(BotState state, object? data, byte[] response, ReplayStep? step)
         {
             // Jinzo - Returner used: the Jinzo that turns up next is its temporary one.
-            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } step && step.Key.Contains(JinzoReturner.ToString()) &&
+            if (!IsSearchTwin && step != null && step.Key.Contains(JinzoReturner.ToString()) &&
                 !step.Key.StartsWith("pick:"))
                 _jinzoZonesBeforeReturner = _ownMonsters.Where(m => m.IsCode(Jinzo) && m.IsFaceup()).Select(m => (int)m.CurrentCoordinates.Sequence).ToHashSet();
             // Vayu's graveyard effect used: the monster that turns up next is its negated synchro.
             // (Its activation from the graveyard only, as Plaguespreader's below: a position change or set of a Vayu on the field isn't it.
             // 2026-12-01: a flipped Vayu was marked negated, and the search let it be Synchro Material.)
-            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } vayuStep && vayuStep.Key.Contains(BlackwingVayuTheEmblemOfHonor.ToString()) &&
+            if (!IsSearchTwin && step is { } vayuStep && vayuStep.Key.Contains(BlackwingVayuTheEmblemOfHonor.ToString()) &&
                 !vayuStep.Key.StartsWith("pick:") && vayuStep.Key.Contains("@0.16."))
                 _monstersBeforeNegatedSummon = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
                     .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
             // Plaguespreader Zombie's graveyard effect used (its revive, banished when it leaves the field): the Plaguespreader that turns up next.
-            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } plagueStep && !plagueStep.Key.StartsWith("pick:") &&
+            if (!IsSearchTwin && step is { } plagueStep && !plagueStep.Key.StartsWith("pick:") &&
                 SearchActions.KeyCardId(plagueStep.Key) is var plagueId && SearchHost.Is(plagueId, PlaguespreaderZombie) && plagueStep.Key.Contains("@0.16."))
                 _monstersBeforePlagueRevive = _ownMonsters.Where(m => m.ID > 0 && m.IsFaceup())
                     .ToDictionary(m => (int)m.CurrentCoordinates.Sequence, m => m.ID);
@@ -698,11 +700,11 @@ namespace BotTest.Game.AI.Brains
             }
             if (!IsSearchTwin)
                 RecordFutureFusionPick(state, data, response);
-            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } siroccoUse && SearchActions.KeyCardId(siroccoUse.Key) == BlackwingSiroccoTheDawn &&
+            if (!IsSearchTwin && step is { } siroccoUse && SearchActions.KeyCardId(siroccoUse.Key) == BlackwingSiroccoTheDawn &&
                 (siroccoUse.Key.StartsWith($"{(int)MainAction.Activate}:") || siroccoUse.Key.StartsWith("chain:")))
                 _siroccoPending = _currentHeader.CurrentTurn;
             // Every activation we send counts as activated this turn, whoever chose it (the search's too: Brain Control's borrow check).
-            if (!IsSearchTwin && ReplayKeys.Of(state, data, response) is { } sent &&
+            if (!IsSearchTwin && step is { } sent &&
                 (sent.Key.StartsWith($"{(int)MainAction.Activate}:") || sent.Key.StartsWith("chain:")) && SearchActions.KeyCardId(sent.Key) is > 0 and var activated)
             {
                 MarkCardActivated(activated);
@@ -713,8 +715,16 @@ namespace BotTest.Game.AI.Brains
             }
             if (IsSearchTwin || _checkpoints.Count == 0 || _checkpoints[^1].Answer != null || _checkpoints[^1].State != state)
                 return;
+            // A window offering only cards Omega doesn't name yet, passed: no checkpoint (a rebuilt board can't open it, and every
+            // later decision of the turn would be replayed through it).
+            if (response.Length > 0 && data is SelectChainData { Forced: false, SelectableCards: { Length: > 0 } unread } &&
+                unread.All(card => card.ID <= 0) && step?.Key is null or "pass")
+            {
+                _checkpoints.RemoveAt(_checkpoints.Count - 1);
+                return;
+            }
             var checkpoint = _checkpoints[^1];
-            checkpoint.Answer = ReplayKeys.Of(state, data, response);
+            checkpoint.Answer = step;
             if (checkpoint.View.AttackInProgress != null && data is SelectChainData chain)
                 checkpoint.ChainOptions = SearchActions.ChainOptionKeys(chain).Where(key => key != "pass").ToList();
         }
@@ -970,6 +980,8 @@ namespace BotTest.Game.AI.Brains
                 string? saved = SaveReplayDump(bot, missNote, start, ours, checkpoints, rootState, rootKey, options);
                 FlagReplayIssue(bot, missNote + (saved != null ? $" [replay saved: {saved}]" : ""));
             }
+            if (checkBudgetMs == null && outcome is { Root.Count: > 0 })
+                SaveDecision(bot, rootState, options, brainKey, evaluator, holds, replay.Start.Record, "from the turn's start", outcome);
             _lastTurnStartSearch = outcome is { Root.Count: > 0 } ? (start.Turn, dealt, root) : null;
             return outcome is { Root.Count: > 0 } ? outcome with { NeverOffered = NeverOffered(root, options) } : null;
         }
@@ -1123,6 +1135,31 @@ namespace BotTest.Game.AI.Brains
             catch
             {
                 return null; // the dump must never cost the bot its answer
+            }
+        }
+
+        /// <summary>Every searched decision, saved to be searched again (DuelSim replay-check): duel-logs/decisions/&lt;log&gt;_&lt;decision&gt;.json.
+        /// A decision searched more than once keeps its last run.</summary>
+        private void SaveDecision(DuelBotWrapper bot, BotState rootState, List<string> options, string? brainKey, BoardEvaluator evaluator,
+            Dictionary<string, (double Cost, string Rule)> holds, TurnRecord record, string origin, SearchOutcome outcome)
+        {
+            try
+            {
+                if (IsSearchTwin || _turnStart is not { } start || _checkpoints.Count == 0 || _checkpoints[^1].Answer != null)
+                    return;
+                string? log = bot.DuelLog?.CurrentLogPath;
+                int decision = (bot.DuelLog?.DecisionCount ?? 0) + 1;
+                bool ours = start.Turn % 2 == _ownTurnParity;
+                var dump = ReplayDump.Make(bot.DeckName ?? "", log, decision, "", start.View, ours, start.Turn, _checkpoints.Select(c => c.ToReplay()).ToList(),
+                    !ours, rootState, DecisionKey.Of(rootState, _checkpoints[^1].View, options), options);
+                dump.Capture = DecisionCapture.Of(evaluator, record, holds, brainKey, origin, outcome);
+                dump.Capture.Activated = _activations.Effects.ToList();
+                ReplayDump.Save(Path.Combine(DuelLogOptions.Directory, "decisions"),
+                    $"{Path.GetFileNameWithoutExtension(log ?? "live")}_{decision:000}.json", dump);
+            }
+            catch (Exception ex)
+            {
+                bot.LogNote($"search: this decision couldn't be saved ({ex.Message})"); // it must never cost the bot its answer
             }
         }
 

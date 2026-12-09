@@ -211,9 +211,10 @@ namespace BotTest.Game.AI.Search
             return card;
         }
 
-        public string ToLua(ulong flags, bool ownDeckFirst = false)
+        public string ToLua(ulong flags, bool ownDeckFirst = false, StringBuilder? buffer = null)
         {
-            var lua = new StringBuilder(8192);
+            var lua = buffer ?? new StringBuilder(8192);
+            lua.Clear();
             string N(ulong v) => v.ToString(CultureInfo.InvariantCulture);
             lua.Append("Debug.ReloadFieldBegin(").Append(N(flags)).Append(")\n");
             for (int p = 0; p < 2; p++)
@@ -299,7 +300,7 @@ namespace BotTest.Game.AI.Search
                     lua.Append("if c[").Append(i + 1).Append("] then _st_blank_card(c[").Append(i + 1).Append("]) end\n");
             // The engine's normal turn draw does not call the Lua Duel.Draw wrapper.
             lua.Append("do local e=Effect.GlobalEffect() e:SetType(EFFECT_TYPE_FIELD|EFFECT_TYPE_CONTINUOUS) e:SetCode(EVENT_DRAW) ")
-                .Append("e:SetOperation(function(e,tp,eg,ep) if _st_hide_new and ep==0 then for c in aux.Next(eg) do _st_blank_card(c) end end end) ")
+                .Append("e:SetOperation(function(e,tp,eg,ep) if _st_hide_new and ep==0 and eg then for c in aux.Next(eg) do _st_blank_card(c) end end end) ")
                 .Append("Duel.RegisterEffect(e,0) end\n");
             // Monsters controlled by the player who doesn't own them: a control effect keeps them where they are
             // (without one the engine sends a card home to its owner). Borrowed ones (C1) go back at the End Phase,
@@ -757,6 +758,10 @@ Duel.IsTurnPlayer=function(tp) local p=past() if p then return p.player==tp end 
                     if (t >= 0)
                         targets.Add(coordinates[t]);
                 }
+                // Every target it took has left the field since (Gale's halved monster, destroyed by the attack): its effect has nothing
+                // left to act on, and resolving it with no target is a script error.
+                if (ghost.Targets.Count > 0 && targets.Count == 0)
+                    continue;
                 // Not on the board any more (back in the hand or the deck): a stand-in copy resolves it and is taken out again (Location 0).
                 var (con, loc, seq) = at >= 0 ? coordinates[at] : (ghost.Player, 0u, 0u);
                 int shown = at >= 0 ? Cards[at].Code : Official(ghost.Code);

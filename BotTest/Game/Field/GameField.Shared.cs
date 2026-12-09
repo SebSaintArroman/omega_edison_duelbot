@@ -17,7 +17,7 @@ namespace BotTest.Game.Field
             var read = perspective switch
             {
                 FieldPerspective.Bot => _botWrapper.GetBotFieldInfo(),
-                FieldPerspective.Player => DuelBotWrapper.GetPlayerFieldInfo(),
+                FieldPerspective.Player => _botWrapper.GetPlayerFieldForDecision(),
                 _ => throw new ArgumentOutOfRangeException(nameof(perspective))
             };
             if (!read.IsCompletedSuccessfully)
@@ -37,7 +37,7 @@ namespace BotTest.Game.Field
             return perspective switch
             {
                 FieldPerspective.Bot => _botWrapper.GetBotFieldCardInfo(controller, (int)location, sequence),
-                FieldPerspective.Player => DuelBotWrapper.GetPlayerFieldCardInfo(controller, (int)location, sequence),
+                FieldPerspective.Player => _botWrapper.GetPlayerCardForDecision(controller, (int)location, sequence),
                 _ => throw new ArgumentOutOfRangeException(nameof(perspective))
             };
         }
@@ -153,72 +153,66 @@ namespace BotTest.Game.Field
             var field = await RefreshFieldAsync(perspective);
             var side = controller == 0 ? field.OwnSide : field.EnemySide;
             var cards = new List<DynamicCard>();
+            bool linear = IsLinearLocation(location);
+            var ids = linear ? GetLinearZoneCards(side, location) : Array.Empty<int>();
+            var zones = linear ? Array.Empty<CardArray>() : GetStructuredZones(side, location);
+            int slots = linear ? ids.Length : zones.Length;
+            if (!linear && slots == 0)
+                throw new ArgumentException($"Unsupported location: {location}");
 
-            if (IsLinearLocation(location))
+            const int parallelReads = 4;
+            bool overlap = _botWrapper.CanOverlapCardReads;
+            List<Task<DynamicCard>>? pending = null;
+            for (int sequence = 0; sequence < slots; sequence++)
             {
-                var cardIds = GetLinearZoneCards(side, location);
-
-                for (int sequence = 0; sequence < cardIds.Length; sequence++)
-                {
-                    if (cardIds[sequence] <= 0)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        var card = await GetFieldCardAsync(perspective, controller, location, sequence);
-                        if (card.ID > 0)
-                        {
-                            cards.Add(MaskHidden(card, perspective, controller, location));
-                        }
-                    }
-                    catch (Exception ex) when (IsMissingCardException(ex))
-                    {
-                        continue;
-                    }
-                }
-
-                return cards;
-            }
-
-            var zones = GetStructuredZones(side, location);
-            for (int zoneIndex = 0; zoneIndex < zones.Length; zoneIndex++)
-            {
-                if (!zones[zoneIndex].Cards.Any(cardId => cardId > 0))
-                {
+                if (linear ? ids[sequence] <= 0 : !Array.Exists(zones[sequence].Cards, static cardId => cardId > 0))
                     continue;
-                }
-
                 try
                 {
-                    var card = await GetFieldCardAsync(perspective, controller, location, zoneIndex);
-                    if (card.ID > 0)
+                    var read = GetFieldCardAsync(perspective, controller, location, sequence);
+                    if (!overlap || ((pending is null or { Count: 0 }) && read.IsCompletedSuccessfully))
+                        Add(cards, await read, perspective, controller, location);
+                    else
                     {
-                        cards.Add(MaskHidden(card, perspective, controller, location));
+                        (pending ??= new(parallelReads)).Add(read);
+                        if (pending.Count == parallelReads)
+                            await CollectAsync(pending, cards, perspective, controller, location);
                     }
                 }
-                catch (Exception ex) when (IsMissingCardException(ex))
-                {
-                    continue;
-                }
+                catch (Exception ex) when (IsMissingCardException(ex)) { }
             }
-
-            if (zones.Length == 0)
-            {
-                throw new ArgumentException($"Unsupported location: {location}");
-            }
-
+            if (pending is { Count: > 0 })
+                await CollectAsync(pending, cards, perspective, controller, location);
             return cards;
+
+            static void Add(List<DynamicCard> cards, DynamicCard card, FieldPerspective perspective, int controller, CardLocation location)
+            {
+                if (card.ID > 0)
+                    cards.Add(MaskHidden(card, perspective, controller, location));
+            }
+
+            static async Task CollectAsync(List<Task<DynamicCard>> reads, List<DynamicCard> cards,
+                FieldPerspective perspective, int controller, CardLocation location)
+            {
+                // The answers are returned in zone order even if Omega finishes the reads in another order.
+                try { await Task.WhenAll((IEnumerable<Task>)reads); }
+                catch { /* handle each result below, in zone order */ }
+                foreach (var read in reads)
+                {
+                    try { Add(cards, await read, perspective, controller, location); }
+                    catch (Exception ex) when (IsMissingCardException(ex)) { }
+                }
+                reads.Clear();
+            }
         }
 
-        private async Task<List<DynamicCard>> GetCardsInZoneAsync(
+        private Task<List<DynamicCard>> GetCardsInZoneAsync(
             FieldPerspective perspective,
             CardLocation location,
             bool isOwnSide = true)
         {
             var controller = isOwnSide ? 0 : 1;
-            return await GetCardsInLocationAsync(perspective, location, controller);
+            return GetCardsInLocationAsync(perspective, location, controller);
         }
 
         private static int GetZoneCardCount(CardInfo side, CardLocation location)

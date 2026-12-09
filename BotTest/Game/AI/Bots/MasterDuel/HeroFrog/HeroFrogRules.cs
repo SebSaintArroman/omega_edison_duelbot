@@ -97,7 +97,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         /// <summary>Normal Summon Dupe Frog from the hand to complete the Dupe lock (a Dupe out already, or Substitoad out with a Dupe left in the deck).</summary>
         [BrainPick]
         public const string DupeLockFromHand = "herofrog.dupe-lock-from-hand";
-        /// <summary>Swap Frog comes out in attack position when it can hit something this turn (1000 into an open field or a face-down).</summary>
+        /// <summary>Unused since 2026-12-09 (comment 52: Swap Frog is always summoned in defence, CardRuleRegistry.RequiredBoardSummonPosition). Was: Swap Frog in attack position when it can hit something this turn.</summary>
         [BrainPick]
         public const string SwapAttacks = "herofrog.swap-attacks";
         /// <summary>Brain Control / Enemy Controller wait unless the steal clears a second card (a Monarch alone handles one).</summary>

@@ -1,4 +1,6 @@
 using BotTest.Web;
+using BotTest.Game.AI.Brains;
+using BotTest.Game.AI.Search;
 
 // The console window's very first line: which build is running. Before the capture starts, so the AI Room's log
 // doesn't show it.
@@ -130,6 +132,10 @@ app.MapDelete("/api/comments/{timestamp}", (DateTimeOffset timestamp, BotControl
 app.MapGet("/api/version", () => Results.Ok(new { label = BuildVersion.Label, details = BuildVersion.Details }));
 
 app.MapFallbackToFile("index.html", noCacheFiles);
+
+// Open the local search data while the room is idle so the first prompt doesn't have to load it.
+if (DeckBotBrain.DefaultSearchBudgetMs > 0)
+    app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(() => SearchHost.Available));
 
 app.Run();
 // A shutdown because the last page closed: a duel still running mustn't keep the process alive.

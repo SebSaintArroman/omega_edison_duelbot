@@ -180,6 +180,15 @@
         public const int VanitysFiend = 47084486;
         public const int VanitysRuler = 72634965;
         public const int Waboku = 12607053;
+        public const int BookOfMoon = 14087893;
+        public const int TelekineticPowerWell = 28741524;
+        public const int ThreateningRoar = 36361633;
+        public const int FiendishChain = 50078509;
+        public const int MagicCylinder = 62279055;
+        public const int Scapegoat = 73915051;
+        public const int OfferingsToTheDoomed = 19230407;
+        public const int PhoenixWingWindBlast = 63356631;
+        public const int KarmaCut = 71587526;
         public const int XSaberUrbellum = 80108118;
         public const int XXSaberEmmersblade = 42737833;
         public const int XXSaberGottoms = 52352005;

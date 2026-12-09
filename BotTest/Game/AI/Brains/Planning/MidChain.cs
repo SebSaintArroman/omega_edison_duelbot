@@ -42,8 +42,9 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Every answer the real bot sent: in our turn, after the anchor, it's a step of the replay.</summary>
         public virtual void ResponseSent(BotState state, object? data, byte[] response)
         {
+            var step = ReplayKeys.Of(state, data, response);
             if (state is BotState.SelectIdleCmd or BotState.SelectBattleCmd)
-                _destructionSource = ReplayKeys.Of(state, data, response) is { } move &&
+                _destructionSource = step is { } move &&
                     (move.Key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal) ||
                      move.Key.StartsWith("bact:", StringComparison.Ordinal))
                     ? SearchActions.KeyCardId(move.Key) : 0;
@@ -64,13 +65,13 @@ namespace BotTest.Game.AI.Brains
                 _battleFaderSentTurn = -1;
             }
             SaveRejoinMemory(state, data, response);
-            RecordCheckpointAnswer(state, data, response); // every turn, ours or theirs (DeckBotBrain.TurnLog)
+            RecordCheckpointAnswer(state, data, response, step); // every turn, ours or theirs (DeckBotBrain.TurnLog)
             if (IsSearchTwin || !IsOwnTurn(_currentHeader))
                 return;
             // Our picks out of our own deck count for the turn record whatever the anchor (a known card, not a mill).
-            var picked = ReplayKeys.Of(state, data, response);
-            if (picked != null && picked.Key.StartsWith("pick:"))
-                _recDeckPicked += picked.Key[5..].Split('+').Count(k => k.EndsWith(".deck"));
+            int deckPicks = step != null && step.Key.StartsWith("pick:")
+                ? step.Key[5..].Split('+').Count(k => k.EndsWith(".deck")) : 0;
+            _recDeckPicked += deckPicks;
             if (_anchor is not { } anchor || anchor.Turn != _currentHeader.CurrentTurn)
                 return;
             // The monster of theirs our attack targets battles it (plan picks answer attack targets before the brain's own record).
@@ -80,12 +81,10 @@ namespace BotTest.Game.AI.Brains
                 var defender = targets[response[1]];
                 _battle.BattledThisTurn.Add((_currentHeader.CurrentTurn, defender.CurrentCoordinates.Sequence, defender.ID));
             }
-            var step = ReplayKeys.Of(state, data, response);
             if (step != null)
                 _sinceAnchor.Add(step);
             // Our own pick from our deck (a search): we know what it is, so it isn't new information.
-            if (step != null && step.Key.StartsWith("pick:"))
-                _deckPickedSinceSearch += step.Key[5..].Split('+').Count(k => k.EndsWith(".deck"));
+            _deckPickedSinceSearch += deckPicks;
         }
 
         /// <summary>

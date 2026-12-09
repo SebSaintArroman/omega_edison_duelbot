@@ -3,6 +3,9 @@ using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.States;
 using OmegaBotWrapper.Heuristics;
 using OmegaBotWrapper.Logging;
+using System.Diagnostics;
+using System.Net;
+using System.Runtime.ExceptionServices;
 
 namespace OmegaBotWrapper
 {
@@ -13,6 +16,9 @@ namespace OmegaBotWrapper
     {
         private readonly OmegaApiClient _api;
         private readonly BotStateDispatcher _dispatcher;
+        internal static readonly bool MeasureDecisionTime = Environment.GetEnvironmentVariable("DUELBOT_DECISION_TIMINGS") == "1";
+        private long _promptReadTicks;
+        private Task<(string? Json, ExceptionDispatchInfo? Error)>? _promptJson;
 
         /// <summary>
         /// Which bot this instance is connected to
@@ -304,13 +310,19 @@ namespace OmegaBotWrapper
         /// <returns>Will return True everytime the bot finishes one loop without error, or False otherwise</returns>
         private async Task<bool> Heartbeat(CancellationToken ct = default)
         {
+            long start = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             // New heartbeat, new decision: field data cached during the last one is stale now.
             lock (_fieldCacheLock)
                 _fieldGeneration++;
             CurrentStateHeader = await _api.GetBotStateHeader(BotID, ct);
+            long headerRead = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             var state = (BotState)CurrentStateHeader.CurrentStateCode;
             if (Rejoined && state == BotState.WaitingForDeck)
                 return false; // the duel we took over is over: the seat waits for a new bot
+            bool recordPrompt = PromptArrived != null && state is not (BotState.None or BotState.WaitingForDeck or BotState.RockPaperScissors);
+            // Fetch the prompt while the brain records this board. Neither read answers Omega.
+            if (recordPrompt && _api.GetType() == typeof(OmegaApiClient))
+                _promptJson = PrefetchPromptAsync(ct);
             // A new turn seen (the header is read every poll, prompt or not): the brain takes its turn-start snapshot before anything else.
             if (CurrentStateHeader.CurrentTurn > 0 && CurrentStateHeader.CurrentTurn != _lastTurnSeen)
             {
@@ -323,13 +335,19 @@ namespace OmegaBotWrapper
                     catch (Exception ex) { BotLogger.Error(BotID, "turn-start snapshot failed", ex); }
                 }
             }
+            long turnRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             // Every prompt, before anything answers it (the brain's turn record: its checkpoints, whichever path then answers).
-            if (PromptArrived != null && state is not (BotState.None or BotState.WaitingForDeck or BotState.RockPaperScissors))
+            if (recordPrompt)
             {
-                try { await PromptArrived(CurrentStateHeader, state); }
+                try { await PromptArrived!(CurrentStateHeader, state); }
                 catch (Exception ex) { BotLogger.Error(BotID, "prompt record failed", ex); }
             }
-            var payload = await _dispatcher.DispatchAsync(state, ct);
+            long promptRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
+            _promptReadTicks = 0;
+            byte[]? payload;
+            try { payload = await _dispatcher.DispatchAsync(state, ct); }
+            finally { _promptJson = null; }
+            long dispatched = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             if (payload != null)
             {
                 // Every answer we send, with the prompt it answered (the play search replays our turn from its last decision).
@@ -342,7 +360,17 @@ namespace OmegaBotWrapper
                     await DuelLog.OnIdleAsync();
                 return true;
             }
-            return await SendResponse(payload, ct);
+            long answerRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
+            bool accepted = await SendResponse(payload, ct);
+            if (MeasureDecisionTime)
+            {
+                long sent = Stopwatch.GetTimestamp();
+                static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+                long logTicks = _dispatcher.DecisionLogTicks;
+                BotLogger.Log(BotID, "decision-timing", FormattableString.Invariant(
+                    $"prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|total_ms={Ms(sent - start):0.0}|accepted={accepted}"));
+            }
+            return accepted;
         }
         /// <summary>
         /// Queries information about the bot side of the field
@@ -364,6 +392,14 @@ namespace OmegaBotWrapper
         private volatile CachedField? _fieldCache;
         private readonly Dictionary<(int Controller, int Location, int Sequence), Task<DynamicCard>> _cardCache = new();
         private int _cardCacheGeneration = -1;
+        private (int Generation, OmegaApiClient Api, Task<FieldInfo> Info)? _playerFieldCache;
+        private readonly Dictionary<(int Controller, int Location, int Sequence), Task<DynamicCard>> _playerCardCache = new();
+        private int _playerCardCacheGeneration = -1;
+        private bool HasHeldPrompt => (BotState)CurrentStateHeader.CurrentStateCode is not
+            (BotState.None or BotState.WaitingForDeck or BotState.RockPaperScissors);
+
+        /// <summary>The live HTTP API has a held prompt, so independent card reads can overlap.</summary>
+        public bool CanOverlapCardReads => HasHeldPrompt && _api.GetType() == typeof(OmegaApiClient);
 
         public Task<FieldInfo> GetBotFieldInfo()
         {
@@ -374,10 +410,54 @@ namespace OmegaBotWrapper
             {
                 if (_fieldCache is { } cached && cached.Generation == _fieldGeneration && !cached.Info.IsFaulted && !cached.Info.IsCanceled)
                     return cached.Info;
-                var fetch = _api.GetBotFieldInfo(BotID);
+                var fetch = _api.GetType() == typeof(OmegaApiClient) ? NameOwnHandAsync(_api.GetBotFieldInfo(BotID)) : _api.GetBotFieldInfo(BotID);
                 _fieldCache = new(_fieldGeneration, fetch);
                 return fetch;
             }
+        }
+
+        /// <summary>
+        /// Our hand as Omega gives it to us can hold a card it doesn't name (id 0: seen for a card just drawn). The player's view of
+        /// our hand is asked for it, taken only when it lists as many cards and agrees with every card we can name.
+        /// </summary>
+        private async Task<FieldInfo> NameOwnHandAsync(Task<FieldInfo> read)
+        {
+            var info = await read;
+            if (info.OwnSide.Hand is not { } hand || Array.IndexOf(hand, 0) < 0)
+                return info;
+            string result;
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
+                var seen = (await _api.GetPlayerFieldInfo(limit.Token)).EnemySide.Hand ?? Array.Empty<int>();
+                // The view can lag behind a draw (2026-12-08: 5 cards against our 6): read it again.
+                // It can also list the new card without its name yet (2026-12-09 #33: "doesn't name it either"): read again for that too.
+                bool Named(int[] view) => view.All(id => id > 0);
+                for (int again = 0; again < 3 && (seen.Length != hand.Length || (!Named(seen) && again < 2)); again++)
+                {
+                    await Task.Delay(250, limit.Token);
+                    seen = (await _api.GetPlayerFieldInfo(limit.Token)).EnemySide.Hand ?? Array.Empty<int>();
+                }
+                // The view may order the hand differently (2026-12-09: same count, positions disagreed), so compare contents:
+                // every card we can name must be in the view; what is left over names the unnamed ones.
+                var left = seen.Where(id => id > 0).ToList();
+                bool agrees = seen.Length == hand.Length && hand.Where(id => id > 0).All(id => left.Remove(id));
+                if (agrees)
+                {
+                    var rest = new Queue<int>(left);
+                    var named = hand.Select(id => id > 0 ? id : (rest.Count > 0 ? rest.Dequeue() : 0)).ToArray();
+                    info.OwnSide.Hand = named;
+                    var found = named.Where((id, i) => hand[i] == 0).ToArray();
+                    result = found.All(id => id > 0)
+                        ? $"the player's view names it: {string.Join(", ", found.Select(Logging.CardNames.Get))}"
+                        : "the player's view doesn't name it either";
+                }
+                else
+                    result = $"the player's view lists another hand (view: {string.Join(", ", seen.Select(Logging.CardNames.Get))}; ours: {string.Join(", ", hand.Select(Logging.CardNames.Get))})";
+            }
+            catch (Exception ex) { result = $"the player's view couldn't be read ({ex.Message})"; }
+            LogNote($"unnamed card in our hand: {result}");
+            return info;
         }
 
         public static Task<FieldInfo> GetPlayerFieldInfo() =>
@@ -385,6 +465,49 @@ namespace OmegaBotWrapper
 
         public static Task<DynamicCard> GetPlayerFieldCardInfo(int controller, int location, int sequence) =>
             OmegaApiClient.Current.GetPlayerFieldCardInfo(controller, location, sequence);
+
+        public Task<FieldInfo> GetPlayerFieldForDecision()
+        {
+            var api = OmegaApiClient.Current;
+            if (api.GetType() != typeof(OmegaApiClient) || !HasHeldPrompt)
+                return api.GetPlayerFieldInfo();
+            lock (_fieldCacheLock)
+            {
+                if (_playerFieldCache is { } cached && cached.Generation == _fieldGeneration &&
+                    cached.Api == api && !cached.Info.IsFaulted && !cached.Info.IsCanceled)
+                    return cached.Info;
+                var fetch = api.GetPlayerFieldInfo();
+                _playerFieldCache = (_fieldGeneration, api, fetch);
+                return fetch;
+            }
+        }
+
+        /// <summary>The raw player view. Field callers mask hidden cards before giving them to the brain.</summary>
+        public Task<DynamicCard> GetPlayerCardForDecision(int controller, int location, int sequence)
+        {
+            var api = OmegaApiClient.Current;
+            if (api != _api || api.GetType() != typeof(OmegaApiClient) || !HasHeldPrompt)
+                return api.GetPlayerFieldCardInfo(controller, location, sequence);
+            lock (_fieldCacheLock)
+            {
+                ResetPlayerCardsIfNeeded();
+                var key = (controller, location, sequence);
+                if (_playerCardCache.TryGetValue(key, out var cached) && CanReuseCardRead(cached))
+                    return cached;
+                var fetch = api.GetPlayerFieldCardInfo(controller, location, sequence);
+                _playerCardCache[key] = fetch;
+                return fetch;
+            }
+        }
+
+        // Call with _fieldCacheLock held.
+        private void ResetPlayerCardsIfNeeded()
+        {
+            if (_playerCardCacheGeneration == _fieldGeneration)
+                return;
+            _playerCardCache.Clear();
+            _playerCardCacheGeneration = _fieldGeneration;
+        }
 
         public Task<DynamicCard> GetBotFieldCardInfo(int controller, int location, int sequence)
         {
@@ -396,7 +519,7 @@ namespace OmegaBotWrapper
                     _cardCacheGeneration = _fieldGeneration;
                 }
                 var key = (controller, location, sequence);
-                if (_cardCache.TryGetValue(key, out var cached) && !cached.IsFaulted && !cached.IsCanceled)
+                if (_cardCache.TryGetValue(key, out var cached) && CanReuseCardRead(cached))
                     return cached;
                 var fetch = FetchCardAsync();
                 _cardCache[key] = fetch;
@@ -405,27 +528,48 @@ namespace OmegaBotWrapper
 
             async Task<DynamicCard> FetchCardAsync()
             {
+                bool liveField = location is 4 or 8 && _api.GetType() == typeof(OmegaApiClient);
+                bool canUseTheirView = liveField && controller == 1 &&
+                    (BotState)CurrentStateHeader.CurrentStateCode is BotState.SelectIdleCmd or BotState.SelectBattleCmd;
+                int? publicId = null;
+                if (liveField && controller == 1)
+                {
+                    if (canUseTheirView)
+                        publicId = PublicId((await GetBotFieldInfo()).EnemySide, location, sequence);
+                    else if (_fieldCache is { } field && field.Generation == FieldGeneration && field.Info.IsCompletedSuccessfully)
+                        publicId = PublicId(field.Info.Result.EnemySide, location, sequence);
+                }
                 // Their face-up field cards: their own view (in the graveyard its facts are left over from the field), which holds more (one request). With an activation possibly on the chain
                 // both are read, below: the bot's view has the chain's targets.
-                if (controller == 1 && location is 4 or 8 && _api.GetType() == typeof(OmegaApiClient) &&
-                    (BotState)CurrentStateHeader.CurrentStateCode is BotState.SelectIdleCmd or BotState.SelectBattleCmd &&
-                    await PublicIdAsync(location, sequence) is > 0 and var id &&
-                    await PublicViewAsync(1, location, sequence) is { } seen && seen.ID == id && seen.IsFaceup())
+                if (canUseTheirView && publicId is > 0 &&
+                    await PublicViewAsync(1, location, sequence) is { } seen && seen.ID == publicId && seen.IsFaceup())
                 {
                     CardDatabase.RegisterAlias(seen.ID, seen.Alias);
                     return FromTheirView(seen);
                 }
                 // The opponent's view of the same card, asked for at the same time (live only: offline boards have no such view).
-                var other = location is 4 or 8 && _api.GetType() == typeof(OmegaApiClient)
+                // Confirm what the bot can see before spending a request on a zone reported as hidden or empty.
+                var other = liveField && publicId != 0
                     ? PublicViewAsync(controller, location, sequence) : null;
                 var card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
-                if (other != null && card.ID > 0 && card.IsFaceup() && await other is { } theirs)
+                if (liveField && card.ID > 0 && card.IsFaceup() &&
+                    await (other ?? PublicViewAsync(controller, location, sequence)) is { } theirs)
                     AddPublicFacts(ref card, theirs);
                 // Visible cards carry their official id as Alias: lets the card database resolve server-only ids.
                 if (card.ID > 0)
                     CardDatabase.RegisterAlias(card.ID, card.Alias);
                 return card;
             }
+        }
+
+        private bool CanReuseCardRead(Task<DynamicCard> read)
+        {
+            if (!read.IsFaulted)
+                return !read.IsCanceled;
+            // Omega uses 404 for an empty slot. The search, rules and logger may all ask for that slot
+            // while Omega is waiting for this answer. Keep retrying other failures and read again next poll.
+            return HasHeldPrompt &&
+                read.Exception?.InnerException is HttpRequestException { StatusCode: HttpStatusCode.NotFound };
         }
 
         private readonly Dictionary<(int, int, int), Task<bool?>> _properCache = new();
@@ -456,11 +600,10 @@ namespace OmegaBotWrapper
         }
 
         // Their card there as the bot's own board list names it (0: empty or hidden): their view is only used for that card.
-        private async Task<int> PublicIdAsync(int location, int sequence)
+        private static int PublicId(CardInfo side, int location, int sequence)
         {
-            var side = (await GetBotFieldInfo()).EnemySide;
             var zones = location == 4 ? side.MonsterZones : side.SpellZones;
-            return zones != null && sequence < zones.Length && zones[sequence].Cards is { Length: > 0 } cards ? cards[0] : 0;
+            return zones != null && (uint)sequence < (uint)zones.Length && zones[sequence].Cards is { Length: > 0 } cards ? cards[0] : 0;
         }
 
         // Their view counts the players the other way round.
@@ -489,10 +632,34 @@ namespace OmegaBotWrapper
 
         private async Task<DynamicCard?> PublicViewAsync(int controller, int location, int sequence)
         {
+            var key = (1 - controller, location, sequence);
+            bool cache = HasHeldPrompt;
+            int generation = FieldGeneration;
+            if (cache)
+            {
+                lock (_fieldCacheLock)
+                {
+                    ResetPlayerCardsIfNeeded();
+                    generation = _fieldGeneration;
+                    if (_playerCardCache.TryGetValue(key, out var cached) && cached.IsCompletedSuccessfully)
+                        return cached.Result;
+                }
+            }
             try
             {
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
-                return await _api.GetPlayerFieldCardInfo(1 - controller, location, sequence, limit.Token);
+                var fetch = _api.GetPlayerFieldCardInfo(key.Item1, location, sequence, limit.Token);
+                var card = await fetch;
+                if (cache)
+                {
+                    lock (_fieldCacheLock)
+                    {
+                        if (generation == _fieldGeneration &&
+                            (!_playerCardCache.TryGetValue(key, out var current) || current.IsFaulted || current.IsCanceled))
+                            _playerCardCache[key] = fetch;
+                    }
+                }
+                return card;
             }
             catch { return null; } // best effort: the bot's own view stands
         }
@@ -521,8 +688,38 @@ namespace OmegaBotWrapper
         public static async Task<DeckData> GetPlayerDeck() =>
             await OmegaApiClient.Current.GetPlayerDeck();
 
-        internal Task<T> GetBotStateAs<T>(CancellationToken ct = default) =>
-            _api.GetBotStateAs<T>(BotID, ct);
+        internal Task<T> GetBotStateAs<T>(CancellationToken ct = default)
+        {
+            if (!MeasureDecisionTime)
+                return _promptJson is { } read ? DecodePromptAsync(read, ct) : _api.GetBotStateAs<T>(BotID, ct);
+            return MeasuredReadAsync();
+
+            static async Task<T> DecodePromptAsync(Task<(string? Json, ExceptionDispatchInfo? Error)> read, CancellationToken ct)
+            {
+                var (json, error) = await read;
+                ct.ThrowIfCancellationRequested();
+                error?.Throw();
+                return OmegaApiClient.Decode<T>(json!);
+            }
+
+            async Task<T> MeasuredReadAsync()
+            {
+                long start = Stopwatch.GetTimestamp();
+                try
+                {
+                    return _promptJson is { } pending
+                        ? await DecodePromptAsync(pending, ct) : await _api.GetBotStateAs<T>(BotID, ct);
+                }
+                finally { _promptReadTicks += Stopwatch.GetTimestamp() - start; }
+            }
+        }
+
+        private async Task<(string? Json, ExceptionDispatchInfo? Error)> PrefetchPromptAsync(CancellationToken ct)
+        {
+            // The handler observes the same failures and retry budget as a direct read.
+            try { return (await _api.ReadPromptJsonAsync(BotID, ct), null); }
+            catch (Exception ex) { return (null, ExceptionDispatchInfo.Capture(ex)); }
+        }
 
         internal async Task<bool> SendResponse(byte[] data, CancellationToken ct = default)
         {

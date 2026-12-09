@@ -11,7 +11,6 @@ namespace OmegaBotWrapper
     {
         private readonly HttpClient _http;
         private readonly string _baseUrl;
-        private readonly JsonSerializer _serializer = new();
 
         public static readonly OmegaApiClient Default = new();
 
@@ -53,9 +52,15 @@ namespace OmegaBotWrapper
         private async Task<T> GetAsync<T>(string path, CancellationToken ct, bool retryOnTimeout = true)
         {
             string json = await GetStringAsync(path, ct, retryOnTimeout);
+            return Decode<T>(json);
+        }
+
+        internal static T Decode<T>(string json)
+        {
             using StringReader sr = new(json);
             using JsonTextReader jr = new(sr);
-            return _serializer.Deserialize<T>(jr)!;
+            // The prompt, field and card requests can complete together. Each has its own reader and serializer.
+            return new JsonSerializer().Deserialize<T>(jr)!;
         }
 
         public Task<BotList> GetBotList(CancellationToken ct = default) =>
@@ -69,6 +74,9 @@ namespace OmegaBotWrapper
 
         public virtual Task<T> GetBotStateAs<T>(int botId, CancellationToken ct = default) =>
             GetAsync<T>($"/get-bot-state/{botId}", ct);
+
+        internal Task<string> ReadPromptJsonAsync(int botId, CancellationToken ct) =>
+            GetStringAsync($"/get-bot-state/{botId}", ct, retryOnTimeout: true);
 
         // These GET endpoints change duel state. Omega may have acted before its reply timed out.
         public async Task<bool> SetBotData(int botId, string deckName, string deckHashSafe, CancellationToken ct = default)

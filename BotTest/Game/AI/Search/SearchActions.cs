@@ -139,8 +139,11 @@ namespace BotTest.Game.AI.Search
             var keys = new List<string>();
             if (!chain.Forced)
                 keys.Add("pass");
+            // A card Omega doesn't name yet (id 0: the card just drawn, through the Draw Phase's windows) isn't a choice that can be
+            // weighed or rebuilt; a forced chain keeps it.
             for (int i = 0; i < cards.Length; i++)
-                keys.Add($"chain:{CardKey(cards[i])}:{(i < descs.Length ? descs[i] : 0)}");
+                if (cards[i].ID > 0 || chain.Forced)
+                    keys.Add($"chain:{CardKey(cards[i])}:{(i < descs.Length ? descs[i] : 0)}");
             return keys.Distinct().ToList();
         }
 

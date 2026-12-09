@@ -24,7 +24,7 @@ namespace BotTest.Game.AI.Brains
         ///  1. options the rules take away (each holds what it removes, so a search line that does it anyway pays the
         ///     rule's cost): KeepGorzLive, NoSetIntoBouncer;
         ///  2. the staples (TryStapleIdleAsync), unless the deck brain plays them itself;
-        ///  3. more options taken away: HoldSetsForBattle, HoldSetsForStorm, NoRedundantSets;
+        ///  3. more options taken away: SetsWaitForBattle, HoldSetsForStorm, NoRedundantSets;
         ///  4. battle positions: RepositionToDefence, RepositionToAttack;
         ///  5. SkipEmptyBattlePhase;
         ///  6. Chimeratech Fortress Dragon from our own Cyber Dragon before the turn ends (TryChimeratechSafetyAsync);

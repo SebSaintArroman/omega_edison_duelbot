@@ -67,6 +67,14 @@ namespace BotTest.Game.AI.Brains
             return pick.Attacker.DeclareAttack();
         }
 
+        // A monster of ours reported as battling but no longer in its zone is stale: then the attack is on us.
+        private async Task<bool> BattleWouldKillUsAsync(DynamicCard ours, DynamicCard theirs, bool weAttack)
+        {
+            bool there = ours.ID > 0 && (await GetBotMonsterCardsAsync()).Any(m => m.ID == ours.ID &&
+                m.CurrentCoordinates.Sequence == ours.CurrentCoordinates.Sequence);
+            return CardRules.BattleWouldKillUs(there ? ours : null, theirs, weAttack, await CurrentField.GetBotLifePoints());
+        }
+
         /// <summary>
         /// In battle, either turn: our battling monster would be destroyed (or the damage would kill us), so Shield Warrior from
         /// the graveyard (free) or Waboku saves it. Returns the chain index, or null.
@@ -80,6 +88,12 @@ namespace BotTest.Game.AI.Brains
                 return null;
             var ours = await CurrentField.GetBotBattlingMonster(isOwnSide: true);
             var theirs = await CurrentField.GetBotBattlingMonster(isOwnSide: false);
+            // Lethal battle damage first: it counts on a direct attack too, with no monster of ours in the battle.
+            if (waboku >= 0 && await BattleWouldKillUsAsync(ours, theirs, IsOwnTurn(context.Header)) && Rule(DeckRules.BattleProtection))
+            {
+                context.Bot.LogNote($"deck brain: Waboku: {CardNames.Get(theirs.ID)}'s battle damage would kill us");
+                return waboku;
+            }
             if (ours.ID <= 0 || theirs.ID <= 0)
                 return null;
             // The battling monster as reported can be stale: the battle is over and ours already gone (CSV M9: Waboku chained after
@@ -88,28 +102,9 @@ namespace BotTest.Game.AI.Brains
                                                            m.CurrentCoordinates.Sequence == ours.CurrentCoordinates.Sequence))
                 return null;
             bool weAttack = IsOwnTurn(context.Header);
-            // Whether ours is destroyed by this battle, and the damage to us.
-            bool dies;
-            int damage;
-            if (weAttack)
-            {
-                int theirPower = theirs.IsAttack() ? theirs.Attack : theirs.Defense;
-                dies = theirs.IsAttack() && theirs.Attack >= ours.Attack;
-                damage = Math.Max(0, theirPower - ours.Attack);
-            }
-            else
-            {
-                int ourPower = ours.IsAttack() ? ours.Attack : ours.Defense;
-                dies = ours.IsAttack() ? theirs.Attack >= ours.Attack : theirs.Attack > ours.Defense;
-                damage = ours.IsAttack() ? Math.Max(0, theirs.Attack - ours.Attack) : 0;
-            }
-            int lp = await CurrentField.GetBotLifePoints();
-            bool lethal = damage >= lp;
-            if (lethal && waboku >= 0 && Rule(DeckRules.BattleProtection))
-            {
-                context.Bot.LogNote($"deck brain: Waboku: {CardNames.Get(theirs.ID)}'s battle damage ({damage}) would kill us");
-                return waboku;
-            }
+            // Whether ours is destroyed by this battle.
+            bool dies = weAttack ? theirs.IsAttack() && theirs.Attack >= ours.Attack
+                : ours.IsAttack() ? theirs.Attack >= ours.Attack : theirs.Attack > ours.Defense;
             // Only monsters that gain from battling are protected (Gladiator Beasts); and not once Waboku already
             // covers this turn.
             if (!dies || BattleGain(ours) is not string gain || _wabokuTurn == context.Header.CurrentTurn)

@@ -68,14 +68,14 @@ namespace BotTest.Game.AI.Brains
         {
             if (code <= 0)
                 return default;
-            bool dependent = GraveDependent.GetOrAdd(code, c =>
+            bool dependent = GraveDependent.GetOrAdd(code, static c =>
             {
                 Seed(c);
                 return CardDatabase.TryGetCached(c, out var card) && MentionsGraveyard.IsMatch(card.CardText ?? "");
             });
             return dependent
-                ? _values.GetOrAdd((code, side), key => Compute(key.Code, _graves[key.Side]))
-                : Shared.GetOrAdd((code, TuningProfile.Current, StateTuning.Current), key => Compute(key.Code, Array.Empty<int>()));
+                ? _values.GetOrAdd((code, side), static (key, graves) => Compute(key.Code, graves[key.Side]), _graves)
+                : Shared.GetOrAdd((code, TuningProfile.Current, StateTuning.Current), static key => Compute(key.Code, Array.Empty<int>()));
         }
 
         // A card whose value depends on what's in a graveyard (revivers, "add from your graveyard", graveyard counts).

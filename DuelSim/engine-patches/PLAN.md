@@ -222,3 +222,15 @@ board and the options, not what is on the chain, so a wrong chain can still pass
    fewer copies of `DynamicCard` (`in` parameters, id lists). All 520 hashes and all output equal to the engine after item 7.
 10. Single further edits are now about 1% or less, below what one timing run can show.
 11. Speed work stopped here (user, 2026-12-03). Next: a live session, which also tests the .NET setting in BotTest and the tree counters with several threads.
+
+### Windows x64 engine build (2026-12-07)
+
+The effect containers keep their ordered entries and use a bit mask to skip lookups for effect codes that cannot be present.
+`Debug.AddCards` reads the common numeric input directly and uses stack storage for the usual small set of registered effects.
+
+The x64 DLL was built with the VS 2022 `ocgcoreshared` Release target and `-p:WholeProgramOptimization=true`.
+To rebuild with profile-guided optimisation, link an instrumented DLL with `/LTCG /GENPROFILE:PGD=<path>` and put it in an
+isolated DuelSim build with the MSVC profiling runtime. Run `search-bench` on several of `DuelSim/scenarios` with
+`--lines 180 --threads 1` to collect profiles from Main Phase, Battle Phase and chain prompts. Merge the collected profiles
+with `pgomgr /merge`, then link with `/LTCG /USEPROFILE:PGD=<path>`. Run `engine-selftest` and repeat fixed-line searches
+with `DUELSIM_RESEED=1` before copying the DLL into `vendor/ocgcore-x64`.

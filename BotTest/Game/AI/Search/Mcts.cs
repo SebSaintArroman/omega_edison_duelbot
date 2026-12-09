@@ -420,6 +420,8 @@ namespace BotTest.Game.AI.Search
         public long Iterations;
 
         public string Label { get; init; } = "";
+        /// <summary>Some line here had their War Chariot negate an effect of ours (for the log when they don't).</summary>
+        public volatile bool ExpectedChariot;
 
         // Per decision node: its scenario counts, kept across the searches that continue it (Mcts.Counts).
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MctsNode, ScenarioCounts> _scenarioCounts = new();
@@ -595,6 +597,11 @@ namespace BotTest.Game.AI.Search
         /// replays the turn as it really went (TurnReplay.Cursor) to the decision, the last checkpoint, which is the root (its key: RootKey).
         /// </summary>
         public TurnReplay? FromTurnStart { get; init; }
+
+        /// <summary>A board-build probe checks the replay and its options, then stops at the decision.</summary>
+        public bool ProbeRootOnly { get; init; }
+        private int _probeArrivals;
+        public int ProbeArrivals => Volatile.Read(ref _probeArrivals);
 
         /// <summary>The real turn before the line's start isn't played in the line: a search from the decision (no replay), or one whose board
         /// is built at a decision (TurnReplay.BuiltAtDecision: only the checkpoints after it are replayed). What the real turn did so far
@@ -1075,6 +1082,12 @@ namespace BotTest.Game.AI.Search
             using var stateScope = StateTuning.Use(State);
             SearchHost.Register(_view.AllKnownIds().Concat(Scenarios?.SelectMany(s => s.Cards.Values) ?? Array.Empty<int>()));
             var clock = Stopwatch.StartNew();
+            // An existing plan can be read before we decide whether to search again.
+            if (_settings.MaxIterations <= 0)
+            {
+                var snapshot = Outcome(TimeSpan.Zero, 0, 0, null);
+                return snapshot with { ReportElapsed = clock.Elapsed };
+            }
             int threads = Math.Max(1, _settings.Threads);
             var iterations = new int[threads];
             var failures = new int[threads];
@@ -1094,7 +1107,7 @@ namespace BotTest.Game.AI.Search
                 // A pooled engine duel keeps the card scripts it has loaded from one decision to the next (see WarmUp).
                 var engine = EnginePool.TryTake(out var pooled) ? pooled : new PuzzleEngine(SearchHost.Cards, SearchHost.Scripts, rng.Next());
                 using var giveBack = new PoolReturn(engine);
-                var brain = _brainFactory?.Invoke();
+                var brain = ProbeRootOnly ? null : _brainFactory?.Invoke();
                 while (clock.Elapsed < deadline && Interlocked.Read(ref done) < maxIterations && !lineCancellation.IsCancellationRequested)
                 {
                     string? failure = Iterate(rng, engine, brain, lineProgress, lineCancellation);
@@ -1206,11 +1219,15 @@ namespace BotTest.Game.AI.Search
             {
                 if (_lineStart != null)
                     return;
-                var here = host.Summary(0);
-                var hereTheirs = host.Summary(1);
-                var fresh = new TreeBaseline(here, hereTheirs, ReadCardPiles(host, 0), ReadCardPiles(host, 1),
-                    PressuringState.Applies(here, hereTheirs));
-                var baseline = Interlocked.CompareExchange(ref _tree.Baseline, fresh, null) ?? fresh;
+                var baseline = Volatile.Read(ref _tree.Baseline);
+                if (baseline == null)
+                {
+                    var here = host.Summary(0);
+                    var hereTheirs = host.Summary(1);
+                    var fresh = new TreeBaseline(here, hereTheirs, ReadCardPiles(host, 0), ReadCardPiles(host, 1),
+                        PressuringState.Applies(here, hereTheirs));
+                    baseline = Interlocked.CompareExchange(ref _tree.Baseline, fresh, null) ?? fresh;
+                }
                 var (ours, theirs, pressuring) = (baseline.Ours, baseline.Theirs, baseline.Pressuring);
                 var parts = _evaluator.PositionParts(ours, theirs);
                 double center = parts.Where(p => !p.Key.Contains(BoardEvaluator.SubPart)).Sum(p => p.Value);
@@ -1257,6 +1274,28 @@ namespace BotTest.Game.AI.Search
             Compare("Deck", start.DeckCodes, end.DeckCodes, Card, false);
             Compare("Banished", startPiles.Banished, endPiles.Banished, Card, false);
             Compare("Extra Deck", startPiles.ExtraDeck, endPiles.ExtraDeck, Card, false);
+        }
+
+        /// <summary>Each card move after the decision as a row "@moves :: step :: what" (BoardEvaluator.SubPart): step = how many shown
+        /// steps had been answered, one past them all for the line's own play past the tree.</summary>
+        private static void RecordMoves(Dictionary<string, double> parts,
+            List<(int Code, int Player, string From, string To, int ByPlayer, int By)> moves, List<int> stepMoves, int pastTree)
+        {
+            if (stepMoves.Count == 0)
+                return;
+            static string Name(int player, int code) => (player == 0 ? "our " : "their ") +
+                (code <= 0 || SearchView.IsStandIn(code) ? "unknown card" : OmegaBotWrapper.Logging.CardNames.Get(code));
+            int step = 0;
+            for (int i = stepMoves[0]; i < moves.Count; i++)
+            {
+                while (step < stepMoves.Count && stepMoves[step] <= i)
+                    step++;
+                var move = moves[i];
+                string by = move.By == 0 ? "" : $" (by {Name(move.ByPlayer, move.By)})";
+                string row = OmegaBotWrapper.Logging.ScoreBreakdown.Moves + $"{(pastTree >= 0 && i >= pastTree ? stepMoves.Count + 1 : step)}" +
+                             BoardEvaluator.SubPart + $"{Name(move.Player, move.Code)}: {move.From} -> {move.To}{by}";
+                parts[row] = parts.GetValueOrDefault(row) + 1;
+            }
         }
 
         /// <summary>The root's answers, most visited first, with the line below each.</summary>
@@ -1372,7 +1411,8 @@ namespace BotTest.Game.AI.Search
             Value(root);
             var branches = new List<(MctsNode Parent, KeyValuePair<string, MctsNode> Child, double Value, string Label)>();
 
-            ScoredContinuation Build(double score, MctsNode? split = null, KeyValuePair<string, MctsNode> alternative = default, string? divergence = null)
+            ScoredContinuation? Build(double score, MctsNode? split = null, KeyValuePair<string, MctsNode> alternative = default,
+                string? divergence = null, ScoredContinuation? primary = null)
             {
                 var steps = new List<LineStepStat> { new($"[{State}] {move.Label}", true, false, root.Visits, score, root.StdErr) };
                 var visited = new HashSet<MctsNode> { root };
@@ -1399,21 +1439,20 @@ namespace BotTest.Game.AI.Search
                 }
                 lock (node.Lock)
                 {
+                    double error = node.StdErr;
+                    if (primary != null && !(primary.Value - score <= 1.96 * Math.Sqrt(primary.StdErr * primary.StdErr + error * error)))
+                        return null; // This branch is outside the report's uncertainty margin.
                     var parts = node.ScoreParts?.ToDictionary(part => part.Key, part => part.Value / node.ScoredLines) ?? new();
-                    return new(score, node.StdErr, node.ScoredLines, (double)node.LostLines / Math.Max(1, node.ScoredLines + node.LostLines),
+                    return new(score, error, node.ScoredLines, (double)node.LostLines / Math.Max(1, node.ScoredLines + node.LostLines),
                         parts, steps, divergence, node.SharedPosition);
                 }
             }
 
-            var primary = Build(move.Mean);
+            var primary = Build(move.Mean)!;
             var result = new List<ScoredContinuation> { primary };
             foreach (var branch in branches.OrderByDescending(b => b.Value))
-            {
-                var alternative = Build(branch.Value, branch.Parent, branch.Child, branch.Label);
-                double uncertainty = 1.96 * Math.Sqrt(primary.StdErr * primary.StdErr + alternative.StdErr * alternative.StdErr);
-                if (primary.Value - alternative.Value <= uncertainty)
+                if (Build(branch.Value, branch.Parent, branch.Child, branch.Label, primary) is { } alternative)
                     result.Add(alternative);
-            }
             return result;
         }
 
@@ -1480,7 +1519,7 @@ namespace BotTest.Game.AI.Search
                 position.NormalSummonUsed = false;
             SearchTimings.Add(ref SearchTimings.Cards, position.Cards.Count);
             long dealt = Stopwatch.GetTimestamp();
-            var lua = position.ToLua(_view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags,
+            var lua = engine.PositionLua(position, _view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags,
                 FromTurnStart?.DeckBeforeGraveForReturn == true); // 0x02: attacks on the first turn
             SearchTimings.Add(ref SearchTimings.Deal, dealt - start);
             SearchTimings.Add(ref SearchTimings.GeneratePuzzle, Stopwatch.GetTimestamp() - dealt);
@@ -1545,6 +1584,10 @@ namespace BotTest.Game.AI.Search
             host.SetLifePoints(position.LifePoints[0], position.LifePoints[1]);
 
             var path = new List<PathStep>();
+            // The engine's card moves when each step of the tree was answered, and when the line's own play past the tree began (-1: not
+            // yet): a breakdown tells what happens in the steps it shows from what happens later.
+            var stepMoves = new List<int>();
+            int pastTreeMoves = -1, commandMoves = -1, commandSteps = 0;
             var node = _start;
             bool inTree = true, rootReached = false, autoBattle = _view.InBattlePhase, setWindowChosen = false;
             // The line's set plan (SearchActions.SetWindowKey): chosen once in the set window, its sets still to play (in a random order).
@@ -1631,15 +1674,20 @@ namespace BotTest.Game.AI.Search
             (SideSummary Ours, SideSummary Theirs, int Sets, bool TrapsOff)? threatAttack = null;
             double readAtAttack = 1; // the Mirror Force read as the last attack was declared
             double wipeStopped = 0, wipeChance = 0, singleStopped = 0;
+            bool summonedIntoTraps = false; // we summoned while their traps still worked (WinChance)
             void SettleThreatAttack()
             {
                 if (threatAttack is not { } before)
                     return;
                 threatAttack = null;
-                double gain = _evaluator.AttackGain(before.Ours, before.Theirs, host.Summary(0), host.Summary(1));
+                // The attacker was destroyed by this attack: they got it without the card, which they'd keep.
+                if (host.DestroyedAttacker != 0)
+                    return;
+                double gain =_evaluator.AttackGain(before.Ours, before.Theirs, host.Summary(0), host.Summary(1));
                 if (gain <= 0)
                     return;
-                var stops = _evaluator.AttackStopChances(before.Sets, before.TrapsOff, readAtAttack, MirrorForceFear, TorrentialFear, SingleRemovalFear);
+                var stops = _evaluator.AttackStopChances(before.Theirs, before.Sets, before.TrapsOff, summonedIntoTraps, readAtAttack,
+                    MirrorForceFear, TorrentialFear, SingleRemovalFear);
                 wipeStopped += stops.Wipe * gain;
                 wipeChance = Math.Max(wipeChance, stops.Wipe);
                 singleStopped = Math.Max(singleStopped, stops.Single * gain);
@@ -1652,8 +1700,11 @@ namespace BotTest.Game.AI.Search
                 var attacker = SearchActions.AttackerFor(battle, BitConverter.ToUInt16(packet, 2));
                 var (o, t) = (host.Summary(0), host.Summary(1));
                 int power = o.Monsters.Where(m => m.FaceUp && LineTally.Is(attacker.ID, new[] { m.Code })).Select(m => m.Attack).DefaultIfEmpty(attacker.Attack).Max();
-                if (attacker.ActionIndex != null && LineTally.IsBigPlay(attacker.ID, power, _evaluator.StrongMonsterAttack))
-                    threatAttack = (o, t, Math.Max(tally.FearedSets, BoardEvaluator.UnknownSetsIn(t)), BoardEvaluator.TrapsNegatedIn(o, t));
+                // A big threat's attack: their unknown sets could stop it. Any attack: a card we know that stops it will (user,
+                // 2026-12-08: the lines never fire it, so what the attack won is taken back).
+                bool big = LineTally.IsBigPlay(attacker.ID, power, _evaluator.StrongMonsterAttack);
+                if (attacker.ActionIndex != null && (big || _evaluator.KnownAttackStopper(t)))
+                    threatAttack = (o, t, big ? Math.Max(tally.FearedSets, BoardEvaluator.UnknownSetsIn(t)) : 0, BoardEvaluator.TrapsNegatedIn(o, t));
             }
             void NoteOurMainMove(Prompt p, byte[] packet, List<Option>? knownOptions = null)
             {
@@ -1685,15 +1736,15 @@ namespace BotTest.Game.AI.Search
             }
 
             // Overexposure along the line: Torrential at each of our summons, Mirror Force at each of our attacks
-            // (the worst point of each: they spring it then), Heavy Storm on our sets as the turn ends. Peaks start
-            // below any value: an exposure is negative when we threaten lethal and the trap they must spend costs
-            // them more than it takes (BoardEvaluator.Floor); a line that never met one counts 0 (Peak below).
-            double peakTorrential = double.NegativeInfinity, peakMirror = double.NegativeInfinity, heavyExposure = 0,
-                peakSpot = double.NegativeInfinity, peakIcarus = double.NegativeInfinity;
+            // (the worst point of each: they spring it then, with what baiting it was worth there), Heavy Storm on our
+            // sets as the turn ends. A cost is negative when we threaten lethal and the trap they must spend costs
+            // them more than it takes (BoardEvaluator.Floor); a line that never met one counts 0.
+            Exposure torrentialAt = default, mirrorAt = default, spotAt = default, icarusAt = default;
+            double heavyExposure = 0;
             // The same peaks without monsters of theirs we control (C1): used when those all went back (or died) by
             // the end of our turn, i.e. borrowed ones (Brain Control). One still ours as the turn ends (Goyo's)
             // counts.
-            double ownTorrential = double.NegativeInfinity, ownMirror = double.NegativeInfinity, ownSpot = double.NegativeInfinity, ownIcarus = double.NegativeInfinity;
+            Exposure ownTorrential = default, ownMirror = default, ownSpot = default, ownIcarus = default;
             bool sawForeign = false;
             SideSummary Own(SideSummary o)
             {
@@ -1707,7 +1758,6 @@ namespace BotTest.Game.AI.Search
             // destroys (Returner's Jinzo): a trap taking one of those costs us nothing.
             var exposed = new List<(char Kind, SideSummary Ours, SideSummary Owned, SideSummary Theirs, double Read)>();
             (int[] Monsters, int[] Hand)? beforeEndPhase = null;
-            bool summonedIntoTraps = false; // we summoned while their traps still worked (WinChance)
             // At our last Main / Battle Phase choice: End Phase effects may resolve before any End Phase prompt.
             void NoteBeforeEndPhase(Prompt p)
             {
@@ -1746,15 +1796,15 @@ namespace BotTest.Game.AI.Search
                 int missing = tally.FearedSets - BoardEvaluator.UnknownSetsIn(t);
                 return missing <= 0 ? t : t with { SpellCodes = t.SpellCodes.Concat(Enumerable.Repeat((SearchView.InertCard, false), missing)).ToList() };
             }
-            void NoteLesser(SideSummary o, SideSummary t)
+            void NoteLesser(SideSummary o, SideSummary t, bool attacking = false, SideSummary? owned = null)
             {
                 t = Feared(t);
-                exposed.Add(('L', o, Own(o), t, 1));
-                peakSpot = Math.Max(peakSpot, _evaluator.SpotExposure(o, t));
-                peakIcarus = Math.Max(peakIcarus, _evaluator.IcarusExposure(o, t));
-                var own = Own(o);
-                ownSpot = Math.Max(ownSpot, _evaluator.SpotExposure(own, t));
-                ownIcarus = Math.Max(ownIcarus, _evaluator.IcarusExposure(own, t));
+                var own = owned ?? Own(o);
+                exposed.Add((attacking ? 'A' : 'L', o, own, t, 1));
+                spotAt.Note(_evaluator.SpotExposure(o, t, out var bait, attacking: attacking), bait, attacking);
+                icarusAt.Note(_evaluator.IcarusExposure(o, t, out bait), bait, attacking);
+                ownSpot.Note(_evaluator.SpotExposure(own, t, out bait, attacking: attacking), bait, attacking);
+                ownIcarus.Note(_evaluator.IcarusExposure(own, t, out bait), bait, attacking);
             }
             int ourMonsters = -1, ourSpells = -1, drawsAtRoot = 0;
             int OurCards() => host.Summary(0).HandCodes.Count(code => code != SearchView.InertCard) +
@@ -1768,20 +1818,36 @@ namespace BotTest.Game.AI.Search
                 host.ActivatedInMainPhase(0, SearchTurn).Any(code => SearchHost.Is(code, LylaLightswornSorceress) || SearchHost.Is(code, LylaLightswornSorceressPreErrata)) ||
                 TurnNotReplayed && _view.LylaEffectUsed;
             List<int>? lastOwnCodes = null;
+            bool galeGone = false; // Blackwing - Gale the Whirlwind left our field in Main Phase 2 (a Synchro Summon's material)
             // Our activations in our turn: the line's (the engine's record), and before a direct rebuild the real turn's (the view's).
             IReadOnlyCollection<int> ActivatedInOurTurn() =>
                 host.ActivatedInTurn(0, SearchTurn).Concat(TurnNotReplayed ? _view.ActivatedThisTurn : Enumerable.Empty<int>()).ToHashSet();
             double mirrorRead = 1; // the line's own Mirror Force read (BoardEvaluator.MirrorReadResidual)
+            // The last attack's board as declared; its trap exposures are noted once the attack is over.
+            (SideSummary Ours, SideSummary Owned, SideSummary Theirs, double Read, int Declarations)? attackExposure = null;
+            void SettleAttackExposure()
+            {
+                if (attackExposure is not { } at)
+                    return;
+                attackExposure = null;
+                var (o, owned) = (at.Ours, at.Owned);
+                // An attacker the attack itself destroyed (a set Ryko, a stronger monster) isn't also lost to their traps:
+                // they wouldn't spend one on it.
+                if (host.AttackDeclarations > at.Declarations && host.DestroyedAttacker is var lost and not 0)
+                    (o, owned) = (Without(o, new() { lost }), Without(owned, new() { lost }));
+                exposed.Add(('M', o, owned, at.Theirs, at.Read));
+                mirrorAt.Note(_evaluator.MirrorExposure(o, at.Theirs, at.Read, out var bait), bait, true);
+                ownMirror.Note(_evaluator.MirrorExposure(owned, at.Theirs, at.Read, out bait), bait, true);
+                NoteLesser(o, at.Theirs, attacking: true, owned);
+            }
             void NoteMirror()
             {
                 if (!rootReached || host.Turn != SearchTurn)
                     return;
                 var (o, t) = (host.Summary(0), Feared(host.Summary(1)));
+                SettleAttackExposure();
                 readAtAttack = mirrorRead;
-                exposed.Add(('M', o, Own(o), t, mirrorRead));
-                peakMirror = Math.Max(peakMirror, _evaluator.MirrorExposure(o, t, mirrorRead));
-                ownMirror = Math.Max(ownMirror, _evaluator.MirrorExposure(Own(o), t, mirrorRead));
-                NoteLesser(o, t);
+                attackExposure = (o, Own(o), t, mirrorRead, host.AttackDeclarations);
                 // Their unknown sets stay down in the line (they're inert): an attack worth a Mirror Force for them lowers the chance for the
                 // line's later attacks, as the brain's read does between real attacks (StapleEvidence).
                 var attackers = o.Monsters.Where(m => m.FaceUp && m.AttackPosition).ToList();
@@ -1801,7 +1867,18 @@ namespace BotTest.Game.AI.Search
                     if ((MoveRules.RealPhase(host) == (int)DuelPhase.Main2 || _view.FirstTurnOfDuel && host.Phase == (int)DuelPhase.Main1) && lastOwnCodes != null)
                     {
                         var before = lastOwnCodes.ToList();
-                        main2Codes.AddRange(codesNow.Where(c => !before.Remove(c)));
+                        var arrived = codesNow.Where(c => !before.Remove(c)).ToList(); // before now holds what left the field
+                        // A Synchro Summoned with Blackwing - Gale the Whirlwind as material keeps our monsters safe from their turn: no Main Phase 2
+                        // penalty (user, 2026-12-09, comments 65 and 69).
+                        // The materials leave the field in an earlier step than the Synchro arrives: the flag lives across steps.
+                        galeGone |= before.Any(c => SearchHost.Is(c, BlackwingGaleTheWhirlwind));
+                        bool IsSynchro(int c) => SearchHost.Cards.Get(c) is { } r && (r.Type & 0x2000) != 0;
+                        var galeSynchros = galeGone ? arrived.Where(IsSynchro).ToList() : new List<int>();
+                        foreach (int c in galeSynchros)
+                            tally.NoteGaleSynchro(c);
+                        if (galeSynchros.Count > 0)
+                            galeGone = false;
+                        main2Codes.AddRange(arrived.Where(c => !galeSynchros.Remove(c)));
                     }
                     lastOwnCodes = codesNow;
                 }
@@ -1812,8 +1889,8 @@ namespace BotTest.Game.AI.Search
                     exposed.Add(('T', o, Own(o), t, 1));
                     if (host.Turn == SearchTurn && !BoardEvaluator.TrapsNegatedIn(o, t))
                         summonedIntoTraps = true;
-                    peakTorrential = Math.Max(peakTorrential, _evaluator.TorrentialExposure(o, t));
-                    ownTorrential = Math.Max(ownTorrential, _evaluator.TorrentialExposure(Own(o), t));
+                    torrentialAt.Note(_evaluator.TorrentialExposure(o, t, out var bait), bait, true);
+                    ownTorrential.Note(_evaluator.TorrentialExposure(Own(o), t, out bait), bait, true);
                     NoteLesser(o, t);
                 }
                 ourMonsters = now;
@@ -1855,6 +1932,11 @@ namespace BotTest.Game.AI.Search
                 {
                     heldPrompt = null;
                     prompts++;
+                    if (commandMoves >= 0 && pastTreeMoves < 0 && stepMoves.Count > 0 && stepMoves.Count == commandSteps)
+                        pastTreeMoves = commandMoves; // the last Main / Battle command was answered outside the tree
+                    (commandMoves, commandSteps) = prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd
+                        ? (host.CardMoves.Count, stepMoves.Count) : (-1, 0);
+                    host.TheirSetCardsStayDown = rootReached && _evaluator.PricesTheirSetCards;
                     if (trace != null && prompt.Player == 0)
                     {
                         var strategicState = State == TagRules.BotStrategicState.Desperate
@@ -1870,7 +1952,10 @@ namespace BotTest.Game.AI.Search
                             icarusCouldFire = true;
                     }
                     if (prompt.Player == 0 && prompt.Data is IdleCmdData or BattleCmdData || host.Turn != SearchTurn)
+                    {
                         SettleThreatAttack();
+                        SettleAttackExposure();
+                    }
                     if (_view.FirstTurnOfDuel && host.Turn == SearchTurn && host.TurnPlayer == 0 &&
                         prompt.Player == 0 && prompt.Data is IdleCmdData opening && !host.SearchNormalSummonOrSetUsed)
                     {
@@ -1947,6 +2032,13 @@ namespace BotTest.Game.AI.Search
                         {
                             Answer(host, prompt, replayed!);
                             continue;
+                        }
+                        if (ProbeRootOnly)
+                        {
+                            // The cursor already checked the board and moves,
+                            // including the root's extra and missing options used by ProbeAndAdjust.
+                            Interlocked.Increment(ref _probeArrivals);
+                            return null;
                         }
                         if (prompt.Data is BattleCmdData recordedBattle)
                             prompt.Data = RecordedBattleOptions(recordedBattle);
@@ -2191,9 +2283,11 @@ namespace BotTest.Game.AI.Search
                         Answer(host, prompt, icarus.Packet);
                         continue;
                     }
-                    if (rootReached && MctsPolicy.OpponentTactic(prompt, host, line) is { } tactic)
+                    if (rootReached && MctsPolicy.OpponentTactic(prompt, host, line, _evaluator) is { } tactic)
                     {
                         trace?.Add($"  opponent tactic: {tactic.Reason}");
+                        if (tactic.Reason == MctsPolicy.ChariotReason)
+                            _tree.ExpectedChariot = true;
                         Answer(host, prompt, tactic.Packet);
                         continue;
                     }
@@ -2368,6 +2462,7 @@ namespace BotTest.Game.AI.Search
                         var (child, key, isNew, loss) = chosenAnswer;
                         lastKey = key;
                         path.Add(new PathStep(child, loss, key));
+                        stepMoves.Add(host.CardMoves.Count);
                         depth++;
                         if (node == _start)
                         {
@@ -2415,6 +2510,7 @@ namespace BotTest.Game.AI.Search
                             var (planChild, planKey, planNew, planLoss) = Choose(child, plans, rng, prompt, line, host) ?? (new MctsNode(), plans[0].Key, true, 0);
                             lastKey = planKey;
                             path.Add(new PathStep(planChild, planLoss, planKey));
+                            stepMoves.Add(host.CardMoves.Count);
                             depth++;
                             var planCards = SearchActions.SetPlanCards(planKey);
                             foreach (var cardKey in planCards)
@@ -2592,6 +2688,7 @@ namespace BotTest.Game.AI.Search
                 if (blankHand + blankGrave > 0)
                     trace.Add($"  unscored placeholders: {blankHand} in hand, {blankGrave} in grave");
             }
+            SettleAttackExposure(); // a line that ended mid-attack
             // A line that ended within our turn (a win, or a horizon of 1): its board now is the one their backrow would hit.
             if (turnEnd == null && host.Turn == SearchTurn)
             {
@@ -2604,48 +2701,53 @@ namespace BotTest.Game.AI.Search
             }
             // Monsters of theirs we controlled during the turn, all gone back (or gone) as it ended: borrowed, not ours to lose (C1).
             if (sawForeign && turnEnd is { } ended && ended.Ours.Foreign == 0)
-                (peakTorrential, peakMirror, peakSpot, peakIcarus) = (ownTorrential, ownMirror, ownSpot, ownIcarus);
+                (torrentialAt, mirrorAt, spotAt, icarusAt) = (ownTorrential, ownMirror, ownSpot, ownIcarus);
             // Monsters our End Phase destroyed: the same peaks, without them.
             if (turnEnd is { } over && EndPhaseLosses(over.Ours) is { Count: > 0 } doomed)
             {
                 trace?.Add($"  (destroyed in our End Phase, not counted in the trap exposures: {string.Join(", ", doomed.Select(OmegaBotWrapper.Logging.CardNames.GetWithId))})");
                 bool owned = sawForeign && over.Ours.Foreign == 0;
-                peakTorrential = peakMirror = peakSpot = peakIcarus = double.NegativeInfinity;
+                torrentialAt = mirrorAt = spotAt = icarusAt = default;
                 foreach (var e in exposed)
                 {
                     // Traps are off by the board as it was (a doomed Jinzo still negates them).
                     var real = owned ? e.Owned : e.Ours;
                     var side = Without(real, doomed);
                     bool off = BoardEvaluator.TrapsNegatedIn(e.Ours, e.Theirs);
+                    BoardEvaluator.TrapBait bait = default;
                     if (e.Kind == 'T')
-                        peakTorrential = Math.Max(peakTorrential, off ? 0 : _evaluator.TorrentialExposure(side, e.Theirs));
+                        torrentialAt.Note(off ? 0 : _evaluator.TorrentialExposure(side, e.Theirs, out bait), bait, true);
                     else if (e.Kind == 'M')
-                        peakMirror = Math.Max(peakMirror, off ? 0 : _evaluator.MirrorExposure(side, e.Theirs, e.Read));
+                        mirrorAt.Note(off ? 0 : _evaluator.MirrorExposure(side, e.Theirs, e.Read, out bait), bait, true);
                     else
                     {
-                        peakSpot = Math.Max(peakSpot, _evaluator.SpotExposure(side, e.Theirs, off));
-                        peakIcarus = Math.Max(peakIcarus, off ? 0 : _evaluator.IcarusExposure(side, e.Theirs));
+                        spotAt.Note(_evaluator.SpotExposure(side, e.Theirs, out bait, off, e.Kind == 'A'), bait, e.Kind == 'A');
+                        bait = default;
+                        icarusAt.Note(off ? 0 : _evaluator.IcarusExposure(side, e.Theirs, out bait), bait, e.Kind == 'A');
                     }
                 }
             }
-            static double Peak(double p) => double.IsNegativeInfinity(p) ? 0 : p;
-            (peakTorrential, peakMirror, peakSpot, peakIcarus) = (Peak(peakTorrential), Peak(peakMirror), Peak(peakSpot), Peak(peakIcarus));
             // How much each exposure is feared in this strategic state (StateTuning; Desperate: none). The sitting
             // duck (their next attacker) stays.
-            (peakTorrential, peakMirror, heavyExposure, peakSpot, peakIcarus) = (peakTorrential * TorrentialFear, peakMirror * MirrorForceFear,
-                heavyExposure * HeavyStormFear, peakSpot * SingleRemovalFear, peakIcarus * IcarusFear);
+            var (peakTorrential, peakMirror, peakSpot, peakIcarus) = (torrentialAt.Cost * TorrentialFear, mirrorAt.Cost * MirrorForceFear,
+                spotAt.Cost * SingleRemovalFear, icarusAt.Cost * IcarusFear);
+            heavyExposure *= HeavyStormFear;
+            // What baiting those traps was worth, feared as much as they are; never more than one safe monster's whole credit.
+            (BoardEvaluator.TrapBait Bait, double Fear)[] baits =
+                { (torrentialAt.Bait, TorrentialFear), (mirrorAt.Bait, MirrorForceFear), (spotAt.Bait, SingleRemovalFear), (icarusAt.Bait, IcarusFear) };
+            double baited = Math.Min(baits.Sum(b => b.Bait.Priced * b.Fear), baits.Max(b => b.Bait.Whole * b.Fear));
             // A monster we took from them (Goyo Guardian, Brain Control) cost us nothing: no sitting duck for it,
             // as exposures are net of what they cost us.
             double sittingDuck = turnEnd is { } atEnd ? _evaluator.SittingDuckExposure(ownedAtTurnEnd ?? atEnd.Ours, atEnd.Theirs, lylaEffectUsed) : 0;
             SettleThreatAttack();
-            // A big threat's attack gains, less the share their set cards would stop: a wipe all of them, a single stopper one.
+            // Attack gains their set cards would stop: a card that stops every attack all of them, a single stopper one.
             double threatGainsStopped = ThreatGainFear * (wipeStopped + (1 - wipeChance) * singleStopped);
             if (threatGainsStopped > 0.05)
-                trace?.Add($"  (big threat's attack gains their set cards would stop: {threatGainsStopped:0.00})");
-            double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck;
-            if (Math.Abs(exposure) > 0.05)
+                trace?.Add($"  (attack gains their set cards would stop: {threatGainsStopped:0.00})");
+            double exposure = peakTorrential + peakMirror + heavyExposure + peakSpot + peakIcarus + sittingDuck - baited;
+            if (Math.Abs(exposure) > 0.05 || baited > 0.05)
                 trace?.Add($"  (overexposure: Torrential {peakTorrential:0.00}, Mirror Force {peakMirror:0.00}, Heavy Storm {heavyExposure:0.00}, " +
-                           $"single removal {peakSpot:0.00}, Icarus Attack {peakIcarus:0.00}, sitting duck {sittingDuck:0.00})");
+                           $"single removal {peakSpot:0.00}, Icarus Attack {peakIcarus:0.00}, sitting duck {sittingDuck:0.00}; traps baited -{baited:0.00})");
             var start = Volatile.Read(ref _lineStart)!;
             var endOurs = host.Summary(0);
             var endTheirs = host.Summary(1);
@@ -2682,6 +2784,9 @@ namespace BotTest.Game.AI.Search
             double advantage = ourAdvantage + theirAdvantage;
             // Their removal traps used up in the line: worth our best monster each could have hit and didn't (user, 2026-12-04).
             double trapDrain = _evaluator.TrapDrainValue(start.Theirs, endTheirs, endOurs, icarusCouldFire, trace);
+            // A trap the line really removed is credited there, not as baited too.
+            if (trapDrain > 0)
+                (exposure, baited) = (exposure + baited, 0);
             // Relative value (user, 2026-12-04): our own cards' gains and losses in this line count (scale - 1) more, the scale set by
             // how much we had at the decision. Damage, clocks, their side and the rules' costs are left as they are.
             double ourTotal = _evaluator.OurTotalValue(start.Ours, start.Theirs);
@@ -2736,16 +2841,18 @@ namespace BotTest.Game.AI.Search
                     RecordCardChanges(parts, BoardEvaluator.OurBoardDelta, BoardEvaluator.OurAdvantageDelta, start.Ours, endOurs, start.OurPiles, ReadCardPiles(host, 0));
                     RecordCardChanges(parts, BoardEvaluator.TheirBoardDelta, BoardEvaluator.TheirAdvantageDelta, start.Theirs, endTheirs, start.TheirPiles, ReadCardPiles(host, 1));
                 }
+                RecordMoves(parts, host.CardMoves, stepMoves, pastTreeMoves);
                 Add("Exposure to Torrential Tribute", -peakTorrential * risk);
                 Add("Exposure to Mirror Force", -peakMirror * risk);
                 Add("Exposure to Heavy Storm", -heavyExposure * risk);
                 Add("Exposure to single removal", -peakSpot * risk);
                 Add("Exposure to Icarus Attack", -peakIcarus * risk);
-                Add("Big threat's gains if their set cards stop it", -threatGainsStopped * risk);
+                Add("Attack gains their set cards would stop", -threatGainsStopped * risk);
                 Add("Sitting duck (attackable monsters)", -sittingDuck * risk);
                 Add("Next turn: our threats past their answers", nextTurn);
                 Add("Cards drawn", drawBonus);
                 Add("Their traps used up: our best monster each could have hit", trapDrain);
+                Add("Their traps baited: our best monster safe from them", baited * risk);
                 Add("Relative value: our cards' gains and losses rescaled", relativeValue);
             }
             // A direct rebuild made after the Normal Summon may lack its earlier prompt. A useful monster
@@ -2894,7 +3001,17 @@ namespace BotTest.Game.AI.Search
                             (focused, focusOption) = (child, option);
                     best = focusOption;
                 }
-                // Our brain's own answer gets its LineValueVisits first, so a move with many follow-up choices
+                // Below the root, each of our main / battle moves first gets the ThinLines it needs to count (RankedAnswers), the
+                // brain's own before the others: a decision few lines reach was otherwise judged on the brain's pick alone.
+                if (best == null && ourMain && node != _start &&
+                    !(node.PriorKey != null && node.Children.TryGetValue(node.PriorKey, out var own) && own.Visits < ThinLines))
+                {
+                    int fewest = ThinLines;
+                    foreach (var option in options)
+                        if (node.Children.TryGetValue(option.Key, out var child) && child.Visits < fewest)
+                            (best, fewest) = (option, child.Visits);
+                }
+                // Our brain's own answer gets its LineValueVisits next, so a move with many follow-up choices
                 // (Armageddon Knight's send) is read through a good follow-up instead of the average of every pick
                 // tried.
                 if (best == null && player == 0 && node.PriorKey != null &&
@@ -3572,7 +3689,7 @@ namespace BotTest.Game.AI.Search
             {
                 var rng = new Random(seed * 31 + i);
                 var position = _view.Determinize(rng);
-                var host = engine.Load(position.ToLua(_view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags), out _);
+                var host = engine.Load(engine.PositionLua(position, _view.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags), out _);
                 if (host == null)
                     continue;
                 host.MidTurn = position.BuildMidTurnStart();
@@ -3718,6 +3835,26 @@ namespace BotTest.Game.AI.Search
         /// they forbid and mark what they force. Generic: no card is named here.
         /// </summary>
         /// <param name="ourTurn">Our own decision in our turn: drop field effects we already used this turn, and moves the deck bans.</param>
+        // The worst point of a line for one of their traps: its cost there (BoardEvaluator's exposures), and what baiting it was
+        // worth. Only a moment that could draw the trap out (a summon for Torrential, an attack for the rest) can bait, and not
+        // when something worth more to them was in front of it at another point of the line.
+        private struct Exposure
+        {
+            private bool _met, _drawn;
+            private double _drawnCost;
+            private BoardEvaluator.TrapBait _bait;
+            public double Cost;
+            public readonly BoardEvaluator.TrapBait Bait => _drawn && _drawnCost >= Cost - 0.01 ? _bait : default;
+
+            public void Note(double cost, BoardEvaluator.TrapBait bait, bool draws)
+            {
+                if (!_met || cost > Cost)
+                    (_met, Cost) = (true, cost);
+                if (draws && (!_drawn || cost > _drawnCost || cost == _drawnCost && bait.Priced < _bait.Priced))
+                    (_drawn, _drawnCost, _bait) = (true, cost, bait);
+            }
+        }
+
         private List<Option>? OptionsFor(Prompt prompt, bool ourTurn, Random rng, DuelHost? host = null, bool setWindowChosen = false, bool positionWindowChosen = false,
             SearchBrain? brain = null, bool setPlanDone = false)
         {

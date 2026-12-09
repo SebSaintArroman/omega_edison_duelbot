@@ -57,8 +57,6 @@ namespace BotTest.Game.AI.Brains
             // Anything we set waits for Main Phase 2 when we attack this turn.
             bool battleAhead = (state.SpellSetableCards ?? Array.Empty<DynamicCard>()).Any(card => card.ID > 0 && IsSetCandidate(card)) &&
                                await SetsWaitForMainPhase2Async(context);
-            if (battleAhead && !Rule(DeckRules.HoldSetsForBattle))
-                battleAhead = false;
             DynamicCard trap = default;
             // Solemn Judgment and Gorz in hand with our field empty: Solemn waits in hand (set, it switches Gorz off and
             // would be used up before Gorz could come); it's set once Gorz is out.
@@ -107,9 +105,6 @@ namespace BotTest.Game.AI.Brains
                 : default;
             if (heldForMain2.ID > 0)
                 StapleNote(context, $"hold {CardNames.Get(heldForMain2.ID)} until Main Phase 2 (set after attacking: a flipped Ryko could destroy it)");
-            if (battleAhead)
-                foreach (var card in (state.SpellSetableCards ?? Array.Empty<DynamicCard>()).Where(card => card.ID > 0 && IsSetCandidate(card)))
-                    Hold(card.ID, MainAction.SetSpell, DeckRules.HoldSetsForBattle);
             bool gorzLive = await KeepGorzLiveAsync(context, enemyMonsters);
             if (trap.ID > 0 && gorzLive && Rule(DeckRules.KeepGorzLive))
             {

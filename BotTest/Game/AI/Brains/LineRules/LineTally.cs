@@ -287,6 +287,12 @@ namespace BotTest.Game.AI.Brains
         private readonly bool _noBattlePossible;
         private bool _normalSummonOrSetAvailable, _usedNormalSummonOrSet;
         private readonly List<int> _idleSummons;
+        private int _swapFodderOpen; // Swap Frog special summoned from the hand and not yet used as tribute
+        private static readonly int[] FrogMonarchs = { CardId.CaiusTheShadowMonarch, CardId.RaizaTheStormMonarch, CardId.ThestalosTheFirestormMonarch,
+            CardId.DesFrog, CardId.GranmargTheRockMonarch, CardId.MobiusTheFrostMonarch, CardId.ZaborgTheThunderMonarch };
+        private readonly List<int> _galeSynchros = new();
+        /// <summary>A Synchro (by card) Summoned this line with Blackwing - Gale the Whirlwind as material: it isn't left idle.</summary>
+        public void NoteGaleSynchro(int code) => _galeSynchros.Add(Canonical(code));
 
         public LineTally(TurnRecord record, bool battleAlreadyEntered, bool noBattlePossible)
         {
@@ -447,9 +453,16 @@ namespace BotTest.Game.AI.Brains
                     break;
                 case MainAction.Summon or MainAction.SpSummon when code > 0:
                     _idleSummons.Add(code);
+                    // Swap Frog's own special summon waits for its use: a Monarch's tribute summon, or Substitoad's effect (below).
+                    if (action == MainAction.SpSummon && Canonical(code) == CardId.SwapFrog)
+                        _swapFodderOpen++;
+                    else if (action == MainAction.Summon && _swapFodderOpen > 0 && Is(code, FrogMonarchs))
+                        _swapFodderOpen--;
                     break;
                 case MainAction.Activate:
                     _idleSummons.Remove(code);
+                    if (_swapFodderOpen > 0 && Canonical(code) == CardId.Substitoad)
+                        _swapFodderOpen--;
                     if (Is(code, Allure) && DarkInHand?.Invoke() == true)
                     {
                         cost += Charge("Allure of Darkness with a DARK to banish", -LineRules.AllureBonus);
@@ -471,8 +484,6 @@ namespace BotTest.Game.AI.Brains
                     _battle = true;
                     _battleInLine = true;
                     _fusion = false;
-                    // (Sets in Main Phase 1 aren't charged here any more: the brain's hold-sets-for-battle holds
-                    // charge them, one rule for one circumstance)
                     if (_lyla)
                     {
                         // Traps negated (Jinzo, Royal Decree): no trap for her to clear the way past.
@@ -568,6 +579,11 @@ namespace BotTest.Game.AI.Brains
                 return 0;
             _turnOver = true;
             double cost = 0;
+            if (_swapFodderOpen > 0)
+            {
+                cost += Charge("Swap Frog special summoned for nothing", LineRules.SwapFodderUnusedCost * _swapFodderOpen);
+                note?.Invoke($"  (Swap Frog special summoned from the hand and tributed for neither a Monarch nor Substitoad: -{LineRules.SwapFodderUnusedCost * _swapFodderOpen:0.##})");
+            }
             if (_battleInLine && !declaredAttack)
             {
                 cost += Charge("Battle Phase with no attack", LineRules.EmptyBattleCost);
@@ -610,6 +626,8 @@ namespace BotTest.Game.AI.Brains
                 {
                     if (!onField.Remove(code))
                         continue;
+                    if (_galeSynchros.Remove(code))
+                        continue; // a Synchro Summoned with Gale as material: no idle charge (user, 2026-12-09, comments 65 and 69)
                     if (code == protectedGladiator)
                         protectedGladiator = 0;
                     else

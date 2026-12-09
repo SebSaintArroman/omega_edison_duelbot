@@ -12,6 +12,9 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
+        [Tunable("Scenarios: 1 deals guesses at their set cards into the lines as real cards that get used. 0 (user, 2026-12-08): their set cards never activate in the lines; each stopper's chance is priced into the score, 100% for a card seen or hunched.", Group = TableGroups.Search)]
+        public int UseSetScenarios { get; set; } = 0;
+
         [Tunable("Scenarios: a stopping card gets its own scenario for a set card of theirs from this chance; rarer stoppers are dealt as the likeliest of them.", Group = TableGroups.Search)]
         public double ScenarioCardChance { get; set; } = 0.05;
 
@@ -27,7 +30,7 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         internal List<SetScenario>? BuildSetScenarios(SearchView view)
         {
-            if (!OpponentDeckPredictor.HasListData)
+            if (UseSetScenarios == 0 || !OpponentDeckPredictor.HasListData)
                 return null;
             var zones = view.EnemySpells.Where(c => c.Code <= 0).Select(c => c.Sequence).Distinct().ToList();
             if (zones.Count == 0)

@@ -14,12 +14,15 @@ namespace DuelSim.Match;
 internal static class ReplayCheck
 {
     private static bool s_trace;
+    private static bool s_linesGiven;
+    private static MctsTree? s_turnTree; // --with-turn: one tree through the turn's saved decisions, as live
     private static bool s_behind;
     private static int s_traceCount = 3;
     private static string? s_traceRoot; // --trace-root KEY: the play-by-play of lines whose first choice is this root key
     // Built at the decision (the modified engine; --turn-start: the old replay from the turn's start), how many starts to try, and the
     // lines each start is probed with.
     private static bool s_midTurn;
+    private static bool s_fullProbe;
     private static int s_focus; // --focus N: every root answer gets N lines before the search shares out the rest
     private static bool s_timings; // --timings: where a line's time goes
     private static int s_verify; // --verify N: lines on fresh deals per root answer
@@ -29,7 +32,7 @@ internal static class ReplayCheck
     {
         if (args.Length < 2)
         {
-            write("Usage: DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose] [--stale-every N] [--turn-start] [--max-back N] [--probe N]");
+            write("Usage: DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose] [--stale-every N] [--turn-start] [--max-back N] [--probe N] [--full-probe]");
             return 1;
         }
         if (!SearchHost.Available)
@@ -43,6 +46,7 @@ internal static class ReplayCheck
         s_traceCount = int.Parse(Option(args, "--trace-count", "3"));
         s_traceRoot = Option(args, "--trace-root", "") is { Length: > 0 } rootArg ? rootArg : null;
         s_midTurn = !args.Contains("--turn-start") && OcgDuel.SupportsMidTurn;
+        s_fullProbe = args.Contains("--full-probe");
         s_maxBack = int.Parse(Option(args, "--max-back", "8"));
         s_focus = int.Parse(Option(args, "--focus", "0"));
         if (args.Contains("--no-saved"))
@@ -54,6 +58,8 @@ internal static class ReplayCheck
         write(s_midTurn ? "boards built at the decision (modified engine)" : "boards built at the turn's start" +
               (OcgDuel.SupportsMidTurn ? " (--turn-start)" : " (the loaded ocgcore.dll has no mid-turn start)"));
         int lines = int.Parse(Option(args, "--lines", "200"));
+        s_linesGiven = args.Contains("--lines"); // else a saved decision gets the lines it got live
+        bool withTurn = args.Contains("--with-turn");
         int ms = int.Parse(Option(args, "--ms", "0"));
         int seed = int.Parse(Option(args, "--seed", "1"));
         bool verbose = args.Contains("--verbose") || !Directory.Exists(target);
@@ -62,6 +68,16 @@ internal static class ReplayCheck
         var files = Directory.Exists(target)
             ? Directory.GetFiles(target, "*.json").OrderBy(f => f, StringComparer.Ordinal).ToList()
             : new List<string> { target };
+        if (withTurn && !Directory.Exists(target))
+        {
+            var last = ReplayDump.Load(target);
+            s_turnTree = new MctsTree { Label = "replay-check" };
+            foreach (var (file, earlier) in Directory.GetFiles(Path.GetDirectoryName(Path.GetFullPath(target))!, "*.json")
+                         .Select(f => (f, ReplayDump.Load(f)))
+                         .Where(e => e.Item2.Log == last.Log && e.Item2.Turn == last.Turn && e.Item2.Decision < last.Decision && e.Item2.Capture != null)
+                         .OrderBy(e => e.Item2.Decision))
+                CheckOne(file, lines, ms, seed, false, _ => { });
+        }
         int clean = 0;
         foreach (string file in files)
         {
@@ -138,13 +154,17 @@ internal static class ReplayCheck
         string build = replay?.DescribeStart() ?? "mid-chain replan";
         if (replay != null && s_midTurn)
         {
+            long probeStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            int ProbeArrivals(Mcts probe, SearchOutcome outcome) => s_fullProbe
+                ? Math.Max(0, outcome.Iterations - probe.ReplayMisses) : probe.ProbeArrivals;
             var turn = ReplayDump.Checkpoints(dump);
             var (chosen, tried, candidateCount) = TurnReplay.FindStart(turn, dump.Start.ToView(), dump.Ours, dump.Turn, dump.Options, dump.BlankNextDraw, s_maxBack, atDecision =>
             {
-                var (probe, probeOutcome) = Search(atDecision, null, s_probeLines);
+                var (probe, probeOutcome) = Search(atDecision, null, s_probeLines, probing: true);
                 string why = probe.AllReplayMisses.GroupBy(m => m).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault()
                              ?? probeOutcome.FirstFailure ?? "no line";
-                return new TurnReplay.ProbeResult(Math.Max(0, probeOutcome.Iterations - probe.ReplayMisses), $"0/{probeOutcome.Iterations}: {why}",
+                int arrivals = ProbeArrivals(probe, probeOutcome);
+                return new TurnReplay.ProbeResult(arrivals, $"{arrivals}/{probeOutcome.Iterations}: {why}",
                     probe.RootExtras.Keys.ToList(), probe.RootLacks.Keys.ToList());
             });
             bool fellBack = false;
@@ -152,13 +172,15 @@ internal static class ReplayCheck
             {
                 // The last resort: the old replay from the turn's start (the event or chain that opened the root's window came before
                 // any checkpoint of ours this turn).
-                var (old, oldOutcome) = Search(replay, null, s_probeLines);
-                if (oldOutcome.Iterations - old.ReplayMisses > 0)
+                var (old, oldOutcome) = Search(replay, null, s_probeLines, probing: true);
+                if (ProbeArrivals(old, oldOutcome) > 0)
                 {
                     chosen = replay;
                     fellBack = true;
                 }
             }
+            if (s_timings)
+                write($"  start probes: {System.Diagnostics.Stopwatch.GetElapsedTime(probeStart).TotalMilliseconds:0.0} ms");
             if (chosen == null)
             {
                 write($"{(verbose ? "  " : head + ": ")}search at {rootState}: NO START reached the decision ({candidateCount} start(s) tried" +
@@ -173,7 +195,14 @@ internal static class ReplayCheck
         }
         if (verbose || s_midTurn)
             write($"{(verbose ? "  " : head + ": ")}{build}");
-        var (search, outcome) = Search(replay, midChain, lines);
+        var (search, outcome) = Search(replay, midChain, dump.Capture is { } sized && !s_linesGiven ? Math.Max(sized.Lines, sized.Live.Sum(a => a.Lines)) : lines);
+        if (dump.Capture is { } live && verbose)
+        {
+            write($"    live ({live.Origin}, {live.Lines} lines in its last run):");
+            foreach (var answer in live.Live.OrderByDescending(a => a.Score))
+                write($"      {answer.Label,-50} {answer.Score:0.00} +/-{answer.StdErr:0.00} ({answer.Lines} lines)");
+            write("    searched again:");
+        }
         if (s_timings)
             write(SearchTimings.Report());
         long stale = SearchTimings.StaleBoards;
@@ -231,27 +260,34 @@ internal static class ReplayCheck
             write($"    STALE BOARD in {stale} check(s) (first: {SearchTimings.FirstStaleBoard})");
         return search.ReplayMisses == 0 && stale == 0;
 
-        (Mcts Search, SearchOutcome Outcome) Search(TurnReplay? rp, (SearchView View, ReplayScript Script)? mc, int iterations)
+        (Mcts Search, SearchOutcome Outcome) Search(TurnReplay? rp, (SearchView View, ReplayScript Script)? mc, int iterations, bool probing = false)
         {
             var view = rp?.Start ?? mc!.Value.View;
-            var evaluator = new BoardEvaluator(new CardValues(view.OwnGrave, view.EnemyGrave), deckBrain == null ? null : deckBrain.SearchCardBonus,
+            var saved = dump.Capture;
+            if (saved != null)
+                view.Record = saved.TurnRecordOrEmpty();
+            var evaluator = saved != null && deckBrain != null ? deckBrain.CapturedEvaluator(view, saved) : new BoardEvaluator(new CardValues(view.OwnGrave, view.EnemyGrave), deckBrain == null ? null : deckBrain.SearchCardBonus,
                 Math.Max(0, view.EnemyHandCount - view.EnemyKnownHand.Count) + view.EnemySpells.Count(c => c.Code <= 0), 0.5)
             {
                 OwnDeck = view.OwnDeck, OwnHand = view.OwnHand, OwnGrave = view.OwnGrave, OwnBanished = view.OwnBanished,
                 OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList(),
                 TheirStartLp = view.LifePoints[1], OurStartLp = view.LifePoints[0],
                 LockHosts = view.History.Where(h => h is { Material: true, Player: 1 }).Select(h => h.HostCode).ToHashSet(),
+                PricesTheirSetCards = true, // as live
+                SeenSets = view.EnemySpells.Where(c => c.Code > 0 && (c.Position & 0xA) != 0).Select(c => c.Code).ToList(),
             };
-            bool probing = iterations != lines;
             var settings = new SearchSettings(BudgetMs: ms > 0 && !probing ? ms : 0, Threads: 1, MaxIterations: ms > 0 && !probing ? int.MaxValue : iterations,
-                Horizon: 1, TraceLines: s_traceRoot != null && !probing ? s_traceCount : s_trace && !probing ? 1 : 0, TraceRoot: s_traceRoot,
+                Horizon: saved != null ? DeckBotBrain.DefaultSearchHorizon : 1, TraceLines: s_traceRoot != null && !probing ? s_traceCount : s_trace && !probing ? 1 : 0, TraceRoot: s_traceRoot,
                 FocusRoots: s_focus > 0 && !probing ? dump.Options : null, FocusLines: s_focus);
-            var tree = new MctsTree { Label = "replay-check" };
+            var tree = !probing && s_turnTree != null ? s_turnTree : new MctsTree { Label = "replay-check" };
             // The brain's own answer isn't in a dump (only a mid-chain replan's plan is): none, so the lines split by score alone. (The
             // first option stood in for it: as the prior it took the first LineValueVisits lines, 29 of 30, so "don't chain" looked favoured.)
-            string? brainKey = dump.MidChain?.BrainKey is { Length: > 0 } planned ? planned : null;
+            string? brainKey = saved?.BrainKey ?? (dump.MidChain?.BrainKey is { Length: > 0 } planned ? planned : null);
+            var holds = saved?.Holds.ToDictionary(h => h.Key, h => (h.Cost, h.Rule));
+            // --with-turn: the turn's earlier saved decisions have grown the tree this one continues.
+            var root = tree.Find(dump.RootKey ?? "") ?? tree.Root;
             var search = rp != null
-                ? new Mcts(view, tree, tree.Root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, brains)
+                ? new Mcts(view, tree, root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, brains, holds)
                 {
                     MayChoose = deckBrain == null ? null : deckBrain.PlanMayChoose,
                     Suggestions = deckBrain == null ? null : deckBrain.PlanSuggestions,
@@ -260,6 +296,7 @@ internal static class ReplayCheck
                     RootKey = dump.RootKey != null && rp.Checkpoints.LastOrDefault() is { } checkpoint && checkpoint.State == rootState
                         ? DecisionKey.Of(rootState, checkpoint.View, dump.Options) : dump.RootKey,
                     LiveRootKeys = dump.Options,
+                    ProbeRootOnly = probing && !s_fullProbe,
                     CollectReplayMisses = true,
                 }
                 : new Mcts(view, tree, tree.Root, rootState, brainKey, dump.MidChain!.Activated.ToArray(), settings, evaluator, brains)

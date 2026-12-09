@@ -166,10 +166,18 @@ namespace BotTest.Game.AI.Brains
             // alone.
             var values = new CardValues(view.OwnGrave, view.EnemyGrave);
             // Threat-tagged monsters (Machina Fortress, Archlord Kristya) count at any level: they're special summoned.
-            static bool TaggedThreat(int id) => CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.Threat);
-            bool EffectThreat(int id) =>
-                BoardAssessment.KnownAttackerBouncers.ContainsKey(id) ||
-                SearchHost.Cards.Get(id) is { } c && values.Get(id, 1).Field + BoardEvaluator.AtkValue(c.Attack) >= StrongEffectScore;
+            static bool TaggedThreat(int id) => CardRuleRegistry.HasUnconditionalTag(id, TagRules.Tag.Threat);
+            var threatByCard = new Dictionary<int, bool>();
+            bool EffectThreat(int id)
+            {
+                if (!threatByCard.TryGetValue(id, out bool threat))
+                {
+                    threat = BoardAssessment.KnownAttackerBouncers.ContainsKey(id) ||
+                        SearchHost.Cards.Get(id) is { } c && values.Get(id, 1).Field + BoardEvaluator.AtkValue(c.Attack) >= StrongEffectScore;
+                    threatByCard.Add(id, threat);
+                }
+                return threat;
+            }
             double[]? threatOdds;
             lock (OpponentDeck)
                 threatOdds = OpponentDeck.ThreatChances(BoardEvaluator.AttackerThresholds, unknownForAttack, AttackerStats, EffectThreat, TaggedThreat);
@@ -200,7 +208,7 @@ namespace BotTest.Game.AI.Brains
                     System.Text.RegularExpressions.Regex.Match(text, @"gains? (\d+) ATK", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } gain)
                     knownBoost = Math.Max(knownBoost, int.Parse(gain.Groups[1].Value));
             bool honestKnown = knownHand.Any(k => k == Honest || SearchHost.CanonicalId(k) == Honest);
-            return new(values, SearchCardBonus, unknownHand, explosiveness)
+            return new(values, SearchCardBonus, view, SearchGraveSetup, unknownHand, explosiveness)
             {
                 AttackerOdds = attackerOdds,
                 TributeAttackerOdds = tributeOdds,
@@ -209,8 +217,6 @@ namespace BotTest.Game.AI.Brains
                 KnownTributeAttack = KnownHandAttack(knownHand, 6),
                 ThreatOdds = threatOdds,
                 OwnLargestNormalAttack = OwnLargestNormalAttack(_trackedBot),
-                OwnDeck = view.OwnDeck, OwnHand = view.OwnHand, OwnGrave = view.OwnGrave, OwnBanished = view.OwnBanished, OwnMonsters = view.OwnMonsters.Select(c => c.Code).Where(c => c > 0).ToList(),
-                GraveSetup = SearchGraveSetup,
                 RewardGladiatorBattles = RewardGladiatorBattles,
                 BackrowDoomRule = SearchBackrowDoomRule,
                 MstOwnFutureFusion = SearchMstOwnFutureFusion,
@@ -221,11 +227,14 @@ namespace BotTest.Game.AI.Brains
                 TheirHonestKnown = honestKnown,
                 LockHosts = _lockHosts,
                 UnknownSets = view.EnemySpells.Count(c => c.Code <= 0),
+                PricesTheirSetCards = UseSetScenarios == 0,
+                SeenSets = view.EnemySpells.Where(c => c.Code > 0 && (c.Position & 0xA) != 0).Select(c => c.Code).ToList(),
                 MirrorForceChance = scenarios ? 0 : _unknownMirror,
                 MirrorReadResidual = EvidenceResidual,
                 TorrentialChance = scenarios ? 0 : _unknownTorrential,
                 OtherStopChance = scenarios ? 0 : _otherStopChance,
                 QuickPlayStopChance = scenarios ? 0 : _quickStopChance,
+                DisruptionStopChance = scenarios ? 0 : _disruptionChance,
                 HonestChance = lightOut ? InHand(Honest) : 0,
                 KalutChance = blackwingOut ? InHand(BlackwingKalutTheMoonShadow) : 0,
                 GorzChance = Math.Max(InHand(GorzTheEmissaryOfDarkness), BrainGorzChance(view)),
@@ -252,6 +261,14 @@ namespace BotTest.Game.AI.Brains
                 StrongMonsterAttack = StrongMonsterAttack,
                 DominantAtStart = (DominantCode(view.OwnMonsters, view.EnemyMonsters), DominantCode(view.EnemyMonsters, view.OwnMonsters)),
             };
+        }
+
+        /// <summary>A saved decision's scorer, for DuelSim replay-check: built as live, then given the live one's data.</summary>
+        internal BoardEvaluator CapturedEvaluator(SearchView view, DecisionCapture capture)
+        {
+            var evaluator = MakeEvaluator(view);
+            capture.ApplyTo(evaluator);
+            return evaluator;
         }
 
         /// <summary>A card's ATK and level from the card database (for their likely attackers), or null if unknown.</summary>
@@ -286,6 +303,8 @@ namespace BotTest.Game.AI.Brains
         private double _heavyChance;
         // Their unknown set cards' chance of Icarus Attack (Blackwing lists only: no list data, no Icarus), for the exposure.
         private double _unknownIcarus;
+        // The part of _otherStopChance that only disrupts (OpponentDeckPredictor.IsDisruption).
+        private double _disruptionChance;
 
         /// <summary>Reads their unknown backrow's stopper odds for the MCTS's scoring (call before building an evaluator).</summary>
         private async Task RefreshStopOddsAsync()
@@ -294,6 +313,7 @@ namespace BotTest.Game.AI.Brains
             catch { /* the last value stands */ }
             try { _heavyChance = await OpponentHeavyStormChanceAsync(); }
             catch { _heavyChance = 0; }
+            _disruptionChance = 0;
             var unknown = (await GetEnemySpellCardsAsync())
                 .Where(card => !card.IsFaceup() && OpponentDeck.SetIdentity(false, card.CurrentCoordinates.Sequence) == null)
                 .Select(card => (int)card.CurrentCoordinates.Sequence).ToList();
@@ -317,6 +337,7 @@ namespace BotTest.Game.AI.Brains
             double any = Any(zone => OpponentDeck.StopChance(zone) ?? (TrapsNegated ? SetCardStopsPushChance * QuickPlayShareOfStoppers : SetCardStopsPushChance));
             _unknownIcarus = Any(zone => OpponentDeck.SetZoneChance(zone, IcarusAttack) ?? 0);
             _otherStopChance = Math.Max(0, any - _unknownMirror - _unknownTorrential - _unknownIcarus);
+            _disruptionChance = Math.Min(_otherStopChance, Any(zone => OpponentDeck.DisruptionChance(zone) ?? 0));
             // Stoppers that still work while traps are negated (the win's risk under a Jinzo still up when it lands).
             _quickStopChance = Any(zone => OpponentDeck.QuickPlayStopChance(zone) ?? SetCardStopsPushChance * QuickPlayShareOfStoppers);
         }

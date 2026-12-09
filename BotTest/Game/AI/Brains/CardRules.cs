@@ -220,7 +220,7 @@ namespace BotTest.Game.AI.Brains
 
             // Waboku
             new(new[] { CardId.Waboku }, TagRules.Tag.ProtectsMonsters | TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => context.IsDoomed || context.InDamageStep && context.GladiatorWouldBeDestroyed
+                TagsToDisableWhen: context => context.IsDoomed || context.InAttackDeclaration && (context.GladiatorWouldBeDestroyed || context.BattleWouldKillUs)
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 

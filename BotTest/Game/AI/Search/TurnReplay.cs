@@ -754,7 +754,7 @@ namespace BotTest.Game.AI.Search
             string? undone = null;
             if (undoAttack != AttackUndo.None && (undone = UndoAttack(board, turnStart, undoAttack)) == null)
                 throw new InvalidOperationException("no attack in progress to undo");
-            if (undoSummon > 0 && (undone = UndoSummon(board, undoSummon)) == null)
+            if (undoSummon > 0 && (undone = UndoSummon(board, undoSummon, turnStart)) == null)
                 throw new InvalidOperationException("no summon to undo");
             var root = turn[^1].View;
             // An attack under way on this board (declared before it, not at a battle command): replayed, so its attacker may attack again.
@@ -875,7 +875,7 @@ namespace BotTest.Game.AI.Search
             foreach (int code in TheirActivations.Distinct())
             {
                 var position = Start.Determinize(new Random(seed));
-                using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+                using var host = engine.Load(engine.PositionLua(position, DuelHost.PuzzleFlags), out var error);
                 if (host == null)
                 {
                     Corrections.Add($"{OmegaBotWrapper.Logging.CardNames.Get(code)}: probe board rejected ({error})");
@@ -941,15 +941,18 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary>Their summon of this monster undone: back to their hand (an Extra Deck monster to their Extra Deck), their Normal Summon
-        /// free again. Null: no such monster.</summary>
-        private static string? UndoSummon(SearchView board, int code)
+        /// free again; one summoned by shuffling its materials back has them back on their field. Null: no such monster.</summary>
+        private static string? UndoSummon(SearchView board, int code, SearchView? turnStart)
         {
             int at = board.EnemyMonsters.FindIndex(m => m.Code == code && FaceUp(m.Position));
             if (at < 0)
                 return null;
             board.EnemyMonsters.RemoveAt(at);
             if (ExtraDeckMonster(Canon(code)))
+            {
                 board.EnemyKnownExtra.Add(code);
+                RestoreShuffledMaterials(board, Canon(code), turnStart);
+            }
             else
             {
                 board.EnemyKnownHand.Add(code);
@@ -957,6 +960,50 @@ namespace BotTest.Game.AI.Search
                 board.EnemyNormalSummonUsed = false;
             }
             return $"summon of {OmegaBotWrapper.Logging.CardNames.Get(code)} undone";
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex ShuffledMaterials = new(
+            @"by (shuffling|returning) the above cards you control (in)?to the Deck", System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static readonly System.Text.RegularExpressions.Regex MaterialPart = new(
+            @"^\s*(?:(\d+)\+? )?""([^""]+)""( monsters?)?\s*$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// A Fusion Monster summoned by shuffling its materials into the Deck (Gladiator Beast Gyzarus, Heraklinos): they leave no trace on
+        /// the board, so undoing its summon puts them back on their field, as its card text lists them. A monster there at the turn's start
+        /// and gone without reaching their graveyard or banished cards is used first, else a card of their dealt deck or hand.
+        /// </summary>
+        private static void RestoreShuffledMaterials(SearchView board, int fusion, SearchView? turnStart)
+        {
+            if (SearchHost.Cards.Get(fusion)?.Text is not { } text || !ShuffledMaterials.IsMatch(text))
+                return;
+            var gone = (turnStart?.EnemyMonsters ?? new()).Where(m => m.Code > 0 && !board.EnemyMonsters.Any(now => Canon(now.Code) == Canon(m.Code)) &&
+                    !board.EnemyGrave.Concat(board.EnemyBanished).Any(id => Canon(id) == Canon(m.Code)))
+                .Select(m => m.Code).ToList();
+            foreach (string part in text.Split((char)10)[0].Split('+'))
+            {
+                if (MaterialPart.Match(part.Trim()) is not { Success: true } m)
+                    return;
+                bool archetype = m.Groups[3].Success;
+                string name = m.Groups[2].Value;
+                bool Fits(int id) => id > 0 && !ExtraDeckMonster(Canon(id)) && (SearchHost.Type(Canon(id)) & 0x1) != 0 &&
+                    SearchHost.Cards.Get(Canon(id))?.Name is { } n && (archetype ? n.Contains(name, StringComparison.Ordinal) : n == name);
+                for (int count = m.Groups[1].Success ? int.Parse(m.Groups[1].Value) : 1; count > 0; count--)
+                {
+                    int zone = Enumerable.Range(0, 5).FirstOrDefault(z => !board.EnemyMonsters.Any(c => c.Sequence == z), -1);
+                    if (zone < 0)
+                        return;
+                    int id = gone.FirstOrDefault(Fits);
+                    if (id > 0)
+                        gone.Remove(id);
+                    else if ((id = board.EnemyDeckRest.FirstOrDefault(Fits)) > 0)
+                        board.EnemyDeckRest.Remove(id);
+                    else if ((id = board.EnemyDeckKnown.FirstOrDefault(Fits)) > 0)
+                        board.EnemyDeckKnown.Remove(id);
+                    else
+                        return;
+                    board.EnemyMonsters.Add(new ViewCard(id, zone, 0x1, 1, false, null, new(), new()));
+                }
+            }
         }
 
         /// <summary>The ways a checkpoint's attack in progress can be undone (AtDecision's undoAttack), the target restored first.</summary>
@@ -1179,14 +1226,19 @@ namespace BotTest.Game.AI.Search
         }
 
         /// <summary>The checkpoints a board can be built at, latest first (the root itself first), at most <paramref name="max"/>: those in a phase
-        /// the engine can start in, with no chain open on the board (NotAStart).</summary>
+        /// the engine can start in, with no chain open on the board (NotAStart). Prompts only asked while something resolves (a card, zone,
+        /// position or option pick) come after all the others: a built board can't open on one, and a long run of them (Future Fusion's
+        /// materials one at a time) used up every try before the command that began it.</summary>
         public static List<int> StartCandidates(IReadOnlyList<ReplayCheckpoint> turn, int max = 8)
         {
-            var found = new List<int>();
-            for (int j = turn.Count - 1; j >= 0 && found.Count < max; j--)
+            var open = new List<int>();
+            var resolving = new List<int>();
+            for (int j = turn.Count - 1; j >= 0 && open.Count < max; j--)
                 if (EnginePhase(turn[j]) != 0 && NotAStart(turn[j]) == null)
-                    found.Add(j);
-            return found;
+                    (turn[j].State is BotState.SelectCard or BotState.SelectUnselectCard or BotState.SelectTribute or BotState.SelectSum or
+                         BotState.SelectPlace or BotState.SelectDisfield or BotState.SelectPosition or BotState.SelectOption
+                        ? resolving : open).Add(j);
+            return open.Concat(resolving.Take(max - open.Count)).ToList();
         }
 
         /// <summary>Why a checkpoint's board can't be a start, or null: a chain is open on it (their link reported, or a Normal or Quick-Play
@@ -1239,7 +1291,8 @@ namespace BotTest.Game.AI.Search
                 {
                     if (turn[k].State is BotState.SelectPlace or BotState.SelectPosition or BotState.SelectDisfield)
                         continue;
-                    if (turn[k].Answer is not { Key: var pick } || !pick.StartsWith("pick:", StringComparison.Ordinal))
+                    // The exact key: Key has no zones ("pick:75498415@*"), and the targets are read from the zone.
+                    if (turn[k].Answer is not { } picked || (picked.Exact ?? picked.Key) is not { } pick || !pick.StartsWith("pick:", StringComparison.Ordinal))
                         break;
                     foreach (var part in pick[5..].Split('+'))
                         if (FieldPick.Match(part) is { Success: true } p && int.TryParse(p.Groups[1].Value, out int target))
@@ -1265,7 +1318,7 @@ namespace BotTest.Game.AI.Search
         public ReplayRun Play(PuzzleEngine engine, Random rng)
         {
             var position = Start.Determinize(rng);
-            var host = engine.Load(position.ToLua(Start.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags, DeckBeforeGraveForReturn), out var error);
+            var host = engine.Load(engine.PositionLua(position, Start.FirstTurnOfDuel ? DuelHost.PuzzleFlags & ~0x02UL : DuelHost.PuzzleFlags, DeckBeforeGraveForReturn), out var error);
             if (host == null)
                 return new ReplayRun(0, $"the engine rejected the position: {error}", 0);
             try
@@ -1366,7 +1419,7 @@ namespace BotTest.Game.AI.Search
                     // Omega gives us more windows on one board than the engine does (2026-12-02: three windows in our attack, the root the
                     // third; the engine gave fewer): when everything left before the root is a pass on the root's own board, a window that
                     // is the root is the root.
-                    if (IsRoot != null && prompt.Data is SelectChainData && _next < checkpoints.Count - 1 &&
+                    if (IsRoot != null && prompt.Data is SelectChainData && _next <= checkpoints.Count - 1 &&
                         checkpoints[^1] is { State: BotState.SelectChain, Answer: null } rootWindow)
                     {
                         string rootBoard = Key(BotState.SelectChain, rootWindow.View);
@@ -1374,7 +1427,17 @@ namespace BotTest.Game.AI.Search
                         for (int i = _next; i < checkpoints.Count - 1 && samePasses; i++)
                             samePasses = checkpoints[i] is { State: BotState.SelectChain, Answer.Key: "pass" } pass &&
                                          _r.SameCheckpointBoard(Key(BotState.SelectChain, pass.View), rootBoard, rootWindow.Phase);
-                        if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
+                        // The same when their monster has since left in the line (a tag-out's own window): the passes still unmatched are on
+                        // the board before it, which can't come again. Only once the line has made every attack they show.
+                        if (!samePasses && rootWindow.View.AttackInProgress == null && IsBattle(rootWindow.Phase) && IsBattle(host.Phase))
+                        {
+                            var left = checkpoints.Skip(_next).Take(checkpoints.Count - 1 - _next).ToList();
+                            samePasses = left.All(c => c is { State: BotState.SelectChain, Answer.Key: "pass", ChainCard: <= 0 }) &&
+                                         left.Where(c => c.View.AttackInProgress is { Player: 1 })
+                                             .Select(c => c.View.AttackInProgress!.Value.Attacker).Distinct()
+                                             .GroupBy(a => Canon(a.Code)).All(g => _attacked.GetValueOrDefault(g.Key) >= g.Count());
+                        }
+if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         {
                             _next = checkpoints.Count - 1;
                             return (null, true, null);
@@ -2154,6 +2217,16 @@ namespace BotTest.Game.AI.Search
                         attacked[code] = attacked.GetValueOrDefault(code) + 1;
                         return (SearchActions.Packet(attackMove.Response), null);
                     }
+                    // A Gladiator Beast of theirs that attacked is gone at the checkpoint, and nothing is left for another attack to do
+                    // (LP and our monsters as there): they end the battle, for its tag-out. A further attack would be one that never happened.
+                    if (cp.State == BotState.SelectChain && IsBattle(cp.Phase) && cp.View.AttackInProgress == null && IsBattle(host.Phase) &&
+                        enemy.LifePoints == cp.View.LifePoints[1] && host.Summary(0) is var mine && mine.LifePoints == cp.View.LifePoints[0] &&
+                        mine.Monsters.Count == cp.View.OwnMonsters.Count &&
+                        Count(enemy.Monsters.Where(m => m.FaceUp).Select(m => m.Code)).Any(kv => GladiatorBeast(kv.Key) &&
+                            attacked.GetValueOrDefault(Canon(kv.Key)) > 0 &&
+                            kv.Value > cp.View.EnemyMonsters.Count(m => m.Code > 0 && FaceUp(m.Position) && Canon(m.Code) == Canon(kv.Key))) &&
+                        (options.FirstOrDefault(o => o.Key == "main2") ?? options.FirstOrDefault(o => o.Key == "end")) is { } tagOut)
+                        return (SearchActions.Packet(tagOut.Response), null);
                     var done = Count(cp.View.EnemyMonsters.Where(m => m.Attacked && m.Code > 0).Select(m => m.Code));
                     // A damage-triggered window such as Gorz can be the first prompt
                     // after a direct attack, with the attacker unmarked by Omega.
@@ -2641,6 +2714,9 @@ namespace BotTest.Game.AI.Search
                 var lPlaced = lines.Select((l, side) => Count(l.Monsters.Select(m => m.Code).Concat(l.SpellCodes.Select(s => s.Code)).Concat(l.GraveCodes)
                     .Concat(host.BanishedCodes(side)))).ToArray();
                 var lGrave = lines.Select(l => Count(l.GraveCodes)).ToArray();
+                // Two links of one chain (their two Equestes) must not take back the same card.
+                foreach (var (side, targeted) in host.GraveCardsAlreadyTargeted())
+                    lGrave[side][Canon(targeted)] = lGrave[side].GetValueOrDefault(Canon(targeted)) - 1;
                 var tOurHand = Count(t.OwnHand);
                 var lOurHand = Count(lines[0].HandCodes);
                 var chosen = new List<byte>();

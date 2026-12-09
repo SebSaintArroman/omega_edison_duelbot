@@ -72,10 +72,12 @@ internal sealed class PuzzleEngine : IDisposable
     private readonly CardStore _cards;
     private readonly ScriptStore _scripts;
     private readonly Random _rng;
+    private readonly System.Text.StringBuilder _positionLua = new(8192);
     private OcgDuel? _duel;
     private int _uses;
     private string? _engineError;
     private uint[]? _pool; // the pool the saved duel was made with
+    private ulong _poolFlags;
     private static readonly bool FreshEveryLine = Environment.GetEnvironmentVariable("DUELSIM_FRESH") == "1";
     private bool _failed; // a line failed since the duel was made: only a restore makes it usable again
     public static long SavedBytes;
@@ -100,6 +102,9 @@ internal sealed class PuzzleEngine : IDisposable
         _scripts = scripts;
         _rng = new Random(seed);
     }
+
+    internal string PositionLua(BotTest.Game.AI.Search.SearchPosition position, ulong flags, bool ownDeckFirst = false) =>
+        position.ToLua(flags, ownDeckFirst, _positionLua);
 
     /// <summary>
     /// A duel laid out by a puzzle script (Debug.ReloadFieldBegin ... Debug.ReloadFieldEnd), starting at turn 1 of
@@ -130,15 +135,23 @@ internal sealed class PuzzleEngine : IDisposable
         SearchTimings.Add(ref SearchTimings.Create, t1 - t0);
         _engineError = null;
         string rearm = fresh ? RearmSetup : Rearm;
-        if (pool != null && _pool != pool)
+        if (pool != null && (_pool != pool || poolFlags != _poolFlags))
         {
-            // From the last decision's saved duel, not from where its last line stopped.
-            if (_pool != null)
-                _duel.Restore(new ulong[] { 1, 2, 3, 4 });
-            // The decision's cards made ahead and the duel saved: each line starts from that copy.
-            _duel.LoadScriptText("search-rearm.lua", rearm);
-            SavedBytes = _duel.PoolAndSave(pool, poolFlags);
-            _pool = SavedBytes > 0 ? pool : null;
+            // Extra search runs on the same position deal from the same pool. Keep the saved Lua
+            // state and its prebuilt cards when the flags and all the card counts match.
+            if (_pool != null && poolFlags == _poolFlags && pool.AsSpan().SequenceEqual(_pool))
+                _pool = pool;
+            else
+            {
+                // From the last decision's saved duel, not from where its last line stopped.
+                if (_pool != null)
+                    _duel.Restore(new ulong[] { 1, 2, 3, 4 });
+                _duel.LoadScriptText("search-rearm.lua", rearm);
+                long saved = _duel.PoolAndSave(pool, poolFlags);
+                SavedBytes = saved;
+                _pool = saved > 0 ? pool : null;
+                _poolFlags = poolFlags;
+            }
         }
         if (pool != null || ReseedLines)
         {
@@ -194,6 +207,9 @@ internal sealed class PuzzleEngine : IDisposable
 
 internal sealed partial class DuelHost
 {
+    /// <summary>In the searching bot's lines its opponent never activates a face-down trap or quick-play: the score prices
+    /// them instead (BoardEvaluator.PricesTheirSetCards).</summary>
+    internal bool TheirSetCardsStayDown { get; set; }
 
     /// <summary>
     /// Runs the duel to the next decision that needs an answer (answering the automatic ones itself). Null when the duel
@@ -663,17 +679,16 @@ internal sealed partial class DuelHost
             if (faceUp) faceUpSpells++; else setSpells++;
             spells.Add((card.Code, faceUp));
         }
-        List<int> Codes(uint location) => new(QueryCodes(player, location));
-        var hand = Codes(Ocg.LocHand);
-        var grave = Codes(Ocg.LocGrave);
-        var deck = Codes(Ocg.LocDeck);
+        var hand = QueryCodes(player, Ocg.LocHand);
+        var grave = QueryCodes(player, Ocg.LocGrave);
+        var deck = QueryCodes(player, Ocg.LocDeck);
         int Count(uint location)
         {
             lock (_core)
                 return (int)_duel.QueryCount(player, location);
         }
-        return new SideSummary(_lp[player], monsters, setSpells, faceUpSpells, hand.Count, deck.Count, deck,
-            grave.Count, Count(Ocg.LocExtra), spells, hand, grave, foreign)
+        return new SideSummary(_lp[player], monsters, setSpells, faceUpSpells, hand.Length, deck.Length, deck,
+            grave.Length, Count(Ocg.LocExtra), spells, hand, grave, foreign)
         {
             DariusRevives = dariusRevives,
             ExtraCodes = player == 0 && grave.Contains(BlackwingVayuTheEmblemOfHonor) ? ExtraDeckCodes(player) : Array.Empty<int>(),
@@ -692,12 +707,12 @@ internal sealed record SideSummary(
     int FaceUpSpells,
     int Hand,
     int Deck,
-    List<int> DeckCodes,
+    IReadOnlyList<int> DeckCodes,
     int Grave,
     int Extra,
     List<(int Code, bool FaceUp)> SpellCodes,
-    List<int> HandCodes,
-    List<int> GraveCodes,
+    IReadOnlyList<int> HandCodes,
+    IReadOnlyList<int> GraveCodes,
     /// <summary>Monsters on this side the other player owns (taken), counted in Monsters unless left out.</summary>
     int Foreign = 0)
 {

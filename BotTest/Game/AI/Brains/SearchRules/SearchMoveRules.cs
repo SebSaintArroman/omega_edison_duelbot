@@ -725,10 +725,13 @@ namespace BotTest.Game.AI.Brains
             bool ourCrowInChain = host?.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, DDCrow)) == true;
             var activeTargets = host != null && !ourCrowInChain ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>();
             bool inDamageStep = host?.InDamageStep == true;
+            bool inAttackDeclaration = host is { Attacking: true, InDamageStep: false };
             var battlers = prompt.Player == 0 && host != null ? host.BattlingCards(0) : default;
-            bool gladiatorWouldBeDestroyed = inDamageStep &&
+            bool gladiatorWouldBeDestroyed = inAttackDeclaration &&
                 battlers is { Own: { } ownBattler, Opponent: { } opponentBattler } &&
                 CardRules.GladiatorWouldBeDestroyed(ownBattler, opponentBattler);
+            bool battleWouldKillUs = inAttackDeclaration && prompt.Player == 0 && host != null &&
+                CardRules.BattleWouldKillUs(battlers.Own, battlers.Opponent, host.TurnPlayer == 0, host.LifePoints(0));
             bool deckConsidersBackrowDoomed = prompt.Player == 0 && host != null && ourSide != null &&
                 _backrowDoomRule?.Invoke(host.TurnPlayer == 0, (DuelPhase)host.Phase, ourSide) == true;
             bool opponentIsAttacking = host?.IsOpponentAttacking(0) == true;
@@ -759,7 +762,7 @@ namespace BotTest.Game.AI.Brains
                 CanWinThisTurn = host != null && CanWinThisTurn(host),
                 OwnMonsterIds = ourSide?.Monsters.Select(monster => monster.Code).ToArray(),
                 OpponentIsAttacking = opponentIsAttacking,
-                InDamageStep = inDamageStep, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
+                InDamageStep = inDamageStep, InAttackDeclaration = inAttackDeclaration, BattleWouldKillUs = battleWouldKillUs, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
                 DrawTrapException = drawTrapException,
                 OwnFutureFusionInDrawPhase = OwnFutureFusionInDrawPhase(host, ourSide),
                 BattleAhead = ourTurn && host != null && RealPhase(host) == (int)DuelPhase.Main1,

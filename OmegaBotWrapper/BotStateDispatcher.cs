@@ -1,6 +1,7 @@
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.States;
 using OmegaBotWrapper.Struct;
+using System.Diagnostics;
 
 namespace OmegaBotWrapper
 {
@@ -48,8 +49,10 @@ namespace OmegaBotWrapper
         public Task<byte[]?> DispatchAsync(BotState state, CancellationToken ct = default)
         {
             LastData = null;
-            if (state != BotState.SelectUnselectCard)
-                _lastUnselect = null; // the stale-list repair only links back-to-back select/unselect prompts
+            DecisionLogTicks = 0;
+            // The stale-list repair links back-to-back select/unselect prompts; a poll with nothing to answer between them doesn't break that.
+            if (state is not (BotState.SelectUnselectCard or BotState.None))
+                _lastUnselect = null;
             if (_handlers.TryGetValue(state, out var handler))
                 return handler(ct);
 
@@ -67,11 +70,23 @@ namespace OmegaBotWrapper
         private Task LogDecisionAsync(BotState state, object? data, object? chosen, object? sent = null)
         {
             LastData = data;
-            return _bot.DuelLog?.RecordDecisionAsync(state, data, chosen, sent) ?? Task.CompletedTask;
+            if (_bot.DuelLog is not { } log)
+                return Task.CompletedTask;
+            if (!DuelBotWrapper.MeasureDecisionTime)
+                return log.RecordDecisionAsync(state, data, chosen, sent);
+            return MeasuredLogAsync();
+
+            async Task MeasuredLogAsync()
+            {
+                long start = Stopwatch.GetTimestamp();
+                await log.RecordDecisionAsync(state, data, chosen, sent);
+                DecisionLogTicks = Stopwatch.GetTimestamp() - start;
+            }
         }
 
         /// <summary>The data of the prompt last answered (for DuelBotWrapper.ResponseSent).</summary>
         public object? LastData { get; private set; }
+        public long DecisionLogTicks { get; private set; }
 
         private async Task<byte[]?> HandleBattleCmdAsync(CancellationToken ct)
         {
@@ -140,6 +155,7 @@ namespace OmegaBotWrapper
             }
 
             var selectUnselectCardState = await _bot.GetBotStateAs<SelectUnselectCardState>(ct);
+            var sentList = selectUnselectCardState.CurrentStateData.SelectableCards;
             var selectUnselectCardData = RepairStaleUnselectList(selectUnselectCardState.CurrentStateData);
             var selectUnselectCardChosen = await _bot.OnSelectUnselectCardAction(selectUnselectCardData) ?? Array.Empty<byte>();
             // Select/unselect answers ONE card per prompt (the prompt repeats until the selection is complete), or none
@@ -150,20 +166,46 @@ namespace OmegaBotWrapper
                 "SelectUnselectCard", _bot.BotID);
             await LogDecisionAsync(BotState.SelectUnselectCard, selectUnselectCardData, selectUnselectCardChosen, selectUnselectCardResponse);
             _lastUnselect = selectUnselectCardResponse is { Count: 1 } one && selectUnselectCardData.SelectableCards is { } offered
-                ? (offered, selectUnselectCardData.SelectionHint, one[0])
+                ? (sentList!, offered, selectUnselectCardData.SelectionHint, one[0])
                 : null;
             return BotResponseWriter.WriteCardSelection(selectUnselectCardResponse);
         }
 
-        // The last select/unselect prompt we answered with one card: its list, hint and the index we picked.
-        private (DynamicCard[] Cards, int Hint, byte Picked)? _lastUnselect;
+        /// <summary>Chain options in our hand that Omega doesn't name: named from our hand as the field read has it (which asks the
+        /// player's view, DuelBotWrapper.NameOwnHandAsync).</summary>
+        private async Task NameHandCardsAsync(DynamicCard[]? cards)
+        {
+            for (int i = 0; i < (cards?.Length ?? 0); i++)
+            {
+                var card = cards![i];
+                var at = card.CurrentCoordinates;
+                if (card.ID > 0 || at.Controller != 0 || at.Location != (byte)CardLocation.Hand)
+                    continue;
+                try
+                {
+                    var hand = (await _bot.GetBotFieldInfo()).OwnSide.Hand;
+                    if (hand == null || at.Sequence >= hand.Length || hand[at.Sequence] <= 0)
+                        continue;
+                    var named = await _bot.GetPlayerCardForDecision(1, (int)CardLocation.Hand, at.Sequence);
+                    if (named.ID != hand[at.Sequence])
+                        continue;
+                    named.CurrentCoordinates = at;
+                    named.ActionIndex = card.ActionIndex;
+                    cards[i] = named;
+                }
+                catch (Exception ex) { BotLogger.Warn(_bot.BotID, $"unnamed chain card not read: {ex.Message}"); }
+            }
+        }
+
+        // The last select/unselect prompt we answered with one card: the list Omega sent, the real one, its hint and the index we picked.
+        private (DynamicCard[] Sent, DynamicCard[] Cards, int Hint, byte Picked)? _lastUnselect;
 
         /// <summary> Omega's select/unselect of DECK cards re-sends the first list cut short by one after each pick
         /// instead of the list without the picked card: the codes no longer match the indexes the server reads, and
         /// the bot "picked Jinzo - Returner" seven times while the server sent the Gearframes, Cyber Dragons,
         /// Jinzos, Fortress and Force. Deck cards all sit at sequence 255, so the list can't be checked by
-        /// position: when a prompt is the previous one's list cut short by one (same hint, all in the deck) and we
-        /// picked one card from it, the real list is the previous one without that card.
+        /// position: when a prompt is the list Omega sent last cut short by one (same hint, all in the deck) and we
+        /// picked one card from it, the real list is the previous real one without that card.
         /// </summary>
         private SelectUnselectCardData RepairStaleUnselectList(SelectUnselectCardData data)
         {
@@ -171,11 +213,11 @@ namespace OmegaBotWrapper
             _lastUnselect = null;
             var cards = data.SelectableCards;
             if (last is not { } prev || cards == null || prev.Hint != data.SelectionHint ||
-                cards.Length != prev.Cards.Length - 1 || prev.Picked >= prev.Cards.Length ||
+                cards.Length != prev.Sent.Length - 1 || prev.Picked >= prev.Cards.Length ||
                 !cards.Concat(prev.Cards).All(card => card.CurrentCoordinates.Location == (byte)CardLocation.Deck))
                 return data;
             for (int i = 0; i < cards.Length; i++)
-                if (cards[i].ID != prev.Cards[i].ID)
+                if (cards[i].ID != prev.Sent[i].ID)
                     return data; // not the stale prefix: Omega sent a real list
             var real = prev.Cards.Where((_, i) => i != prev.Picked).ToArray();
             if (!real.Select(card => card.ID).SequenceEqual(cards.Select(card => card.ID)))
@@ -193,6 +235,7 @@ namespace OmegaBotWrapper
             }
 
             var selectChainState = await _bot.GetBotStateAs<SelectChainState>(ct);
+            await NameHandCardsAsync(selectChainState.CurrentStateData.SelectableCards);
             var selectChainChosen = await _bot.OnSelectChainAction(selectChainState.CurrentStateData);
             var selectChainResponse = BotResponseValidator.ValidateSelectChain(
                 selectChainChosen,

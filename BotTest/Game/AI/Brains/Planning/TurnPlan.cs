@@ -289,7 +289,15 @@ namespace BotTest.Game.AI.Brains
             }
             int code = Search.SearchHost.CanonicalId(chainedCard.ID) is > 0 and var official ? official : chainedCard.ID;
             if (_expectedLine is not { } expected || expected.Turn != context.Header.CurrentTurn ||
-                expected.Steps.Any(step => step.State == BotState.SelectChain && SearchActions.KeyCardId(step.Key) == code))
+                expected.Steps.Any(step => (step.State == BotState.SelectChain || step.Key.StartsWith("chain:", StringComparison.Ordinal)) &&
+                                           SearchActions.KeyCardId(step.Key) == code))
+                return;
+            // An activation the rules force (Dark Armed Dragon on its summon) is made by every line without a step of its own
+            // (one legal answer, so no tree node): it is in the line by construction.
+            var forcedTags = chainedCard.ID > 0
+                ? CardRuleRegistry.TagsFor(chainedCard.ID, new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false, IsOurTurn: true))
+                : 0;
+            if ((forcedTags & (TagRules.Tag.ActivateOnSummon | TagRules.Tag.ActivateAtFirstOpportunity)) != 0)
                 return;
             // A line that stops at the move itself (its next steps had too few lines to count) says nothing about
             // what came after it: only a line that goes on to a later main / battle move without this chain makes
@@ -333,7 +341,7 @@ namespace BotTest.Game.AI.Brains
                 DropPlan(context.Bot, "Allure is no longer the only card in hand");
                 return null;
             }
-            if (!await SharedIdleMoveAllowedAsync(context, chosen, deferSets: followingDesperateAllure ? false : null))
+            if (!await SharedIdleMoveAllowedAsync(context, chosen))
             {
                 DropPlan(context.Bot, "the next move fails a shared card rule");
                 return null;

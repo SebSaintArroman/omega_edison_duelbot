@@ -22,6 +22,7 @@ internal sealed class OcgDuel : IDisposable
     private IntPtr _handle;
     private byte[] _searchMessages = Array.Empty<byte>();
     private byte[] _queryBuffer = Array.Empty<byte>();
+    private byte[] _scriptBuffer = Array.Empty<byte>();
 
     public event Action<string>? EngineLog;
 
@@ -85,8 +86,14 @@ internal sealed class OcgDuel : IDisposable
     /// <summary>Runs a generated script (e.g. a puzzle that lays out a position). False when the engine rejects it.</summary>
     public bool LoadScriptText(string name, string text)
     {
-        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-        return OcgApi.OCG_LoadScript(_handle, bytes, (uint)bytes.Length, name) != 0;
+        var encoding = System.Text.Encoding.UTF8;
+        // Most callers send generated ASCII Lua. Only count bytes when encoding needs more room.
+        if (!encoding.TryGetBytes(text, _scriptBuffer, out int length))
+        {
+            Array.Resize(ref _scriptBuffer, Math.Max(_scriptBuffer.Length * 2, encoding.GetByteCount(text)));
+            length = encoding.GetBytes(text, _scriptBuffer);
+        }
+        return OcgApi.OCG_LoadScript(_handle, _scriptBuffer, (uint)length, name) != 0;
     }
 
     public void AddCard(int team, int code, uint location, uint sequence = 0, uint position = Ocg.PosFaceDownDefense)

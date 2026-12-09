@@ -122,7 +122,7 @@ namespace BotTest.Game.AI.Brains
         ///  1. the options: what may be summoned (tribute summons off cheap tributes: TributeExpendable) and set;
         ///  2. options taken away: LowLpNoExposure, PlagueSummonForSynchro;
         ///  3. summons: SafeSummon (then Plaguespreader set in Main Phase 2), SummonToKill, SummonToTrade, SummonForEffect;
-        ///  4. holding: HoldMonsterSetsForBattle, KeepGorzLive;
+        ///  4. holding: MonsterSetsWaitForBattle, KeepGorzLive;
         ///  5. sets: ValueSet (not into a bouncer: NoSetIntoBouncer, nor a stealer: NoSetIntoStealer);
         ///  6. DevelopWhenBleeding, LastResortBlocker, UseNormalSummon;
         ///  7. otherwise nothing: NoBlockers.
@@ -158,7 +158,7 @@ namespace BotTest.Game.AI.Brains
                 return forEffect;
 
             // 4.
-            if (await HoldMonsterSetsForBattleAsync(s) || await KeepMonstersInHandForGorzAsync(s))
+            if (await MonsterSetsWaitForBattleAsync(s) || await KeepMonstersInHandForGorzAsync(s))
                 return null;
 
             // 5.

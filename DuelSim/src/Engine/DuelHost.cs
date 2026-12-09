@@ -55,6 +55,9 @@ internal sealed partial class DuelHost : IDisposable
     private LocInfo? _previousChainCard;
     private (LocInfo Attacker, LocInfo? Target)? _attack;
     internal int AttackDeclarations { get; private set; }
+    private (byte, byte, uint)? _declaredAttacker;
+    /// <summary>The last declared attack's attacker, if it has been destroyed since (battle, a flip effect); else 0.</summary>
+    internal int DestroyedAttacker { get; private set; }
     internal int OurAttackDeclaredOnTurn { get; private set; } = -1;
     internal int ChainLinksStarted { get; private set; }
     /// <summary>The chain's links so far (player, card), in order; empty when no chain is open or resolving.</summary>
@@ -73,6 +76,8 @@ internal sealed partial class DuelHost : IDisposable
     /// <summary>Player 0's summons (flips too) and its effects that took one of player 1's spells/traps off the field, in order, with the
     /// turn, the summoned card or the effect's card, and the cleared card (0 for a summon).</summary>
     internal List<(int Turn, bool Summon, int Code, int Cleared)> SummonsAndBackrowClears { get; } = new();
+    /// <summary>Every card that changed place, with the card whose effect was resolving (0: none), for a line's breakdown.</summary>
+    internal List<(int Code, int Player, string From, string To, int ByPlayer, int By)> CardMoves { get; } = new();
     internal bool InDamageStep { get; private set; }
     private readonly List<(int Player, int Code)> _survivingAttackers = new();
     internal IReadOnlyList<(int Player, int Code)> SurvivingAttackers => _survivingAttackers;
@@ -341,6 +346,16 @@ internal sealed partial class DuelHost : IDisposable
                 IsFirst = player == 0,
             };
         }
+    }
+
+    /// <summary>While a chain is still being built: the graveyard cards its links already target (they leave when it resolves).</summary>
+    internal List<(int Player, int Code)> GraveCardsAlreadyTargeted()
+    {
+        lock (_core)
+            return _resolvingChainIndex >= 0
+                ? new()
+                : _chainTargets.Values.SelectMany(list => list).Where(t => t.Location == Ocg.LocGrave)
+                    .Select(t => ((int)t.Controller, QueryCard(t.Controller, t.Location, t.Sequence)?.Code ?? 0)).ToList();
     }
 
     /// <summary>Visible details of the latest chain link in a search duel.</summary>
@@ -650,6 +665,8 @@ internal sealed partial class DuelHost : IDisposable
                     OurAttackDeclaredOnTurn = Turn;
                 var target = r.Loc();
                 _attack = (attacker, target.Location == 0 ? null : target);
+                _declaredAttacker = attacker.Key;
+                DestroyedAttacker = 0;
                 _attackedThisTurn.Add(attacker.Key);
                 if (!_summonedAndAttackedWithThreat && _summonedThisTurn.Contains(attacker.Key) &&
                     QueryCard(attacker.Controller, attacker.Location, attacker.Sequence) is { } summonedAttacker)
@@ -686,11 +703,22 @@ internal sealed partial class DuelHost : IDisposable
                     SummonsAndBackrowClears.Add((Turn, false, clearing.Code, code));
                 if (_attack is { } currentBattle && currentBattle.Attacker.Key == from.Key && to.Location != Ocg.LocMZone)
                     _attack = null;
+                if (_declaredAttacker == from.Key)
+                {
+                    if (to.Location != Ocg.LocMZone && (reason & 0x1) != 0) // REASON_DESTROY
+                        DestroyedAttacker = code;
+                    _declaredAttacker = to.Location == Ocg.LocMZone ? to.Key : null;
+                }
                 if (_attackedThisTurn.Remove(from.Key) && to.Location == Ocg.LocMZone)
                     _attackedThisTurn.Add(to.Key);
                 if (from.Key != to.Key && _summonedThisTurn.Remove(from.Key) && to.Location == Ocg.LocMZone)
                     _summonedThisTurn.Add(to.Key);
                 bool draw = from.Location == Ocg.LocDeck && to.Location == Ocg.LocHand;
+                if (from.Location != to.Location && to.Location != Ocg.LocOverlay)
+                {
+                    var by = ResolvingChainEffect;
+                    CardMoves.Add((code, from.Controller, ZoneName(from), ZoneName(to), by?.Player ?? -1, by?.Code ?? 0));
+                }
                 if (code != 0 && from.Location != to.Location && !draw && to.Location != Ocg.LocOverlay)
                     Event?.Invoke($"  {CardName(code)}: {LocationName(from)} -> {LocationName(to)}");
                 return null;
@@ -758,6 +786,14 @@ internal sealed partial class DuelHost : IDisposable
         var card = QueryCard(at.Controller, at.Location, at.Sequence);
         return card == null ? LocationName(at) : $"{CardName(card.Code)} (player {at.Controller})";
     }
+
+    // LocationName without the zone number: copies in different zones are one row in a breakdown.
+    private static string ZoneName(LocInfo at) =>
+        at.Location switch
+        {
+            (byte)Ocg.LocMZone => "monster zone", (byte)Ocg.LocSZone => "spell/trap zone",
+            _ => System.Text.RegularExpressions.Regex.Replace(LocationName(at), @"^pd ", ""),
+        };
 
     private static string LocationName(LocInfo at)
     {

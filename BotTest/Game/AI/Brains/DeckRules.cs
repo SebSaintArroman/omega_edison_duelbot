@@ -145,13 +145,9 @@ namespace BotTest.Game.AI.Brains
         [ResourceHold]
         [BrainPick]
         public const string HoldForThreatOrWin = "deck.hold-for-threat-or-win";
-        [BreakCost(HoldCosts.Standard)]
-        public const string HoldMonsterSetsForBattle = "deck.hold-monster-sets-for-battle";
         [TrapFear]
         [BreakCost(HoldCosts.Standard)]
         public const string HoldSetForStorm = "deck.hold-set-for-storm";
-        [BreakCost(HoldCosts.Standard)]
-        public const string HoldSetsForBattle = "deck.hold-sets-for-battle";
         [TrapFear]
         [BreakCost(HoldCosts.Standard)]
         public const string HoldSetsForStorm = "deck.hold-sets-for-storm";

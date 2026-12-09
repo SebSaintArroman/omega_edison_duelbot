@@ -17,7 +17,7 @@ namespace BotTest.Game.AI.Brains
             IReadOnlyCollection<int>? OpponentHand = null, bool UnknownOpponentHandCards = false,
             bool IsOurTurn = false, int OurFaceUpAttackers = 0, bool CanWinThisTurn = false,
             IReadOnlyCollection<int>? OwnMonsterIds = null, bool OpponentIsAttacking = false,
-            bool IsDoomed = false, bool InDamageStep = false, bool GladiatorWouldBeDestroyed = false,
+            bool IsDoomed = false, bool InDamageStep = false, bool InAttackDeclaration = false, bool BattleWouldKillUs = false, bool GladiatorWouldBeDestroyed = false,
             bool DrawTrapException = false, bool PlaguespreaderMayRevive = false,
             TagRules.BotStrategicState StrategicState = TagRules.BotStrategicState.Base,
             bool NormalSummonUsed = true, bool ReinforcementHasSingleTarget = false, bool DarkGrepherAvailable = false,
@@ -181,7 +181,8 @@ namespace BotTest.Game.AI.Brains
             if (positions?.Contains((byte)CardPosition.FaceUpAttack) != true ||
                 !positions.Contains((byte)CardPosition.FaceUpDefence))
                 return null;
-            if (Search.SearchHost.Is(id, CardId.DupeFrog))
+            // Swap Frog too (user, 2026-12-09, comment 52): its summon trigger and its bounce are its value, a 1000 body in attack position isn't.
+            if (Search.SearchHost.Is(id, CardId.DupeFrog) || Search.SearchHost.Is(id, CardId.SwapFrog))
                 return CardPosition.FaceUpDefence;
             if (!HasUnconditionalTag(id, TagRules.Tag.NeverSummonInDefence) &&
                 (!CardRules.IsGladiatorBeast(id) || Search.SearchHost.Is(id, CardId.GladiatorBeastMurmillo)))

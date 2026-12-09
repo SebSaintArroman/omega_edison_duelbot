@@ -194,9 +194,6 @@ namespace BotTest.Game.AI.Brains
             {
                 if (await SharedIdleMoveAllowedAsync(context, brainChoice))
                     chosen = brainChoice;
-                else if (chosen.Action is MainAction.SetSpell or MainAction.SetMonster && context.StateData.CanBattlePhase &&
-                         await SetsWaitForMainPhase2Async(context))
-                    chosen = MainAction.ToBattlePhase;
                 else if (context.StateData.CanEndPhase)
                     chosen = MainAction.ToEndPhase;
                 else if (context.StateData.CanBattlePhase)
@@ -266,7 +263,6 @@ namespace BotTest.Game.AI.Brains
                         brainChoice = await OnIdleCmdAsync(context, ct);
                     }
                 }
-                await HoldSetsBeforeBattleAsync(context, brainChoice);
                 await HoldEmptyBurialSetAsync(context);
                 await HoldForTorrentialTestAsync(context);
                 await HoldSmashingGroundAsync(context);
@@ -716,7 +712,8 @@ namespace BotTest.Game.AI.Brains
         private (List<string> Keys, int Lines)? _focusRoot;
 
         // The setup of the decision being searched (its board view, evaluator and root holds), reused by its extra runs.
-        private (int Turn, BotState RootState, SearchView View, BoardEvaluator Evaluator, Dictionary<string, (double Cost, string Rule)> RootHolds, TurnReplay? AtDecision)? _prepared;
+        private (int Turn, BotState RootState, SearchView View, BoardEvaluator Evaluator,
+            Dictionary<string, (double Cost, string Rule)> RootHolds, TurnReplay? AtDecision, bool ProbePending)? _prepared;
 
         /// <summary>The budget of each extra run while the search thinks longer (ms). The taper itself counts elapsed time, not runs.</summary>
         [Tunable("The budget of each extra run while the search thinks longer (ms). The taper itself counts elapsed time, not runs.", Section = "Search")]
@@ -1087,7 +1084,19 @@ namespace BotTest.Game.AI.Brains
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             static string Clean(string s) => s.Replace('|', '/').Replace(';', ',').Replace('=', '-').Replace('~', '-').Replace('^', ' ');
             string Num(double v) => v.ToString("0.###", inv);
-            var parts = continuation.Parts;
+            // Card moves (Mcts.RecordMoves) split into the steps shown and later in the lines.
+            var parts = new Dictionary<string, double>();
+            foreach (var (name, value) in continuation.Parts)
+            {
+                string key = name;
+                if (name.StartsWith(OmegaBotWrapper.Logging.ScoreBreakdown.Moves, StringComparison.Ordinal))
+                {
+                    var row = name.Substring(OmegaBotWrapper.Logging.ScoreBreakdown.Moves.Length).Split(BoardEvaluator.SubPart, 2);
+                    key = OmegaBotWrapper.Logging.ScoreBreakdown.Moves + (int.Parse(row[0]) <= continuation.Steps.Count ? "shown" : "later") +
+                          BoardEvaluator.SubPart + row[1];
+                }
+                parts[key] = parts.GetValueOrDefault(key) + value;
+            }
             static bool IsCardChange(string name) => name.Contains(OmegaBotWrapper.Logging.ScoreBreakdown.CardChanges);
             var rows = parts.Where(p => p.Key != BoardEvaluator.LethalPart &&
                 (Math.Abs(p.Value) >= 0.005 || IsCardChange(p.Key) || p.Key is BoardEvaluator.OurBoardDelta or BoardEvaluator.TheirBoardDelta
@@ -1294,7 +1303,10 @@ namespace BotTest.Game.AI.Brains
                 {
                     var last = _prevPlayed is { } lp && lp.Turn == turn ? lp : ((int, string, int)?)null;
                     string after = last is { } l ? $"{l.Item2} ({l.Item3} lines behind it)" : "a move that wasn't searched";
-                    if (last is { } explored && explored.Item3 >= MinPlayLines)
+                    // Their activation would have wiped the memory, so a War Chariot its lines counted on was held back.
+                    if (kept0.Tree.ExpectedChariot)
+                        bot.LogNote($"search: unexpected reaction: they didn't use War Chariot, which its lines expected (after {after}). Starting a new tree");
+                    else if (last is { } explored && explored.Item3 >= MinPlayLines)
                     {
                         bot.LogNote($"search: DESYNC: this turn's tree has no node for this decision (board and options), though no memory " +
                                     $"wipe was called and its lines explored the last move, {after}: something happened that they never played out. Starting a new tree");
@@ -1346,10 +1358,22 @@ namespace BotTest.Game.AI.Brains
             int budget = planCheck ? 1 : _extraBudgetMs ?? WithinThinkLimit(SearchBudgetMs + TurnStartStep(bot));
             var settings = new SearchSettings(BudgetMs: budget, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                 MaxIterations: planCheck ? 0 : int.MaxValue, FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
+            bool deferProbe = planCheck && session == null;
             BoardEvaluator evaluator;
             Dictionary<string, (double Cost, string Rule)> rootHolds;
             if (reused)
-                (evaluator, rootHolds) = (_prepared!.Value.Evaluator, _prepared.Value.RootHolds);
+            {
+                var prepared = _prepared!.Value;
+                (evaluator, rootHolds) = (prepared.Evaluator, prepared.RootHolds);
+                if (prepared.ProbePending)
+                {
+                    prepared.AtDecision = await AtMainDecisionAsync(bot, rootState, offered, key, view);
+                    prepared.ProbePending = false;
+                    _prepared = prepared;
+                    // Keep the same seed order when the kept plan needs a fresh search.
+                    Interlocked.Increment(ref _searchSeed);
+                }
+            }
             else
             {
                 await RefreshStopOddsAsync();
@@ -1364,7 +1388,9 @@ namespace BotTest.Game.AI.Brains
                 if (rootHolds.Count > 0)
                     bot.LogNote($"search: moves the brain's rules hold back here (a line that makes one pays the cost in the scoring): {string.Join(", ", rootHolds.Select(kv => $"{DescribeKey(kv.Key)} ({kv.Value.Rule}, {kv.Value.Cost:0.#})"))}");
                 // This turn's earlier effects recreated, and the turn's real phase: the board built at the decision (DecisionStart.cs).
-                _prepared = (turn, rootState, view, evaluator, rootHolds, await AtMainDecisionAsync(bot, rootState, offered, key, view));
+                // Reading kept scores plays no lines. Rebuild only when a worker will use the board.
+                var replay = deferProbe ? null : await AtMainDecisionAsync(bot, rootState, offered, key, view);
+                _prepared = (turn, rootState, view, evaluator, rootHolds, replay, deferProbe);
             }
             var atDecision = _prepared!.Value.AtDecision;
             var search = new Mcts(atDecision?.Start ?? view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), rootHolds)
@@ -1392,7 +1418,7 @@ namespace BotTest.Game.AI.Brains
                     ? (brainKey, routineLine.Steps.Skip(routineLine.Next).Where(IsMainOrBattle).ToList(), RoutineMatch)
                     : null,
             };
-            int seed = Interlocked.Increment(ref _searchSeed);
+            int seed = deferProbe ? 0 : Interlocked.Increment(ref _searchSeed);
             try
             {
                 var outcome = await Task.Run(() => search.Run(seed, ct), ct);
@@ -1409,6 +1435,8 @@ namespace BotTest.Game.AI.Brains
                 // (The search's own statistics, threads and tree reuse, are left out of the log)
                 if (outcome.Failures > 0)
                     bot.LogNote($"search: {outcome.Failures} of its lines failed ({outcome.FirstFailure})");
+                if (outcome.Root.Count > 0)
+                    SaveDecision(bot, rootState, offered.ToList(), brainKey, evaluator, rootHolds, (atDecision?.Start ?? view).Record, origin, outcome);
                 // While we wait for the server (and their chains), the dead-time search keeps growing this decision.
                 session?.SetTarget(MakeTarget(bot, atDecision?.Start ?? view, tree, start, rootState, $"{key}@{turn}", tree.Label, atDecision, key, offered));
                 return outcome;
@@ -1420,25 +1448,52 @@ namespace BotTest.Game.AI.Brains
             }
         }
 
-        /// <summary> Whether their zone holds a card. Live Omega reports an empty zone as id 0 too (and a face-down
-        /// card as id 0 or a negative id): only the card query tells them apart, by its position (as the duel
-        /// logger does). Reading every empty zone as a face-down card filled the search's board with phantom set
-        /// monsters.
-        /// </summary>
-        private async Task<bool> ZoneOccupiedAsync(int[] ids, CardLocation location, int zone)
+        private const int ParallelFieldReads = 4;
+
+        /// <summary>Omega can report 0 for both a set card and an empty slot. The card query tells them apart.</summary>
+        private async Task<(bool[] Monsters, bool[] Spells)> ReadEnemyZonesAsync(CardInfo enemy)
         {
-            if (ids.Length == 0)
-                return false;
-            if (ids.Any(id => id > 0))
-                return true;
-            try
+            var monsters = enemy.MonsterZones ?? Array.Empty<CardArray>();
+            var spells = enemy.SpellZones ?? Array.Empty<CardArray>();
+            var occupiedMonsters = new bool[monsters.Length];
+            var occupiedSpells = new bool[spells.Length];
+            // Omega waits for the answer while we read the board. Overlap independent unknown-slot reads,
+            // with a small cap so the requests don't crowd the server on a mostly empty board.
+            var reads = new List<Task>(ParallelFieldReads);
+            foreach (var (zones, location, occupied) in new[] {
+                (monsters, CardLocation.MonsterZone, occupiedMonsters), (spells, CardLocation.SpellZone, occupiedSpells) })
             {
-                var card = await CurrentField.GetBotFieldCard(1, (int)location, zone);
-                return card.Position != 0 || card.ID != 0;
+                for (int i = 0; i < zones.Length; i++)
+                {
+                    var ids = zones[i].Cards ?? Array.Empty<int>();
+                    if (ids.Length == 0 || ids.Any(id => id > 0))
+                    {
+                        occupied[i] = ids.Length > 0;
+                        continue;
+                    }
+                    var read = ReadAsync(location, occupied, i);
+                    if (read.IsCompletedSuccessfully)
+                        continue;
+                    reads.Add(read);
+                    if (reads.Count == ParallelFieldReads)
+                    {
+                        await Task.WhenAll(reads);
+                        reads.Clear();
+                    }
+                }
             }
-            catch
+            if (reads.Count > 0)
+                await Task.WhenAll(reads);
+            return (occupiedMonsters, occupiedSpells);
+
+            async Task ReadAsync(CardLocation location, bool[] occupied, int zone)
             {
-                return false; // no card there
+                try
+                {
+                    var card = await CurrentField.GetBotFieldCard(1, (int)location, zone);
+                    occupied[zone] = card.Position != 0 || card.ID != 0;
+                }
+                catch { /* no card visible through this query */ }
             }
         }
 
@@ -1460,11 +1515,24 @@ namespace BotTest.Game.AI.Brains
                 return;
             static bool Needs(int id) => id > 0 && CardDatabase.TryGetCached(id, out var info) &&
                 (info.Type & ((int)CardType.Ritual | (int)CardType.Fusion | (int)CardType.Synchro)) != 0;
+            async IAsyncEnumerable<(int Index, bool? Proper)> Read(
+                IEnumerable<(int Index, int Sequence, int Code)> candidates, int side, CardLocation location)
+            {
+                foreach (var batch in candidates.Chunk(ParallelFieldReads))
+                {
+                    var answers = await Task.WhenAll(batch.Select(card =>
+                        bot.ProperlySummonedAsync(side, (int)location, card.Sequence, card.Code)));
+                    for (int i = 0; i < batch.Length; i++)
+                        yield return (batch[i].Index, answers[i]);
+                }
+            }
             async Task Field(List<ViewCard> cards, int side)
             {
-                for (int i = 0; i < cards.Count; i++)
-                    if (Needs(cards[i].Code) && (cards[i].Position & 0x5) != 0 &&
-                        await bot.ProperlySummonedAsync(side, (int)CardLocation.MonsterZone, cards[i].Sequence, cards[i].Code) is { } proper)
+                var candidates = cards.Select((card, i) => (card, i))
+                    .Where(x => Needs(x.card.Code) && (x.card.Position & 0x5) != 0)
+                    .Select(x => (x.i, x.card.Sequence, x.card.Code)).ToArray();
+                await foreach (var (i, known) in Read(candidates, side, CardLocation.MonsterZone))
+                    if (known is { } proper)
                     {
                         if (cards[i].Improper == proper)
                             bot.LogNote($"deck brain: {OmegaBotWrapper.Logging.CardNames.Get(cards[i].Code)} was {(proper ? "" : "not ")}properly summoned (Omega; our own tracking said otherwise)");
@@ -1474,14 +1542,15 @@ namespace BotTest.Game.AI.Brains
             // (The sequence is the one in Omega's own list; a hole in it, 0, was left out of the view's.)
             async Task Pile(int[]? codes, CardLocation location, int side, Dictionary<int, int> improper)
             {
+                if (codes == null)
+                    return;
                 var read = new Dictionary<int, (int Improper, bool All)>();
-                for (int i = 0; i < (codes?.Length ?? 0); i++)
-                    if (Needs(codes![i]))
-                    {
-                        var had = read.GetValueOrDefault(codes[i], (0, true));
-                        var proper = await bot.ProperlySummonedAsync(side, (int)location, i, codes[i]);
-                        read[codes[i]] = (had.Item1 + (proper == false ? 1 : 0), had.Item2 && proper != null);
-                    }
+                var candidates = codes.Select((code, i) => (Index: i, Sequence: i, Code: code)).Where(card => Needs(card.Code));
+                await foreach (var (i, proper) in Read(candidates, side, location))
+                {
+                    var had = read.GetValueOrDefault(codes[i], (0, true));
+                    read[codes[i]] = (had.Item1 + (proper == false ? 1 : 0), had.Item2 && proper != null);
+                }
                 foreach (var (id, (count, all)) in read.Where(x => x.Value.All))
                 {
                     if (improper.GetValueOrDefault(id) != count)
@@ -1509,6 +1578,7 @@ namespace BotTest.Game.AI.Brains
             var field = await CurrentField.GetBotField();
             var own = field.OwnSide;
             var enemy = field.EnemySide;
+            var occupied = await ReadEnemyZonesAsync(enemy);
             SearchView.BattleCard? Battler(CardInfo side) =>
                 side.HasBattlingMonster && side.BattlingMonster.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone
                     ? new(side.BattlingMonster.ID, side.BattlingMonster.CurrentCoordinates.Sequence) : null;
@@ -1542,14 +1612,19 @@ namespace BotTest.Game.AI.Brains
                 BaseAttack: card.ID > 0 && (card.Position & 0x5) != 0 ? card.BaseAttack : -1, BaseDefense: card.ID > 0 && (card.Position & 0x5) != 0 ? card.BaseDefense : -1,
                 Attack: card.ID > 0 && (card.Position & 0x5) != 0 ? card.Attack : -1, Defense: card.ID > 0 && (card.Position & 0x5) != 0 ? card.Defense : -1);
 
-            // A face-up card negating others (Skill Drain) does it on the rebuilt board too, for as long as it is there: not made to last there.
+            var ownMonsters = await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, true);
+            var ownSpells = await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, true);
+            var enemyMonsters = await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, false);
+            var enemySpells = await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, false);
+            var fieldCards = new[] { (0, CardLocation.MonsterZone, ownMonsters), (0, CardLocation.SpellZone, ownSpells),
+                                     (1, CardLocation.MonsterZone, enemyMonsters), (1, CardLocation.SpellZone, enemySpells) };
+            // Carry continuous negation into the rebuilt board while its source is still face-up.
             bool negatorUp = false;
-            foreach (bool ours in new[] { true, false })
-                foreach (var zone in new[] { CardLocation.MonsterZone, CardLocation.SpellZone })
-                    foreach (var card in await CurrentField.GetBotCardsInZone(zone, ours))
-                        negatorUp |= card.ID > 0 && card.IsFaceup() && !IsEffectNegated(card) && CardDatabase.TryGetCached(card.ID, out var text) &&
-                                     ContinuousNegationText.IsMatch(text.CardText ?? "");
-            foreach (var card in await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, true))
+            foreach (var (_, _, cards) in fieldCards)
+                foreach (var card in cards)
+                    negatorUp |= card.ID > 0 && card.IsFaceup() && !IsEffectNegated(card) && CardDatabase.TryGetCached(card.ID, out var text) &&
+                                 ContinuousNegationText.IsMatch(text.CardText ?? "");
+            foreach (var card in ownMonsters)
                 view.OwnMonsters.Add(ToView(card, card.ID) with { Improper = Summons.ImproperOnField(0, card.CurrentCoordinates.Sequence), ThisTurn = OwnCardThisTurn(true, card), NoAttack = await CannotAttackAfterOwnEffectAsync(card),
                     // Theirs, taken until the End Phase (Brain Control / Mind Control / Change of Heart activated
                     // this turn): it goes back in the rebuilt turn too and doesn't count toward our exposure (C1).
@@ -1557,17 +1632,15 @@ namespace BotTest.Game.AI.Brains
                     Borrowed = card.Owner == 1 && _activations.Cards.Overlaps(TemporaryControlIds),
                     DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = NegatedInRebuild(card, negatorUp), BanishOnLeave = IsBanishOnLeave(card), GladiatorSummoned = IsGladiatorSummoned(card, 0),
                     UsedEffectMask = UsedEffectMask(card) });
-            foreach (var card in await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, true))
+            foreach (var card in ownSpells)
                 view.OwnSpells.Add(WithFutureFusion(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card),
                     UsedEffectMask = (card.Position & 0x5) != 0 ? UsedEffectMask(card) : 0 }, 0));
 
             // Their side: face-up cards in full; face-down ones by zone, named only when we remember them.
-            var faceUpMonsters = (await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, false)).ToDictionary(c => (int)c.CurrentCoordinates.Sequence);
-            var monsterZones = enemy.MonsterZones ?? Array.Empty<CardArray>();
-            for (int z = 0; z < monsterZones.Length; z++)
+            var faceUpMonsters = enemyMonsters.ToDictionary(c => (int)c.CurrentCoordinates.Sequence);
+            for (int z = 0; z < occupied.Monsters.Length; z++)
             {
-                var ids = monsterZones[z].Cards ?? Array.Empty<int>();
-                if (!faceUpMonsters.ContainsKey(z) && !await ZoneOccupiedAsync(ids, CardLocation.MonsterZone, z))
+                if (!occupied.Monsters[z] && !faceUpMonsters.ContainsKey(z))
                     continue;
                 if (faceUpMonsters.TryGetValue(z, out var up) && up.ID > 0)
                 {
@@ -1591,12 +1664,10 @@ namespace BotTest.Game.AI.Brains
                 // lines.
                 view.EnemyDeckRest.AddRange(OpponentDeck.RemainingDeck());
             }
-            var faceUpSpells = (await CurrentField.GetBotCardsInZone(CardLocation.SpellZone, false)).ToDictionary(c => (int)c.CurrentCoordinates.Sequence);
-            var spellZones = enemy.SpellZones ?? Array.Empty<CardArray>();
-            for (int z = 0; z < spellZones.Length; z++)
+            var faceUpSpells = enemySpells.ToDictionary(c => (int)c.CurrentCoordinates.Sequence);
+            for (int z = 0; z < occupied.Spells.Length; z++)
             {
-                var ids = spellZones[z].Cards ?? Array.Empty<int>();
-                if (!faceUpSpells.ContainsKey(z) && !await ZoneOccupiedAsync(ids, CardLocation.SpellZone, z))
+                if (!occupied.Spells[z] && !faceUpSpells.ContainsKey(z))
                     continue;
                 if (faceUpSpells.TryGetValue(z, out var up) && up.ID > 0)
                     view.EnemySpells.Add(WithFutureFusion(ToView(up, up.ID), 1));
@@ -1645,11 +1716,12 @@ namespace BotTest.Game.AI.Brains
             FlagMissingCards(bot, view);
             view.History.AddRange(_effectHistory.Entries);
             if (!IsSearchTwin)
-                foreach (bool ours in new[] { true, false })
-                    foreach (var zone in new[] { CardLocation.MonsterZone, CardLocation.SpellZone })
-                        foreach (var card in await CurrentField.GetBotCardsInZone(zone, ours))
-                            foreach (int desc in (card.AdditionalDescs ?? Array.Empty<int>()).Where(d => d > 0 && card.IsFaceup()))
-                                view.EffectMarks.Add(new(ours ? 0 : 1, zone == CardLocation.MonsterZone, card.CurrentCoordinates.Sequence, card.ID, desc >> 4, desc & 0xF));
+                foreach (var (player, zone, cards) in fieldCards)
+                    foreach (var card in cards)
+                        if (card.IsFaceup() && card.AdditionalDescs is { } descriptions)
+                            foreach (int desc in descriptions)
+                                if (desc > 0)
+                                    view.EffectMarks.Add(new(player, zone == CardLocation.MonsterZone, card.CurrentCoordinates.Sequence, card.ID, desc >> 4, desc & 0xF));
             return view;
         }
     }

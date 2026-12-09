@@ -477,6 +477,8 @@ public static class Program
                         OurStartLp = view.LifePoints[0],
                         LockHosts = view.History.Where(h => h is { Material: true, Player: 1 }).Select(h => h.HostCode).ToHashSet(),
                         UnknownSets = view.EnemySpells.Count(c => c.Code <= 0),
+                        PricesTheirSetCards = true, // as live
+                        SeenSets = view.EnemySpells.Where(c => c.Code > 0 && (c.Position & 0xA) != 0).Select(c => c.Code).ToList(),
                         // Their unknown set cards' trap odds (live: the deck read's): --mirror P --torrential P --other-stop P --icarus P.
                         MirrorForceChance = double.Parse(Option2(args, "--mirror", "0"), System.Globalization.CultureInfo.InvariantCulture),
                         TorrentialChance = double.Parse(Option2(args, "--torrential", "0"), System.Globalization.CultureInfo.InvariantCulture),

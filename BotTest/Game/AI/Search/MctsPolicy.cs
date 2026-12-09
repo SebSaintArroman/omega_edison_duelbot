@@ -74,7 +74,13 @@ namespace BotTest.Game.AI.Search
             return blocked;
         }
 
+        // Their face-down traps and quick-plays aren't played in the lines (user, 2026-12-08): they're priced (BoardEvaluator).
+        private static bool StaysDown(DuelHost host, int player, DynamicCard card) =>
+            player == 1 && host.TheirSetCardsStayDown && card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone &&
+            (card.Position & 0xA) != 0 && (card.Type & 0x10004) != 0;
+
         private static bool CanUseRemoval(DuelHost host, int player, DynamicCard card, bool futureFusion) =>
+            !StaysDown(host, player, card) &&
             DestructionTargets.CanActivate(host, player, card.ID, futureFusion) &&
             (player == 0 || CanActivateRemoval(host, player, card));
 
@@ -122,8 +128,11 @@ namespace BotTest.Game.AI.Search
             return wouldBeDestroyed ? defender : null;
         }
 
+        internal const string ChariotReason = "War Chariot negates our monster's effect";
+
         // Cheap tactical checks at the engine's actual prompts, shared by tree and rollout play.
-        internal static (byte[] Packet, string Reason)? OpponentTactic(Prompt prompt, DuelHost host, LineState line)
+        internal static (byte[] Packet, string Reason)? OpponentTactic(Prompt prompt, DuelHost host, LineState line,
+            BoardEvaluator evaluator)
         {
             if (prompt.Player != 1)
                 return null;
@@ -200,6 +209,13 @@ namespace BotTest.Game.AI.Search
                     }
                     break;
                 }
+                // The one set card of theirs that fires in the lines (user, 2026-12-08): a War Chariot we know negates our first
+                // monster effect worth negating. A price can't undo what the line would go on to do with the effect (Black Rose).
+                case SelectChainData { Forced: false, SelectableCards: { } offered } when host.TheirSetCardsStayDown &&
+                    host.PendingChainEffects is { Count: > 0 } links && links[^1] is { Player: 0 } link &&
+                    (SearchHost.Type(link.Code) & 0x1) != 0 && evaluator.WorthTheirNegation(link.Code) &&
+                    Array.FindIndex(offered, card => SearchHost.Is(card.ID, GladiatorBeastWarChariot)) is var chariot and >= 0:
+                    return (BitConverter.GetBytes(chariot), ChariotReason);
                 case SelectChainData { Forced: false, SelectableCards: { } offered } when host.InDamageStep:
                 {
                     var (own, other) = host.BattlingCards(player);

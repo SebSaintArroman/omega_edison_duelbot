@@ -181,8 +181,11 @@ namespace BotTest.Game.AI.Brains
         // The chance none of `draws` cards from the full list (pool = its main deck) is one of `hits` copies.
         private static double NoneDrawn(int pool, int hits, int draws)
         {
+            if (hits == 0)
+                return 1;
             double none = 1;
-            for (int i = 0; i < Math.Min(draws, pool); i++)
+            int count = Math.Min(draws, pool);
+            for (int i = 0; i < count; i++)
                 none *= Math.Max(0, (double)(pool - hits - i) / (pool - i));
             return none;
         }
@@ -822,6 +825,19 @@ namespace BotTest.Game.AI.Brains
         public double? StopChance(int zone) =>
             HasListData ? StopperIds.Sum(id => SetZoneChance(zone, id) ?? 0) : null;
 
+        // Stoppers that get in the way but leave our monster ours (user, 2026-12-08: priced far less than the destructive ones).
+        private static readonly HashSet<int> DisruptionIds = new()
+        {
+            CardId.Waboku, CardId.ThreateningRoar, CardId.BookOfMoon, CardId.EnemyController, CardId.Shrink,
+            CardId.FiendishChain, CardId.MagicCylinder, CardId.Scapegoat, CardId.TelekineticPowerWell,
+        };
+
+        internal static bool IsDisruption(int id) => DisruptionIds.Contains(Normalize(id));
+
+        /// <summary>The chance their set card in this zone is one of those.</summary>
+        public double? DisruptionChance(int zone) =>
+            HasListData ? StopperIds.Where(IsDisruption).Sum(id => SetZoneChance(zone, id) ?? 0) : null;
+
         /// <summary>The same, stoppers that aren't traps only (Book of Moon...): what still works under Jinzo / Royal Decree.</summary>
         public double? QuickPlayStopChance(int zone) =>
             HasListData ? StopperIds.Where(id => (BotTest.Game.AI.Search.SearchHost.Type(id) & 0x4) == 0).Sum(id => SetZoneChance(zone, id) ?? 0) : null;
@@ -1027,7 +1043,10 @@ namespace BotTest.Game.AI.Brains
             if (!HasListData || unknownCards <= 0)
                 return null;
             var result = new double[thresholds.Length];
-            int seen = _seen.Where(kv => !IsExtra(kv.Key)).Sum(kv => kv.Value) + KnownHandCount;
+            var hits = new int[thresholds.Length];
+            bool sorted = true;
+            for (int t = 1; t < thresholds.Length; t++)
+                sorted &= thresholds[t - 1] <= thresholds[t];
             double included = 0;
             foreach (var (deck, weight) in Weights())
             {
@@ -1035,7 +1054,7 @@ namespace BotTest.Game.AI.Brains
                     continue; // lists their cards don't fit: thousands of them, next to nothing between them
                 included += weight;
                 // The list's unseen normal-summonable monsters by ATK.
-                var attackers = new List<(int Attack, int Count)>();
+                Array.Clear(hits);
                 foreach (var id in deck.Main.Keys)
                 {
                     if (!Data.Value.Kinds.TryGetValue(id, out char k) || k is not ('M' or 'F' or 'f'))
@@ -1046,19 +1065,49 @@ namespace BotTest.Game.AI.Brains
                     if (s.Level > maxLevel && !tagged)
                         continue;
                     int left = Remaining(deck, id);
-                    if (left > 0)
-                        attackers.Add((tagged || effectThreat != null && effectThreat(id) ? int.MaxValue : s.Attack, left));
+                    if (left <= 0)
+                        continue;
+                    int attack = tagged || effectThreat != null && effectThreat(id) ? int.MaxValue : s.Attack;
+                    if (sorted)
+                    {
+                        // Add at the last threshold this monster meets. A backward sum counts it
+                        // at every lower threshold, including any repeated threshold.
+                        int low = 0, high = thresholds.Length;
+                        while (low < high)
+                        {
+                            int mid = (low + high) / 2;
+                            if (thresholds[mid] <= attack)
+                                low = mid + 1;
+                            else
+                                high = mid;
+                        }
+                        if (low > 0)
+                            hits[low - 1] += left;
+                    }
+                    else
+                        for (int t = 0; t < thresholds.Length; t++)
+                            if (thresholds[t] <= attack)
+                                hits[t] += left;
                 }
+                if (sorted)
+                    for (int t = hits.Length - 2; t >= 0; t--)
+                        hits[t] += hits[t + 1];
                 // Their Extra Deck's attackers: the biggest left, made with BoardEvaluator.ExtraDeckAttackerChance.
                 int extraBest = 0;
                 foreach (var id in deck.Extra.Keys)
                     if (stats(id) is { } s && s.Attack > extraBest && Remaining(deck, id) > 0)
                         extraBest = s.Attack;
                 int draws = CountedDraws(deck, unknownCards);
+                int lastHits = -1;
+                double noneWithNoExtra = 0;
                 for (int t = 0; t < thresholds.Length; t++)
                 {
-                    int r = attackers.Where(a => a.Attack >= thresholds[t]).Sum(a => a.Count);
-                    double none = NoneDrawn(deck.MainSize, r, draws);
+                    if (lastHits != hits[t])
+                    {
+                        lastHits = hits[t];
+                        noneWithNoExtra = NoneDrawn(deck.MainSize, lastHits, draws);
+                    }
+                    double none = noneWithNoExtra;
                     if (extraBest >= thresholds[t] && thresholds[t] > 0)
                         none *= 1 - BoardEvaluator.ExtraDeckAttackerChance;
                     result[t] += weight * (1 - none);

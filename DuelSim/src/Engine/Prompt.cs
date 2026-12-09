@@ -20,7 +20,10 @@ internal sealed class Prompt
     public string Summary { get; init; } = string.Empty;
 
     public int Attempts { get; set; }
-    public TaskCompletionSource<byte[]> Response { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource<byte[]>? _response;
+    // Only full duels wait for a response. A search line answers directly on the worker.
+    public TaskCompletionSource<byte[]> Response =>
+        LazyInitializer.EnsureInitialized(ref _response, static () => new(TaskCreationOptions.RunContinuationsAsynchronously));
 }
 
 /// <summary>Builders for engine response buffers.</summary>
@@ -36,29 +39,29 @@ internal static class Responses
         if (indexes.Count == 0)
             return Int32(-1);
         var bytes = new byte[8 + indexes.Count * 4];
-        BitConverter.GetBytes(0).CopyTo(bytes, 0);
-        BitConverter.GetBytes((uint)indexes.Count).CopyTo(bytes, 4);
+        BitConverter.TryWriteBytes(bytes.AsSpan(4), (uint)indexes.Count);
         for (int i = 0; i < indexes.Count; i++)
-            BitConverter.GetBytes((uint)indexes[i]).CopyTo(bytes, 8 + i * 4);
+            BitConverter.TryWriteBytes(bytes.AsSpan(8 + i * 4), (uint)indexes[i]);
         return bytes;
     }
 
     /// <summary>The bot's [u8 count][u8 index...] packet, as a list.</summary>
     public static List<int> ReadByteList(byte[] packet)
     {
-        var list = new List<int>();
-        if (packet.Length == 0)
-            return list;
-        int count = packet[0];
-        for (int i = 0; i < count && 1 + i < packet.Length; i++)
+        int count = packet.Length == 0 ? 0 : Math.Min(packet[0], packet.Length - 1);
+        var list = new List<int>(count);
+        for (int i = 0; i < count; i++)
             list.Add(packet[1 + i]);
         return list;
     }
 
     public static int ReadInt(byte[] packet)
     {
-        var padded = new byte[4];
-        Array.Copy(packet, padded, Math.Min(4, packet.Length));
-        return BitConverter.ToInt32(padded, 0);
+        if (packet.Length >= sizeof(int))
+            return BitConverter.ToInt32(packet);
+        Span<byte> padded = stackalloc byte[sizeof(int)];
+        padded.Clear();
+        packet.CopyTo(padded);
+        return BitConverter.ToInt32(padded);
     }
 }

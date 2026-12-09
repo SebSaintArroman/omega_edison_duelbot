@@ -13,10 +13,9 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>
-        /// RULES deck.hold-monster-sets-for-battle and deck.hold-sets-for-battle (decided by deck.sets-after-battle, see
-        /// SetsWaitForMainPhase2Async in Battle/EnteringBattle.cs)
-        /// Sets (monsters and spells/traps) wait for Main Phase 2 when we attack this turn: setting first gains nothing (and set
-        /// spells/traps could be destroyed by a flipped Ryko). With no attack coming, set now. Removes the sets from the options.
+        /// RULE deck.sets-after-battle (see SetsWaitForMainPhase2Async in Battle/EnteringBattle.cs)
+        /// The brain's own order of play: when we attack this turn it attacks first and sets in Main Phase 2. Removes the sets
+        /// from the brain's own options only; the search still has them and weighs setting now itself (no block, no cost).
         /// </summary>
         private async Task<DecisionContext<IdleCmdData>> SetsWaitForBattleAsync(DecisionContext<IdleCmdData> context)
         {
@@ -24,28 +23,22 @@ namespace BotTest.Game.AI.Brains
                 !await SetsWaitForMainPhase2Async(context))
                 return context;
             var attackFirst = context.StateData;
-            foreach (var card in attackFirst.MonsterSetableCards ?? Array.Empty<DynamicCard>())
-                Hold(card.ID, MainAction.SetMonster, DeckRules.HoldMonsterSetsForBattle);
-            foreach (var card in attackFirst.SpellSetableCards ?? Array.Empty<DynamicCard>())
-                Hold(card.ID, MainAction.SetSpell, DeckRules.HoldSetsForBattle);
             attackFirst.MonsterSetableCards = Array.Empty<DynamicCard>();
             attackFirst.SpellSetableCards = Array.Empty<DynamicCard>();
             return context with { StateData = attackFirst };
         }
 
         /// <summary>
-        /// RULE deck.hold-monster-sets-for-battle (summon side)
-        /// Monster sets and blockers wait for Main Phase 2 when we attack this turn: setting first gains nothing, and the battle's
-        /// outcome may change what's worth setting. True: decide nothing now (the sets are held).
+        /// RULE deck.sets-after-battle (summon side)
+        /// The brain's own monster sets and blockers wait for Main Phase 2 when we attack this turn: the battle's outcome may
+        /// change what's worth setting. True: decide nothing now.
         /// </summary>
-        private async Task<bool> HoldMonsterSetsForBattleAsync(SummonSituation s)
+        private async Task<bool> MonsterSetsWaitForBattleAsync(SummonSituation s)
         {
-            if (!await SetsWaitForMainPhase2Async(s.Context) || !Rule(DeckRules.HoldMonsterSetsForBattle))
+            if (!await SetsWaitForMainPhase2Async(s.Context))
                 return false;
             if (s.Summonable.Count + s.Settable.Count > 0)
                 StapleNote(s.Context, "hold monster sets until Main Phase 2");
-            foreach (var card in s.Settable)
-                Hold(card.ID, MainAction.SetMonster, DeckRules.HoldMonsterSetsForBattle);
             return true;
         }
     }

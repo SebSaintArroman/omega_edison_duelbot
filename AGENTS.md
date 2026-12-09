@@ -8,3 +8,7 @@
 # DuelSim fidelity
 
 DuelSim simulates live duels. Use the same decision logic and information available to the live bot. Keep simulator-only facts, such as the opponent's exact decklist, in duel setup and result analysis. A hunch always identifies a card exactly. The hunch percentage controls how often that information is given. Without a hunch, use the bot's ordinary deck estimate.
+
+# Live bot latency
+
+For a follow-up on decision speed, read `DuelSim/latency-handoff.txt` for the previous benchmarks, rejected experiments and open leads.

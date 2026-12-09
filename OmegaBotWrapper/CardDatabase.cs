@@ -11,16 +11,21 @@ namespace OmegaBotWrapper
     public static class CardDatabase
     {
         private const int OpcodeIsCode = 0x40000100;
-        private static readonly ConcurrentDictionary<int, DBCardInfo?> _cache = new();
+        // Store completed lookups so readers in a search line can share the result task.
+        private static readonly ConcurrentDictionary<int, Task<DBCardInfo?>> _cache = new();
 
         /// <summary>Card data for an id, or null if unknown. Each id is fetched from Omega at most once.</summary>
-        public static async Task<DBCardInfo?> GetAsync(int id)
+        public static Task<DBCardInfo?> GetAsync(int id)
         {
             if (id <= 0)
-                return null;
+                return Task.FromResult<DBCardInfo?>(null);
             if (_cache.TryGetValue(id, out var cached))
                 return cached;
+            return FetchAsync(id);
+        }
 
+        private static async Task<DBCardInfo?> FetchAsync(int id)
+        {
             try
             {
                 var list = await DuelBotWrapper.GetMatchingCards(id, OpcodeIsCode);
@@ -29,7 +34,7 @@ namespace OmegaBotWrapper
                 // database: fall back to the official card the server reports as its alias.
                 if (info == null && _aliases.TryGetValue(id, out int alias) && alias != id)
                     info = await GetAsync(alias);
-                _cache[id] = info;
+                _cache[id] = Task.FromResult(info);
                 if (info is DBCardInfo found && !string.IsNullOrWhiteSpace(found.Name))
                     CardNames.Set(id, found.Name);
                 return info;
@@ -50,8 +55,13 @@ namespace OmegaBotWrapper
             if (info.ID <= 0)
                 return;
             // A cached miss (null: the server didn't know the id) is filled in too.
-            var kept = _cache.AddOrUpdate(info.ID, info, (_, old) => old ?? info);
-            if (kept is DBCardInfo k && k.ID == info.ID && !string.IsNullOrWhiteSpace(k.Name))
+            if (!_cache.TryGetValue(info.ID, out var kept) || kept.Result == null)
+            {
+                var replacement = Task.FromResult<DBCardInfo?>(info);
+                kept = _cache.AddOrUpdate(info.ID, static (_, value) => value,
+                    static (_, old, value) => old.Result == null ? value : old, replacement);
+            }
+            if (kept.Result is DBCardInfo k && k.ID == info.ID && !string.IsNullOrWhiteSpace(k.Name))
                 CardNames.Set(info.ID, k.Name);
         }
 
@@ -66,13 +76,13 @@ namespace OmegaBotWrapper
             if (id <= 0 || alias <= 0 || id == alias || !_aliases.TryAdd(id, alias))
                 return;
             // A miss cached before we knew the alias: look it up again next time.
-            if (_cache.TryGetValue(id, out var cached) && cached == null)
+            if (_cache.TryGetValue(id, out var cached) && cached.Result == null)
                 _cache.TryRemove(id, out _);
         }
 
         public static bool TryGetCached(int id, out DBCardInfo info)
         {
-            if (_cache.TryGetValue(id, out var cached) && cached is DBCardInfo found)
+            if (_cache.TryGetValue(id, out var cached) && cached.Result is DBCardInfo found)
             {
                 info = found;
                 return true;
