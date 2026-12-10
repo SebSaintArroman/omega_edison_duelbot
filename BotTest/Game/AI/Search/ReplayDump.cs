@@ -177,6 +177,7 @@ namespace BotTest.Game.AI.Search
             public List<int> EnemyKnownHand { get; set; } = new();
             public List<SearchHandHunch> EnemyHandHunches { get; set; } = new();
             public List<int> OwnHand { get; set; } = new();
+            public int OwnHandUnnamed { get; set; }
             public List<int> OwnDeck { get; set; } = new();
             public List<int> OwnGrave { get; set; } = new();
             public List<int> OwnBanished { get; set; } = new();
@@ -232,7 +233,7 @@ namespace BotTest.Game.AI.Search
                 Attack = v.AttackInProgress is { } a
                     ? new[] { a.Player, a.Attacker.Code, a.Attacker.Zone, a.Target?.Code ?? 0, a.Target?.Zone ?? -1 } : null,
                 LifePoints = v.LifePoints.ToArray(),
-                EnemyKnownHand = v.EnemyKnownHand.ToList(), OwnHand = v.OwnHand.ToList(), OwnDeck = v.OwnDeck.ToList(), OwnGrave = v.OwnGrave.ToList(),
+                EnemyKnownHand = v.EnemyKnownHand.ToList(), OwnHand = v.OwnHand.ToList(), OwnHandUnnamed = v.OwnHandUnnamed, OwnDeck = v.OwnDeck.ToList(), OwnGrave = v.OwnGrave.ToList(),
                 EnemyHandHunches = v.EnemyHandHunches.ToList(),
                 OwnBanished = v.OwnBanished.ToList(), OwnExtra = v.OwnExtra.ToList(),
                 OwnMonsters = v.OwnMonsters.Select(CardDto.Of).ToList(), OwnSpells = v.OwnSpells.Select(CardDto.Of).ToList(),
@@ -266,7 +267,7 @@ namespace BotTest.Game.AI.Search
                     BattlePhaseDone = BattlePhaseDone, FirstTurnOfDuel = FirstTurnOfDuel, RealTurn = RealTurn, InBattlePhase = InBattlePhase,
                     StrategicState = StrategicState, OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
                     DrawsAtStart = DrawsAtStart, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
-                    LylaEffectUsed = LylaEffectUsed, ColdWaveActive = ColdWaveActive, EnemyLikelySetDefense = EnemyLikelySetDefense,
+                    LylaEffectUsed = LylaEffectUsed, OwnHandUnnamed = OwnHandUnnamed, ColdWaveActive = ColdWaveActive, EnemyLikelySetDefense = EnemyLikelySetDefense,
                     EnemyHonestSuspected = EnemyHonestSuspected,
                     TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
                 };

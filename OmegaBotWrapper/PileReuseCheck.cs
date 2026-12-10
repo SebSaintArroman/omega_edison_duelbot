@@ -6,18 +6,19 @@ using OmegaBotWrapper.Struct;
 namespace OmegaBotWrapper
 {
     /// <summary>
-    /// CHECK ONLY: nothing is reused yet. Omega answers one request per two frames, and most of a prompt's card reads are graveyard and
-    /// banished cards (2026-12-10). This remembers each one and, when it is read again with its pile unchanged, logs whether the kept copy
-    /// would have matched. While no prompt is waiting it also reads those cards ahead and re-checks them, one request at a time.
+    /// Omega answers one request per two frames, and most of a prompt's card reads are graveyard and banished cards. Each one read is kept,
+    /// and answers the next read of it at our Main / Battle Phase menus while its pile (read afresh each prompt) is unchanged; chain
+    /// windows and every other prompt read afresh. (Checked first, 2026-12-10: 476 reusable reads and 2544 re-checks, none differed.)
+    /// While no prompt is waiting those cards are read ahead and re-checked, one request at a time; any difference is logged.
     /// </summary>
     public partial class DuelBotWrapper
     {
-        private sealed record KeptCard(int[] Pile, Dictionary<string, string> Facts);
+        private sealed record KeptCard(int[] Pile, Dictionary<string, string> Facts, DynamicCard Card);
 
         private readonly Dictionary<(bool Theirs, int Controller, int Location, int Sequence), KeptCard> _keptPileCards = new();
         private readonly object _keptLock = new();
         private int _keptSerial = -1;
-        private int _reusable, _differed, _deadChecks, _deadDiffered;
+        private int _reused, _differed, _deadChecks, _deadDiffered;
 
         private static readonly System.Reflection.FieldInfo[] CardFields = typeof(DynamicCard).GetFields();
         private static readonly JsonSerializerOptions FactJson = new() { IncludeFields = true };
@@ -35,6 +36,28 @@ namespace OmegaBotWrapper
             catch { return Array.Empty<OmegaDuelLog.Link>(); } // best effort: the board reads stand
         }
 
+        private int _duelLogRead;
+
+        /// <summary>The duel log's lines since the last call that nothing reads yet (cards moving, among others; draws are already gone).
+        /// Kept in our log to learn how Omega words them. Live only.</summary>
+        public async Task<IReadOnlyList<(bool Bot, string Text)>> NewDuelLogLinesAsync()
+        {
+            if (!LiveApi)
+                return Array.Empty<(bool, string)>();
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
+                if (await _api.GetDuelLog(limit.Token) is not { } log)
+                    return Array.Empty<(bool, string)>();
+                var entries = OmegaDuelLog.Parse(log);
+                // A shorter log is a new duel's.
+                int from = entries.Count < _duelLogRead ? 0 : _duelLogRead;
+                _duelLogRead = entries.Count;
+                return entries.Skip(from).Where(e => e.Text.Length > 0).Select(e => (e.Bot, e.Text)).ToList();
+            }
+            catch { return Array.Empty<(bool, string)>(); }
+        }
+
         private bool LiveApi => _api.GetType() == typeof(OmegaApiClient);
 
         private static bool IsPile(int location) => location is (int)CardLocation.Grave or (int)CardLocation.Removed;
@@ -43,6 +66,25 @@ namespace OmegaBotWrapper
         {
             var side = controller == 0 ? field.OwnSide : field.EnemySide;
             return location == (int)CardLocation.Grave ? side.Grave : side.Banish;
+        }
+
+        /// <summary>The kept copy of a graveyard or banished card, when this prompt may use it: our Main or Battle Phase menu, the pile as it
+        /// was when the card was read, and no chain was targeting from or onto it then. Null: read it.</summary>
+        private async Task<DynamicCard?> KeptPileCardAsync(int controller, int location, int sequence)
+        {
+            if (!LiveApi || !IsPile(location) ||
+                (BotState)CurrentStateHeader.CurrentStateCode is not (BotState.SelectIdleCmd or BotState.SelectBattleCmd))
+                return null;
+            var pile = PileOf(await GetBotFieldInfo(), controller, location);
+            lock (_keptLock)
+            {
+                if (pile == null || _keptSerial != DuelSerial || !_keptPileCards.TryGetValue((false, controller, location, sequence), out var kept) ||
+                    !kept.Pile.AsSpan().SequenceEqual(pile) || kept.Card.ID != pile[sequence] ||
+                    kept.Card.CurrentChainTargets is { Length: > 0 } || kept.Card.ChainOnlyOwnTargets is { Length: > 0 })
+                    return null;
+                _reused++;
+                return kept.Card;
+            }
         }
 
         /// <summary>A graveyard or banished card was just read for this prompt: compared with the kept copy, then kept.</summary>
@@ -75,7 +117,7 @@ namespace OmegaBotWrapper
                 {
                     var changed = facts.Where(f => kept.Facts.GetValueOrDefault(f.Key) != f.Value)
                         .Select(f => $"{f.Key} {kept.Facts.GetValueOrDefault(f.Key)} -> {f.Value}").ToList();
-                    if (deadTime) _deadChecks++; else _reusable++;
+                    if (deadTime) _deadChecks++;
                     if (changed.Count > 0)
                     {
                         if (deadTime) _deadDiffered++; else _differed++;
@@ -84,23 +126,23 @@ namespace OmegaBotWrapper
                                $"{(deadTime ? "waiting" : $"{(BotState)CurrentStateHeader.CurrentStateCode}")}): {string.Join("; ", changed)}";
                     }
                 }
-                _keptPileCards[key] = new KeptCard((int[])pile.Clone(), facts);
+                _keptPileCards[key] = new KeptCard((int[])pile.Clone(), facts, card);
             }
             if (note != null)
                 LogNote(note);
         }
 
-        /// <summary>After an answer: how many of this prompt's reads a kept copy could have replaced.</summary>
+        /// <summary>After an answer: this prompt's reads answered from kept copies, and the re-checks since the last report.</summary>
         private void ReportPileCheck()
         {
             string note;
             lock (_keptLock)
             {
-                if (_reusable + _deadChecks == 0)
+                if (_reused + _differed + _deadChecks == 0)
                     return;
-                note = $"pile reuse check: {_reusable} read(s) could have been reused, {_differed} would have differed; " +
+                note = $"pile reuse: {_reused} read(s) answered from kept copies; {_differed} fresh read(s) differed from theirs; " +
                        $"{_deadChecks} re-check(s) while waiting, {_deadDiffered} differed";
-                _reusable = _differed = _deadChecks = _deadDiffered = 0;
+                _reused = _differed = _deadChecks = _deadDiffered = 0;
             }
             LogNote(note);
         }

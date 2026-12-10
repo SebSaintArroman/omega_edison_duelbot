@@ -1826,6 +1826,15 @@ namespace BotTest.Game.AI.Brains
                 double before = value;
                 var card = _values.Get(code, side);
                 bool setTrap = !faceUp && IsKnownTrap(code);
+                // Our Black Whirlwind with no Blackwing to summon does nothing face-up: worth what it was in hand (it counts 1 on the field in
+                // CardAdvantageDelta, so only the difference here), not more (2026-12-10: activated to bank its field value).
+                if (faceUp && side == 0 && SearchHost.Is(code, BlackWhirlwind) && !s.HandCodes.Any(IsBlackwingMonster))
+                {
+                    Add("Face-up spells/traps: idle, as in hand", PlusOneBonus * (HandCardValue(code, 0) - 1));
+                    if (into != null && value != before)
+                        into("By card" + SubPart + CardNames.GetWithId(code), value - before);
+                    continue;
+                }
                 if (faceUp)
                     AddPair("Face-up spells/traps: base value", FaceUpSpellBase, "Face-up spells/traps: effects", Effect(card.Field, FieldEffectWeight));
                 else if (setTrap)
@@ -1841,6 +1850,9 @@ namespace BotTest.Game.AI.Brains
             }
             return value;
         }
+
+        private static bool IsBlackwingMonster(int code) =>
+            (SearchHost.Type(code) & 0x1) != 0 && SearchHost.Cards.Get(code)?.SetCodes().Any(set => (set & 0x0fff) == 0x33) == true;
 
         internal const string SideMonsterEffects = "Face-up monsters: effects";
         internal const string SideOverrides = "Card value overrides";

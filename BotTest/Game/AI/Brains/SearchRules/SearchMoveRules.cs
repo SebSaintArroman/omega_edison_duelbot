@@ -81,7 +81,21 @@ namespace BotTest.Game.AI.Brains
                 OpponentLikelySetDefense: _view.EnemyLikelySetDefense,
                 HonestSuspected: _view.EnemyHonestSuspected,
                 OpponentGrave: theirs?.GraveCodes ?? _view.EnemyGrave,
-                OpponentHand: theirs?.HandCodes ?? _view.EnemyKnownHand);
+                OpponentHand: theirs?.HandCodes ?? _view.EnemyKnownHand,
+                NothingOfTheirsOnField: theirs is { Monsters.Count: 0, SpellCodes.Count: 0 },
+                WarChariotReady: theirs != null && KnownWarChariotSet(theirs) &&
+                    theirs.Monsters.Any(monster => monster.FaceUp && CardRules.IsGladiatorBeast(monster.Code)));
+
+        // A War Chariot we know of (seen or hunched), still set on this board.
+        private bool KnownWarChariotSet(SideSummary theirs) =>
+            _view.EnemySpells.Any(card => card.Code > 0 && SearchHost.Is(card.Code, CardId.GladiatorBeastWarChariot)) &&
+            theirs.SpellCodes.Any(card => !card.FaceUp && SearchHost.Is(card.Code, CardId.GladiatorBeastWarChariot));
+
+        /// <summary>Gorz in hand and nothing of ours on the field but draw traps, however many: using them all clears the way.</summary>
+        internal static bool OnlyDrawTrapsKeepGorzOut(int ourMonsters, IEnumerable<int> ourSpellTraps, IEnumerable<int> ourHand) =>
+            ourMonsters == 0 && ourSpellTraps.Any() &&
+            ourSpellTraps.All(code => SearchHost.Is(code, JarOfGreed) || SearchHost.Is(code, LegacyOfYataGarasu)) &&
+            ourHand.Any(code => SearchHost.Is(code, GorzTheEmissaryOfDarkness));
 
         // Machina Jinzo only (_mstOwnFutureFusion): our own face-up Future Fusion in the Draw Phase, the one own
         // card MST may target. No other deck, whatever it plays.
@@ -590,9 +604,8 @@ namespace BotTest.Game.AI.Brains
             bool battleWouldKillUs = inAttackDeclaration && host != null &&
                 CardRules.BattleWouldKillUs(battlers.Own, battlers.Opponent, host.TurnPlayer == 0, host.LifePoints(0));
             bool opponentIsAttacking = host?.IsOpponentAttacking(0) == true;
-            bool drawTrapException = opponentIsAttacking && ourSide != null &&
-                ourSide.Monsters.Count + ourSide.SpellCodes.Count == 1 &&
-                ourSide.HandCodes.Any(code => SearchHost.Is(code, GorzTheEmissaryOfDarkness));
+            bool drawTrapException = opponentIsAttacking && ourSide != null && OnlyDrawTrapsKeepGorzOut(
+                ourSide.Monsters.Count, ourSide.SpellCodes.Select(spell => spell.Code), ourSide.HandCodes);
             if (host is { TurnPlayer: 0, Phase: (int)DuelPhase.Standby })
             {
                 int realTurn = _view.RealTurn + host.Turn - _rootTurn;
@@ -618,13 +631,46 @@ namespace BotTest.Game.AI.Brains
                 OwnMonsterIds = ourSide?.Monsters.Select(monster => monster.Code).ToArray(),
                 OpponentIsAttacking = opponentIsAttacking,
                 InDamageStep = inDamageStep, InAttackDeclaration = inAttackDeclaration, BattleWouldKillUs = battleWouldKillUs, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
-                OwnBattlerIsGladiator = battlers is { Own: { } battlingOwn } && CardRules.IsGladiatorBeast(battlingOwn.ID),
+                ShieldWarriorNeeded = ShieldWarriorNeeded(host, battlers),
                 DrawTrapException = drawTrapException,
                 OwnFutureFusionInDrawPhase = OwnFutureFusionInDrawPhase(host, ourSide),
                 BattleAhead = ourTurn && host != null && RealPhase(host) == (int)DuelPhase.Main1,
                 Phase = host != null ? RealPhase(host) : -1,
                 OpponentSetThisTurn = host?.SetThisTurnSpellTraps(1) ?? -1,
             };
+        }
+
+        /// <summary>Our battling Gladiator Beast would be destroyed, or losing our battling monster means certain death this turn; with no
+        /// Shield Warrior of ours already on this chain and no Waboku of ours this turn.</summary>
+        private bool ShieldWarriorNeeded(DuelHost? host, (DynamicCard? Own, DynamicCard? Opponent) battlers) =>
+            host != null && battlers is { Own: { } own, Opponent: { } opponent } &&
+            (CardRules.GladiatorWouldBeDestroyed(own, opponent) || NeededToSurvive(host, own, opponent)) &&
+            !host.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, ShieldWarrior)) &&
+            !host.ActivatedInTurn(0, host.Turn).Any(id => SearchHost.Is(id, Waboku)) &&
+            !(host.Turn == _rootTurn && _view.ActivatedThisTurn.Any(id => SearchHost.Is(id, Waboku)));
+
+        /// <summary>Their turn, and only keeping the monster they attack stops a certain death (CardRules.KeepingBattlerSurvivesTheTurn).
+        /// Not certain while we hold something else that stops an attack.</summary>
+        private bool NeededToSurvive(DuelHost host, DynamicCard own, DynamicCard attacker)
+        {
+            if (host.TurnPlayer != 1)
+                return false;
+            var ours = host.Summary(0);
+            if (ours.GraveCodes.Any(id => SearchHost.Is(id, NecroGardna)) || ours.HandCodes.Any(id => SearchHost.Is(id, BattleFader)) ||
+                ours.SpellCodes.Any(card => !card.FaceUp && (SearchHost.Is(card.Code, MirrorForce) || SearchHost.Is(card.Code, DimensionalPrison) ||
+                    SearchHost.Is(card.Code, Waboku) || SearchHost.Is(card.Code, CompulsoryEvacuationDevice))))
+                return false;
+            var toCome = new List<int>();
+            var others = new List<(int, int, bool)>();
+            for (int zone = 0; zone < 5; zone++)
+            {
+                if (zone != attacker.CurrentCoordinates.Sequence && host.CardAt(0, 1, (int)CardLocation.MonsterZone, zone) is { Attacked: false } theirs &&
+                    (theirs.Position & (byte)CardPosition.FaceUpAttack) != 0)
+                    toCome.Add(theirs.Attack);
+                if (zone != own.CurrentCoordinates.Sequence && host.CardAt(0, 0, (int)CardLocation.MonsterZone, zone) is { ID: > 0 } mine)
+                    others.Add((mine.Attack, mine.Defense, (mine.Position & (byte)CardPosition.FaceUpAttack) != 0));
+            }
+            return CardRules.KeepingBattlerSurvivesTheTurn(host.LifePoints(0), own, attacker, toCome, others);
         }
 
         private bool BackrowDoomedByDeck(DuelHost? host) =>
@@ -885,6 +931,7 @@ namespace BotTest.Game.AI.Brains
                 CanWinThisTurn = activationContext.CanWinThisTurn,
                 OwnMonsterIds = activationContext.OwnMonsterIds,
                 BattleAhead = activationContext.BattleAhead,
+                ShieldWarriorNeeded = activationContext.ShieldWarriorNeeded,
             };
             var mandatory = list.Where(option => option.Key.StartsWith("chain:", StringComparison.Ordinal) &&
                 ((CardRuleRegistry.TagsFor(SearchActions.KeyCardId(option.Key), ruleContext) & TagRules.Tag.ActivateAtFirstOpportunity) != 0 ||

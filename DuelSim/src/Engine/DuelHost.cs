@@ -53,6 +53,8 @@ internal sealed partial class DuelHost : IDisposable
     private readonly Dictionary<(byte, byte, uint), List<LocInfo>> _chainTargets = new();
     private LocInfo? _lastChainCard;
     private LocInfo? _previousChainCard;
+    // The card each of those links was activated as: it can have left that place (Skill Successor banishes itself as its cost).
+    private int _lastChainCode, _previousChainCode;
     private (LocInfo Attacker, LocInfo? Target)? _attack;
     internal int AttackDeclarations { get; private set; }
     private (byte, byte, uint)? _declaredAttacker;
@@ -362,20 +364,20 @@ internal sealed partial class DuelHost : IDisposable
     internal SearchChainLink CurrentSearchChain(int viewer)
     {
         lock (_core)
-            return SearchChainAt(viewer, _lastChainCard, _lastChainPlayer);
+            return SearchChainAt(viewer, _lastChainCard, _lastChainPlayer, _lastChainCode);
     }
 
     internal SearchChainLink PreviousSearchChain(int viewer)
     {
         lock (_core)
-            return SearchChainAt(viewer, _previousChainCard, _previousChainCard is { } link ? link.Controller : -1);
+            return SearchChainAt(viewer, _previousChainCard, _previousChainCard is { } link ? link.Controller : -1, _previousChainCode);
     }
 
-    private SearchChainLink SearchChainAt(int viewer, LocInfo? location, int player)
+    private SearchChainLink SearchChainAt(int viewer, LocInfo? location, int player, int activatedAs)
     {
         if (location is not { } link)
             return new SearchChainLink(-1, 0, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
-        int code = QueryCard(link.Controller, link.Location, link.Sequence)?.Code ?? 0;
+        int code = activatedAs > 0 ? activatedAs : QueryCard(link.Controller, link.Location, link.Sequence)?.Code ?? 0;
         if (!_chainTargets.TryGetValue(link.Key, out var locations))
             return new SearchChainLink(Relative(viewer, player), code, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
         var targets = locations.Select(target => QueryCard(target.Controller, target.Location, target.Sequence)?.Code ?? 0)
@@ -577,8 +579,8 @@ internal sealed partial class DuelHost : IDisposable
                 if (triggerController < 2 && _cards.Get(code)?.Text is { } wipeText &&
                     System.Text.RegularExpressions.Regex.IsMatch(wipeText, @"destroy all (Spells?|Spell(/| and )Trap)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     _wipeInChain[triggerController] = true;
-                _previousChainCard = _lastChainCard;
-                _lastChainCard = card;
+                (_previousChainCard, _previousChainCode) = (_lastChainCard, _lastChainCode);
+                (_lastChainCard, _lastChainCode) = (card, code);
                 if (_summonWindow && triggerController == _lastSummonPlayer &&
                     (code == _lastSummonedCardId || _cards.Get(code)?.Alias == _lastSummonedCardId || _cards.Get(_lastSummonedCardId)?.Alias == code))
                     _summonEffectChained = true;

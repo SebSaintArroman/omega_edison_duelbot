@@ -235,10 +235,12 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 
-            // Shield Warrior: a hard card rule (user 2026-12-09, comments 10 and 23): only ever to keep a Gladiator Beast of ours alive in the
-            // battle. Never for any other monster, and never with no battle (banished at Battle Start for nothing, 170633 #18).
-            new(new[] { CardId.ShieldWarrior }, TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => context.OwnBattlerIsGladiator ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
+            // Shield Warrior: a hard card rule (user 2026-12-09, comments 10 and 23; 2026-12-10): always to keep a Gladiator Beast of ours that
+            // would be destroyed alive in the battle, one per battle. Any other monster only when we would certainly die this turn without
+            // it. Never with no battle (banished at Battle Start for nothing, 170633 #18). (TagsToDisableWhen lifts tags: it was written
+            // backwards until 2026-12-10.)
+            new(new[] { CardId.ShieldWarrior }, TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity,
+                TagsToDisableWhen: context => context.ShieldWarriorNeeded ? TagRules.Tag.DoNotActivate : TagRules.Tag.ActivateAtFirstOpportunity),
 
             // Blackwing - Sirocco the Dawn Never without another Blackwing of ours on the field. Never onto their
             // empty field, unless the boost makes one lethal attack; a one-attack lethal
@@ -282,8 +284,12 @@ namespace BotTest.Game.AI.Brains
 
             // Dark Armed Dragon Its effect never while Stardust Dragon is on their field (it negates the destroy):
             // no on-summon activation either. Still summoned, it can attack Stardust.
+            // The activation is a free choice, not forced, with nothing of theirs to destroy (only our own cards would be) or into a
+            // War Chariot we know can negate it.
             new(new[] { DarkArmedDragon }, TagRules.Tag.AnswersAnyThreat | TagRules.Tag.ActivateOnSummon | TagRules.Tag.NeverSummonInDefence | TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => context.StardustUp ? TagRules.Tag.ActivateOnSummon : TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => context.StardustUp ? TagRules.Tag.ActivateOnSummon
+                    : context.NothingOfTheirsOnField || context.WarChariotReady ? TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateOnSummon
+                    : TagRules.Tag.DoNotActivate,
                 TargetPriority: (summonWindow, hint, card) => summonWindow && hint == DHint.DESTROY &&
                     (card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone ||
                      card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone &&

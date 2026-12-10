@@ -407,9 +407,15 @@ namespace BotTest.Game.AI.Brains
                     var deck = (await CurrentField.GetBotField()).OwnSide.Main ?? Array.Empty<int>();
                     // Their monsters too: Dark Armed Dragon's on-summon activation is off while Stardust Dragon is
                     // on their field.
+                    var theirMonsters = await GetEnemyMonsterCardsAsync();
+                    var theirSpells = await GetEnemySpellCardsAsync();
+                    var theirFaceUp = theirMonsters.Where(monster => monster.ID > 0 && monster.IsFaceup()).Select(monster => monster.ID).ToArray();
                     var summonContext = new CardRuleRegistry.Context(deck, Array.Empty<int>(), 0, 0, 0, false, IsOurTurn: true,
-                        OpponentMonsterIds: (await GetEnemyMonsterCardsAsync()).Where(monster => monster.ID > 0 && monster.IsFaceup())
-                            .Select(monster => monster.ID).ToArray());
+                        OpponentMonsterIds: theirFaceUp,
+                        NothingOfTheirsOnField: theirMonsters.Count == 0 && theirSpells.Count == 0,
+                        WarChariotReady: theirFaceUp.Any(CardRules.IsGladiatorBeast) && theirSpells.Any(card => !card.IsFaceup() &&
+                            OpponentDeck.SetIdentity(false, card.CurrentCoordinates.Sequence) is int known &&
+                            SearchHost.Is(known, CardId.GladiatorBeastWarChariot)));
                     if ((CardRuleRegistry.TagsFor(cards[summoned].ID, summonContext) & TagRules.Tag.ActivateOnSummon) != 0)
                     {
                         MarkStapleActivated(cards[summoned].ID); // its follow-up prompts (Card Trooper's number) know it's ours

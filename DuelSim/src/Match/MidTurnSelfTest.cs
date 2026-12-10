@@ -312,7 +312,111 @@ internal static class MidTurnSelfTest
         EffectHistoryChecks(Check);
         CheckOmegaDuelLog(Check);
         CheckActivationRulesEveryMenu(cards, scripts, Check);
+        CheckGhostPicksRecordedTarget(cards, scripts, Check);
+        CheckUnnamedDrawStandIns(Check);
+        CheckShieldWarriorRule(Check);
+        CheckDrawTrapsForGorz(Check);
+        CheckDarkArmedForcedOnlyWithATarget(Check);
         return failures;
+    }
+
+    // A ghost's own pick matters when its target function acts on it: Sirocco's attack lock keeps the picked monster's field id
+    // (2026-12-10: the lock landed on Sirocco, the first offered, and no line could attack with Bora).
+    private static void CheckGhostPicksRecordedTarget(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        const int Sirocco = 75498415, Bora = 49003716;
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        var p = new SearchPosition { StartTurn = 4, MidTurnPhase = Ocg.PhaseMain1 };
+        p.Add(Sirocco, 0, Ocg.LocMZone, 2, Ocg.PosFaceUpAttack);
+        p.Add(Bora, 0, Ocg.LocMZone, 3, Ocg.PosFaceUpAttack);
+        p.Add(Laquari, 1, Ocg.LocMZone, 1, Ocg.PosFaceUpAttack);
+        p.Add(Laquari, 1, Ocg.LocDeck, 0, Ocg.PosFaceDown);
+        p.Ghosts.Add(new(Sirocco, 1207974641, new[] { Bora }, 0, "Sirocco the Dawn on Bora"));
+        using var host = engine.Load(p.ToLua(DuelHost.PuzzleFlags), out var error);
+        if (host == null)
+        {
+            check("Sirocco ghost board loads", false, error ?? "");
+            return;
+        }
+        host.MidTurn = p.BuildMidTurnStart();
+        for (int i = 0; i < 8 && host.NextPrompt(5) is { } prompt; i++)
+        {
+            if (prompt.Data is IdleCmdData idle && idle.CanBattlePhase)
+                host.Respond(prompt, prompt.Translate(SearchActions.Packet((int)MainAction.ToBattlePhase, 0))!);
+            else if (prompt.Data is BattleCmdData battle)
+            {
+                var attackers = (battle.AttackableCards ?? Array.Empty<DynamicCard>()).Select(c => c.ID).ToList();
+                check("a ghosted Sirocco leaves its recorded target (Bora) able to attack", attackers.SequenceEqual(new[] { Bora }),
+                    $"attackers [{string.Join(", ", attackers)}]");
+                return;
+            }
+            else
+                host.Respond(prompt, prompt.Fallbacks[0]);
+        }
+        check("a ghosted Sirocco leaves its recorded target (Bora) able to attack", false, "no battle prompt");
+    }
+
+    // A drawn card Omega hasn't named yet (2026-12-10, Allure of Darkness' second draw): the line's own draw stands in for it, but
+    // not as a choice of a card pick the real list didn't offer.
+    private static void CheckUnnamedDrawStandIns(Action<string, bool, string> check)
+    {
+        const int Bora = 49003716, Sirocco = 75498415, HeavyStorm = 19613556;
+        var start = new SearchView { RealTurn = 2 };
+        start.OwnHand.Add(Bora);
+        var at = new SearchView { RealTurn = 2, OwnHandUnnamed = 1 };
+        at.OwnHand.Add(Bora);
+        var replay = TurnReplay.Prepare(start, true, 2, new[] { new ReplayCheckpoint(BotState.SelectCard, (int)Ocg.PhaseMain1, at, null) });
+        string Key(string hand, string options) => $"SelectCard|8000|8000|{hand}|||#|+0|+0|#{options}";
+        string real = Key($"{Bora}", $"card:{Bora}@hand");
+        bool Same(string line) => replay.SameCheckpointBoard(line, real, (int)Ocg.PhaseMain1);
+        check("an unnamed draw: the line's stand-in card is allowed", Same(Key($"{HeavyStorm},{Bora}", $"card:{Bora}@hand")), "");
+        check("an unnamed draw: not a stand-in the real pick would have offered",
+            !Same(Key($"{Bora},{Sirocco}", $"card:{Bora}@hand;card:{Sirocco}@hand")), "");
+        check("an unnamed draw: not two stand-ins for one", !Same(Key($"{HeavyStorm},{Bora},{Sirocco}", $"card:{Bora}@hand")), "");
+    }
+
+    // Dark Armed Dragon (2026-12-10): its on-summon activation was forced with nothing of theirs on the field, or into a known
+    // War Chariot.
+    private static void CheckDarkArmedForcedOnlyWithATarget(Action<string, bool, string> check)
+    {
+        TagRules.Tag Tags(bool nothing, bool chariot) => CardRuleRegistry.TagsFor(DarkArmedDragon,
+            new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false,
+                NothingOfTheirsOnField: nothing, WarChariotReady: chariot)) & (TagRules.Tag.ActivateOnSummon | TagRules.Tag.DoNotActivate);
+        check("Dark Armed Dragon: activates on summon with a target", Tags(false, false) == TagRules.Tag.ActivateOnSummon, Tags(false, false).ToString());
+        check("Dark Armed Dragon: not forced with nothing of theirs", Tags(true, false) == 0, Tags(true, false).ToString());
+        check("Dark Armed Dragon: not forced into a known War Chariot", Tags(false, true) == 0, Tags(false, true).ToString());
+    }
+
+    // Jar of Greed / Legacy of Yata-Garasu with Gorz in hand (2026-12-10: only a single one counted, so two locked each other out).
+    private static void CheckDrawTrapsForGorz(Action<string, bool, string> check)
+    {
+        static bool Clear(int monsters, int[] spells, int[] hand) => SearchMoveRules.OnlyDrawTrapsKeepGorzOut(monsters, spells, hand);
+        var gorz = new[] { GorzTheEmissaryOfDarkness };
+        check("draw traps for Gorz: one", Clear(0, new[] { JarOfGreed }, gorz), "");
+        check("draw traps for Gorz: several", Clear(0, new[] { JarOfGreed, LegacyOfYataGarasu, JarOfGreed }, gorz), "");
+        check("draw traps for Gorz: not beside another card", !Clear(0, new[] { JarOfGreed, DimensionalPrison }, gorz) &&
+            !Clear(1, new[] { JarOfGreed }, gorz), "");
+        check("draw traps for Gorz: not without Gorz", !Clear(0, new[] { JarOfGreed }, Array.Empty<int>()), "");
+    }
+
+    // Shield Warrior (2026-12-10: the rule was backwards, lifting the ban for every monster but a Gladiator Beast).
+    private static void CheckShieldWarriorRule(Action<string, bool, string> check)
+    {
+        TagRules.Tag Tags(bool needed) => CardRuleRegistry.TagsFor(ShieldWarrior,
+            new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false, ShieldWarriorNeeded: needed));
+        check("Shield Warrior: used when our Gladiator Beast would be destroyed",
+            (Tags(true) & (TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity)) == TagRules.Tag.ActivateAtFirstOpportunity, Tags(true).ToString());
+        check("Shield Warrior: never otherwise",
+            (Tags(false) & (TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity)) == TagRules.Tag.DoNotActivate, Tags(false).ToString());
+        static DynamicCard InAttack(int attack) => new() { ID = 1, Attack = attack, Position = (byte)CardPosition.FaceUpAttack };
+        var none = Array.Empty<(int, int, bool)>();
+        // 2000 LP; our 1900 attacked by 2100 (200 damage), one more 1800 attacker to come: exactly lethal without our monster.
+        check("Shield Warrior: certain death without our monster",
+            CardRules.KeepingBattlerSurvivesTheTurn(2000, InAttack(1900), InAttack(2100), new[] { 1800 }, none), "");
+        check("Shield Warrior: not when we'd live anyway",
+            !CardRules.KeepingBattlerSurvivesTheTurn(2100, InAttack(1900), InAttack(2100), new[] { 1800 }, none), "");
+        check("Shield Warrior: not when keeping it wouldn't save us",
+            !CardRules.KeepingBattlerSurvivesTheTurn(2000, InAttack(1900), InAttack(2100), new[] { 2500, 2500 }, none), "");
     }
 
     private static void CheckAttackDeclarationCounts(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)

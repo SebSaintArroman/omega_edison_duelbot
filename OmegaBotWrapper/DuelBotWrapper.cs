@@ -567,8 +567,10 @@ namespace OmegaBotWrapper
                 // Confirm what the bot can see before spending a request on a zone reported as hidden or empty.
                 var other = liveField && publicId != 0
                     ? PublicViewAsync(controller, location, sequence) : null;
-                var card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
-                CheckPileRead(theirs: false, controller, location, sequence, card);
+                var keptCopy = await KeptPileCardAsync(controller, location, sequence);
+                var card = keptCopy ?? await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
+                if (keptCopy == null)
+                    CheckPileRead(theirs: false, controller, location, sequence, card);
                 // Omega counts the targets on their card from their side (0 = them, 1 = us). Everything here, DuelSim included,
                 // counts from ours.
                 bool theirCard = controller == 1 && LiveApi;

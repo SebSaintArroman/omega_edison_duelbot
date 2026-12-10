@@ -1664,6 +1664,11 @@ namespace BotTest.Game.AI.Search
                                              .Select(c => c.View.AttackInProgress!.Value.Attacker).Distinct()
                                              .GroupBy(a => Canon(a.Code)).All(g => _attacked.GetValueOrDefault(g.Key) >= g.Count());
                         }
+                        // The root is in an attack the line is making, and everything unmatched is a pass from before it that the engine
+                        // never offered (2026-12-10: Omega's Battle Start window, then their attack and Skill Successor).
+                        if (!samePasses && rootWindow.View.AttackInProgress != null && SameAttack(rootWindow.View, activeAttack))
+                            samePasses = checkpoints.Skip(_next).Take(checkpoints.Count - 1 - _next)
+                                .All(c => c is { State: BotState.SelectChain, Answer.Key: "pass", ChainCard: <= 0 } && c.View.AttackInProgress == null);
 if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         {
                             _next = checkpoints.Count - 1;
@@ -2173,13 +2178,15 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
         /// <summary>
         /// Our draw effect's cards still hidden at the real prompt (Omega names them a prompt later: Allure of Darkness' banish prompt
         /// shows its two draws as "?"): the line's hand may hold, beyond the real game's known cards, cards this turn really drew
-        /// (Start.ForcedDraws), and their own options leave the line's list. Everything else must match.
+        /// (Start.ForcedDraws) and as many others as the real hand had unnamed (never named by this prompt, the line's own draw stands
+        /// in: 2026-12-10, Allure's Heavy Storm), and their own options leave the line's list. Everything else must match.
         /// </summary>
         private bool SameBoardButHiddenDraws(string line, string real)
         {
             var actual = line.Split('|');
             var expected = real.Split('|');
-            if (actual.Length != expected.Length || actual.Length <= 3 || Start.ForcedDraws.Count == 0)
+            int unnamed = Checkpoints.Count == 0 ? 0 : Checkpoints.Max(c => c.View.OwnHandUnnamed);
+            if (actual.Length != expected.Length || actual.Length <= 3 || Start.ForcedDraws.Count == 0 && unnamed == 0)
                 return false;
             var hand = actual[3].Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
             var known = expected[3].Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -2187,7 +2194,8 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                 if (!hand.Remove(id))
                     return false;
             var hidden = Start.ForcedDraws.Select(Canon).ToList();
-            if (hand.Count == 0 || !hand.All(id => int.TryParse(id, out int code) && hidden.Remove(Canon(code))))
+            var standIns = hand.Where(id => !(int.TryParse(id, out int code) && hidden.Remove(Canon(code)))).ToList();
+            if (hand.Count == 0 || standIns.Count > unnamed)
                 return false;
             actual[3] = expected[3];
             string Without(string key, Func<string, bool> drop)
@@ -2195,7 +2203,8 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                 int hash = key.LastIndexOf('#');
                 return hash < 0 ? key : key[..(hash + 1)] + string.Join(";", key[(hash + 1)..].Split(';').Where(o => !drop(o)));
             }
-            var extra = hand.Where(id => !known.Contains(id)).ToList();
+            // At a card pick, a stand-in's own option stays: the real list would have offered the card were it eligible (Allure's banish).
+            var extra = hand.Where(id => !known.Contains(id) && !(actual[0] == nameof(BotState.SelectCard) && standIns.Contains(id))).ToList();
             actual[^1] = Without(actual[^1], o => extra.Any(id => o.Contains($":{id}@hand", StringComparison.Ordinal)));
             expected[^1] = Without(expected[^1], o => o.Contains(":0@hand", StringComparison.Ordinal));
             return actual.SequenceEqual(expected);
@@ -2624,7 +2633,12 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                     // At a response window with no active link and the right board, pass turn-player priority
                     // before the phase advances. A sampled hand can otherwise enable unrelated ignition effects.
                     bool afterTheirChain = next == 0 ? StartsAfterTheirChain : FollowsTheirChain(Checkpoints[next - 1], cp);
-                    if (same && afterTheirChain && cp.Phase == host.Phase &&
+                    // The searched window itself, nothing of theirs on its chain: a quiet one (their summon, say). Pass priority to open
+                    // it; making them use an effect first would show our cards a threat that isn't there (2026-12-10: Lyla's destroy
+                    // invented, and Jar of Greed read as doomed).
+                    bool quietSearched = next == Checkpoints.Count - 1 && cp is { State: BotState.SelectChain, Answer: null, ChainCard: <= 0 } &&
+                        cp.ChainTargets is not { Count: > 0 } && cp.ChainFieldTargets is not { Count: > 0 };
+                    if (same && (afterTheirChain || quietSearched) && cp.Phase == host.Phase &&
                         host.OpenChain.Count == 0 && options.FirstOrDefault(o => o.Key == "end") is { } passPriority)
                         return (SearchActions.Packet(passPriority.Response), null);
                     if ((same || onlyMilled) && cp.State == BotState.SelectChain && (IsBattle(cp.Phase) ? IsBattle(host.Phase) : cp.Phase == host.Phase) &&
@@ -2978,14 +2992,19 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                             if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.MonsterZone && RevivesFromGrave(Canon(cards[i].ID)))
                                 return (BitConverter.GetBytes(i), null);
                     // A card of theirs in the graveyard the checkpoint has banished: its graveyard effect banishes
-                    // it. Not yet while that checkpoint is a later phase and the last one of this phase still shows it in the
-                    // graveyard (a quick effect keeps; 2026-12-10: Skill Successor used in the Main Phase, before our pass window).
+                    // it. Not yet while that checkpoint is a later phase and one before it, from this phase on, still shows it in the
+                    // graveyard (a quick effect keeps; 2026-12-10: Skill Successor used in the Main Phase, before our pass window; then
+                    // in the Draw Phase, the identical passes skipped up to the attack's window). Nor before the attack that window shows.
                     var lineBanished = Count(host.BanishedCodes(1));
                     var banishedNeed = Count(cp.View.EnemyBanished).Where(kv => kv.Value > lineBanished.GetValueOrDefault(kv.Key)).Select(kv => kv.Key).ToHashSet();
-                    if (next > 0 && cp.Phase > host.Phase && Checkpoints[next - 1] is var last && last.Phase == host.Phase)
-                        banishedNeed.ExceptWith(last.View.EnemyGrave);
+                    if (cp.Phase > host.Phase)
+                        foreach (var shown in Checkpoints.TakeWhile(c => !ReferenceEquals(c, cp)).Where(c => c.Phase >= host.Phase))
+                            banishedNeed.ExceptWith(shown.View.EnemyGrave);
+                    bool BeforeItsAttack(DynamicCard card, ReplayCheckpoint window) =>
+                        card.CurrentCoordinates.Location == (byte)CardLocation.Grave && window.View.AttackInProgress != null && !host.Attacking;
                     for (int i = 0; i < cards.Length; i++)
-                        if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.Grave && banishedNeed.Contains(Canon(cards[i].ID)))
+                        if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.Grave && banishedNeed.Contains(Canon(cards[i].ID)) &&
+                            !BeforeItsAttack(cards[i], cp))
                             return (BitConverter.GetBytes(i), null);
                     // Their hand smaller at the checkpoint and the graveyard still missing a card: an effect whose cost discards (2026-11-30:
                     // Gladiator Beast Heraklinos discarding Sangan to negate our Miracle Dig; the line let Dig resolve).
@@ -3001,7 +3020,8 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                     for (int i = 0; i < cards.Length; i++)
                         if (!StillDown(cards[i]) && Checkpoints.Skip(next).TakeWhile(c => c.Phase == host.Phase || IsBattle(c.Phase) && IsBattle(host.Phase))
                                 .FirstOrDefault(c => c.ChainCard > 0 && Canon(c.ChainCard) == Canon(cards[i].ID)) is { } window &&
-                            !AnotherArrivesFirst(cards[i], window) && !UsedAfterOurPass(cards[i], window) && !ChainOverBy(window))
+                            !AnotherArrivesFirst(cards[i], window) && !UsedAfterOurPass(cards[i], window) && !ChainOverBy(window) &&
+                            !BeforeItsAttack(cards[i], window))
                             return (BitConverter.GetBytes(i), null);
                     // Their trigger that changes only our side (Raiza's bounce): a face-up card of theirs on the
                     // field, not a card from their hand or a set one.

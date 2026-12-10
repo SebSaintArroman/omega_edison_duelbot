@@ -1708,6 +1708,7 @@ namespace BotTest.Game.AI.Brains
             }
 
             view.OwnHand.AddRange((own.Hand ?? Array.Empty<int>()).Where(id => id > 0));
+            view.OwnHandUnnamed = own.Hand?.Count(id => id <= 0) ?? 0;
             view.OwnGrave.AddRange((own.Grave ?? Array.Empty<int>()).Where(id => id > 0));
             view.OwnBanished.AddRange((own.Banish ?? Array.Empty<int>()).Where(id => id > 0));
             view.OwnExtra.AddRange((own.Extra ?? Array.Empty<int>()).Where(id => id > 0));

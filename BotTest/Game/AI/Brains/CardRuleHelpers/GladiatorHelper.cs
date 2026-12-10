@@ -25,6 +25,43 @@ namespace BotTest.Game.AI.Brains
             return theirPower - ours.Attack >= lifePoints;
         }
 
+        /// <summary>
+        /// Their attack on our monster, which it won't survive: keeping it (Shield Warrior) is what stands between us and a certain death
+        /// this turn. Without it their attackers still to come can take every life point we have left; with it standing, they can't.
+        /// </summary>
+        internal static bool KeepingBattlerSurvivesTheTurn(int lifePoints, DynamicCard own, DynamicCard attacker,
+            IReadOnlyList<int> attackersToCome, IReadOnlyList<(int Attack, int Defense, bool AttackPosition)> otherMonsters)
+        {
+            bool ownInAttack = (own.Position & (byte)CardPosition.FaceUpAttack) != 0;
+            if (ownInAttack ? attacker.Attack < own.Attack : attacker.Attack <= own.Defense)
+                return false;
+            int left = lifePoints - (ownInAttack ? attacker.Attack - own.Attack : 0);
+            return left > 0 && MostDamage(attackersToCome, otherMonsters) >= left &&
+                   MostDamage(attackersToCome, otherMonsters.Append((own.Attack, own.Defense, ownInAttack)).ToList()) < left;
+        }
+
+        /// <summary>The most battle damage these attack-position attackers can deal, each attacking once: past our monsters they destroy
+        /// first, direct once we have none.</summary>
+        private static int MostDamage(IReadOnlyList<int> attackers, IReadOnlyList<(int Attack, int Defense, bool AttackPosition)> monsters)
+        {
+            int most = 0;
+            for (int i = 0; i < attackers.Count; i++)
+            {
+                int attack = attackers[i];
+                var rest = attackers.Where((_, k) => k != i).ToList();
+                if (monsters.Count == 0)
+                    most = Math.Max(most, attack + MostDamage(rest, monsters));
+                for (int m = 0; m < monsters.Count; m++)
+                {
+                    var (atk, def, inAttack) = monsters[m];
+                    if (inAttack ? attack < atk : attack <= def)
+                        continue;
+                    most = Math.Max(most, (inAttack ? attack - atk : 0) + MostDamage(rest, monsters.Where((_, k) => k != m).ToList()));
+                }
+            }
+            return most;
+        }
+
         internal static bool GladiatorWouldBeDestroyed(DynamicCard own, DynamicCard opponent)
         {
             if (!IsGladiatorBeast(own.ID) || (opponent.Position & (byte)CardPosition.FaceUpAttack) == 0)

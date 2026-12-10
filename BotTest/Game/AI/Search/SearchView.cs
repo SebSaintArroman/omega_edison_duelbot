@@ -103,6 +103,8 @@ namespace BotTest.Game.AI.Search
 
         public int[] LifePoints { get; } = new int[2];
         public List<int> OwnHand { get; } = new();
+        /// <summary>Cards in our real hand Omega didn't name yet (just drawn): not in <see cref="OwnHand"/>.</summary>
+        public int OwnHandUnnamed { get; set; }
         public List<int> OwnDeck { get; } = new();
         public List<int> OwnGrave { get; } = new();
         public List<int> OwnBanished { get; } = new();
@@ -293,7 +295,7 @@ namespace BotTest.Game.AI.Search
                 StrategicState = StrategicState,
                 ThreatHistory = ThreatHistory.Copy(),
                 OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
-                ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
+                ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, OwnHandUnnamed = OwnHandUnnamed, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
                 LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected,
                 TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
                 MidTurnPhase = MidTurnPhase, MidTurnPlayer = MidTurnPlayer,

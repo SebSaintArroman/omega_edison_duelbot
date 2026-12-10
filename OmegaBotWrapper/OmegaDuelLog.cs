@@ -13,7 +13,8 @@ namespace OmegaBotWrapper
         /// <param name="Bot">The entry is under the bot's name: it activated or summoned, or its card was targeted.</param>
         /// <param name="Card">The activating, summoned, attacking or targeted card (0: face-down, "Unknown").</param>
         /// <param name="Other">For Targeted: the card doing the targeting. For Attack: the card attacked (0: direct or face-down).</param>
-        public sealed record Entry(bool Bot, Kind Kind, int Card, int Other = 0, int ChainLink = 0);
+        /// <param name="Text">The line without its markup, cards as {id}.</param>
+        public sealed record Entry(bool Bot, Kind Kind, int Card, int Other = 0, int ChainLink = 0, string Text = "");
 
         /// <summary>One link of the chain now open, with the cards its player's log shows it targeting.</summary>
         public sealed record Link(bool Bot, int Card, IReadOnlyList<(bool Bot, int Card)> Targets);
@@ -60,7 +61,7 @@ namespace OmegaBotWrapper
                          flat.StartsWith("Turn ", StringComparison.Ordinal))
                     entries.Add(new Entry(bot, Kind.Step, 0));
                 else
-                    entries.Add(new Entry(bot, Kind.Other, first));
+                    entries.Add(new Entry(bot, Kind.Other, first, Text: flat));
             }
             return entries;
         }

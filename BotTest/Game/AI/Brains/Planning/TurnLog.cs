@@ -128,6 +128,10 @@ namespace BotTest.Game.AI.Brains
             bot.LogNote($"turn log: turn {header.CurrentTurn} ({TurnOwnerWord(header.CurrentTurn)}) starts; snapshot {SnapshotWhen(_turnStart)}: " +
                         $"our hand {view.OwnHand.Count}, field {view.OwnMonsters.Count}+{view.OwnSpells.Count}; " +
                         $"their hand {view.EnemyHandCount}, field {view.EnemyMonsters.Count}+{view.EnemySpells.Count}; LP {view.LifePoints[0]} / {view.LifePoints[1]}");
+            // How Omega words a card moving (added to a hand, returned to a deck), to read it later (2026-12-10).
+            foreach (var (ours, text) in await bot.NewDuelLogLinesAsync())
+                bot.LogNote($"omega's duel log line ({(ours ? "bot" : "them")}): " + System.Text.RegularExpressions.Regex.Replace(text, @"\{(\d+)\}",
+                    m => CardNames.Get(int.Parse(m.Groups[1].Value))));
         }
 
         // What Omega says about each face-up card beyond its stats, logged when it changes ("card facts"): the extra effect texts players see,

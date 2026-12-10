@@ -1,3 +1,4 @@
+using OmegaBotWrapper.States;
 using DuelSim.Data;
 using DuelSim.Native;
 using BotTest.Game.AI.Brains;
@@ -229,8 +230,10 @@ internal sealed partial class DuelHost
                 Phase = (int)midTurn.Phase;
                 // Built at the decision: ghosts, card state, then into the turn (MidTurnStart). A start that failed leaves the duel unusable.
                 string? failed = null;
-                if (midTurn.QueueGhosts(_duel) > 0)
-                    failed = RunGhosts(midTurn, ct);
+                // One at a time: a prompt is then known to be that ghost's.
+                foreach (var ghost in midTurn.Ghosts)
+                    if (failed == null && midTurn.QueueGhost(_duel, ghost))
+                        failed = RunGhosts(ghost, ct);
                 failed ??= midTurn.Begin(_duel);
                 if (failed != null)
                 {
@@ -305,9 +308,26 @@ internal sealed partial class DuelHost
     /// <summary>Prompts the ghost resolutions asked (each answered), for reports.</summary>
     internal int GhostPrompts { get; private set; }
 
-    /// <summary>Runs the queued ghost resolutions to the end (nothing else is queued before the turn begins), answering what they ask.
+    /// <summary>A ghost's card selection that offers its recorded targets: those. A target function can act on its own pick (Sirocco's
+    /// attack lock keeps the picked monster's field id), before the engine puts the recorded targets back.</summary>
+    private static byte[]? RecordedTargets(Prompt prompt, MidTurnStart.Ghost ghost)
+    {
+        if (ghost.Targets.Count == 0 || prompt.Data is not SelectCardData { SelectableCards: { } offered } select)
+            return null;
+        var picks = new List<int>();
+        foreach (var (controller, location, sequence) in ghost.Targets)
+        {
+            int at = Array.FindIndex(offered, c => c.CurrentCoordinates is var o && o.Controller == controller &&
+                (uint)o.Location == location && (uint)o.Sequence == sequence);
+            if (at >= 0 && !picks.Contains(at))
+                picks.Add(at);
+        }
+        return picks.Count >= Math.Max(1, (int)select.Minimum) ? Responses.Cards(picks.Take((int)select.Maximum).ToList()) : null;
+    }
+
+    /// <summary>Runs the queued ghost resolution to the end (nothing else is queued before the turn begins), answering what it asks.
     /// Null, or why it couldn't.</summary>
-    private string? RunGhosts(MidTurnStart midTurn, CancellationToken ct)
+    private string? RunGhosts(MidTurnStart.Ghost ghost, CancellationToken ct)
     {
         for (int round = 0; round < 200; round++)
         {
@@ -319,9 +339,9 @@ internal sealed partial class DuelHost
             {
                 // (Rejected: the next safe answer.)
                 var answer = prompt.Attempts > 0 ? prompt.Fallbacks.ElementAtOrDefault(prompt.Attempts)
-                    : prompt.Auto ?? GhostAnswer?.Invoke(prompt) ?? prompt.Fallbacks.FirstOrDefault();
+                    : prompt.Auto ?? GhostAnswer?.Invoke(prompt) ?? RecordedTargets(prompt, ghost) ?? prompt.Fallbacks.FirstOrDefault();
                 if (answer == null)
-                    return $"a ghost resolution asked {prompt.State} with no answer ({string.Join(", ", midTurn.Ghosts.Select(g => g.Label))})";
+                    return $"a ghost resolution asked {prompt.State} with no answer ({ghost.Label})";
                 GhostPrompts++;
                 Respond(prompt, answer);
                 continue;
