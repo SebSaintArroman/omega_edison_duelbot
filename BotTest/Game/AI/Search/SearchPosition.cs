@@ -152,6 +152,16 @@ namespace BotTest.Game.AI.Search
             "if tc then Duel.MoveSequence(tc,0) moved:AddCard(tc) end end for i=1,k do table.remove(_st_draws,1) end end " +
             "if _st_hide_new and p==0 and Duel.IsPlayerCanDraw(p,n) then _st_blank_top(p,n) end " +
             "return _st_draw(p,n,r) end end\n" +
+            // DiscardDeck: a replay's mills go on top first (_st_mills, theirs _st_their_mills), as the draws do. (Theirs too: a search
+            // of their deck before the mill shuffles it, 2026-12-10: Super-Nimble Mega Hamster into Ryko.)
+            "if not _st_dd then _st_dd=Duel.DiscardDeck Duel.DiscardDeck=function(p,n,r) " +
+            "local mills=p==0 and _st_mills or p==1 and _st_their_mills " +
+            "if mills and #mills>0 and Duel.GetTurnCount()==_st_turn then " +
+            "for i=#mills,1,-1 do if not Duel.IsExistingMatchingCard(Card.IsCode,p,LOCATION_DECK,0,1,nil,mills[i]) then table.remove(mills,i) end end " +
+            "local k=math.min(n,#mills) local moved=Group.CreateGroup() for i=k,1,-1 do " +
+            "local tc=Duel.GetMatchingGroup(function(c) return c:IsCode(mills[i]) and not moved:IsContains(c) end,p,LOCATION_DECK,0,nil):GetFirst() " +
+            "if tc then Duel.MoveSequence(tc,0) moved:AddCard(tc) end end for i=1,k do table.remove(mills,1) end end " +
+            "return _st_dd(p,n,r) end end\n" +
             // GetBattledGroupCount: our monsters that attacked this turn battled (_st_battled).
             "if not _st_bgc then _st_bgc=Card.GetBattledGroupCount Card.GetBattledGroupCount=function(c) local n=_st_bgc(c) " +
             "if n==0 and _st_battled and _st_battled[c] and Duel.GetTurnCount()==_st_turn then return 1 end return n end end\n";
@@ -165,6 +175,12 @@ namespace BotTest.Game.AI.Search
         /// <summary>Cards a replay must draw, in order (DeckBotBrain.MidChain): each draw effect of ours in the rebuilt turn first moves the
         /// next of these to the top of the deck, so a shuffle before the draw (Pot of Avarice) still draws what the real game drew.</summary>
         public List<int> ForcedDraws { get; } = new();
+
+        /// <summary>Cards a replay must mill, in order: moved to the top before each of our mills in the rebuilt turn (a search before
+        /// it shuffles the deck, so the order dealt at the start doesn't last).</summary>
+        public List<int> ForcedMills { get; } = new();
+        /// <summary>The same for their mills.</summary>
+        public List<int> EnemyForcedMills { get; } = new();
 
         /// <summary>Cards a random pick takes first when they're among its choices (a replay's real random outcomes: Thestalos's discard).</summary>
         public List<int> RandomPicks { get; } = new();
@@ -200,8 +216,18 @@ namespace BotTest.Game.AI.Search
         public List<string> Allowed { get; } = new();
         private bool MidTurn => MidTurnPhase != 0;
 
+        // Future Fusion's old text (materials sent on activation) is scripted under Omega's own id. The card is named by its official
+        // id wherever it is only known (their peeked hand, a deck list), and played the errata text from there.
+        private const int FutureFusion = 77565204, FutureFusionPreErrata = FutureFusion + 20;
+
         public PlacedCard Add(int code, int controller, uint location, int sequence, uint position, int? owner = null)
         {
+            if (code == FutureFusion)
+            {
+                SearchHost.Register(new[] { FutureFusionPreErrata });
+                if (SearchHost.Knows(FutureFusionPreErrata))
+                    code = FutureFusionPreErrata;
+            }
             var card = new PlacedCard
             {
                 Code = code, Owner = owner ?? controller, Controller = controller, Location = location,
@@ -396,6 +422,8 @@ namespace BotTest.Game.AI.Search
             // random). Only these cards, once each. By official id.
             static int Official(int code) => SearchHost.CanonicalId(code) is > 0 and var official ? official : code;
             lua.Append("_st_draws={").Append(string.Join(",", ForcedDraws.Select(Official))).Append("}\n");
+            lua.Append("_st_mills={").Append(string.Join(",", ForcedMills.Select(Official))).Append("}\n");
+            lua.Append("_st_their_mills={").Append(string.Join(",", EnemyForcedMills.Select(Official))).Append("}\n");
             // A replay's random picks: the cards that really went, first.
             lua.Append("_st_random={").Append(string.Join(",", RandomPicks.Select(Official))).Append("}\n");
             // Our monsters that attacked this turn battled: a Gladiator Beast's tag-out checks

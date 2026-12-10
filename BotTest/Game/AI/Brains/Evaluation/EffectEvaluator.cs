@@ -391,7 +391,7 @@ namespace BotTest.Game.AI.Brains
                     reasons.Add(inGrave ? $"revives itself from the GY: {self}" : $"summons itself: {self}");
                     continue;
                 }
-                if (isMonster && rule.Name.StartsWith("special summons") && Repeatable.IsMatch(trigger) && !OnDestroyedTrigger.IsMatch(trigger))
+                if (isMonster && rule.Name.StartsWith("special summons", StringComparison.Ordinal) && Repeatable.IsMatch(trigger) && !OnDestroyedTrigger.IsMatch(trigger))
                 {
                     value += RepeatableSummonBonus;
                     reasons.Add($"+{RepeatableSummonBonus} (repeatable: once per turn)");

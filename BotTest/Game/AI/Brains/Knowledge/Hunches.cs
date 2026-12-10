@@ -16,6 +16,9 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Chance to learn a hand card's identity when it is first tracked. Its hunch follows it when set.", Group = TableGroups.OpponentModeling, Min = 0, Max = 1, Step = 0.05)]
         public double HandCardHunch { get; set; } = 0.25; // user, 2026-12-04
 
+        [Tunable("1: during the opponent's turn, every card in their hand and set zones is known (to plan our responses). 0: only the hunches.", Group = TableGroups.OpponentModeling, Min = 0, Max = 1, Step = 1)]
+        public double TheirTurnPeek { get; set; } = 1; // user, 2026-12-10
+
         /// <summary>DuelSim's comparison runs: this hunch strength for set and hand cards, instead of the scoring table's.</summary>
         internal double? HunchOverride { get; set; }
 
@@ -25,6 +28,8 @@ namespace BotTest.Game.AI.Brains
         private string _lastHunchNote = "";
         private bool _hunchReadFailed;
 
+        private bool TheirTurnNow => _ownTurnParity >= 0 ? !IsOwnTurn(_currentHeader) : _currentHeader.CurrentPlayer == 1;
+
         private static string HiddenSignature(int turn, CardInfo side)
         {
             static string Zones(CardArray[]? zones) =>
@@ -33,7 +38,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>Their hidden cards read from their own view when the board changed, and the hunches handed to the deck read.</summary>
-        private async Task RefreshHunchesAsync(DuelBotWrapper bot, int turn, CardInfo seen)
+        private async Task RefreshHunchesAsync(DuelBotWrapper bot, int turn, bool theirTurn, CardInfo seen)
         {
             if (!OpponentDeckPredictor.HasListData)
                 return;
@@ -60,8 +65,13 @@ namespace BotTest.Game.AI.Brains
                 return;
             }
             _hunchReadFailed = false;
+            // (Not in DuelSim's comparison runs, which set the hunch strength themselves.)
+            bool all = theirTurn && TheirTurnPeek >= 0.5 && HunchOverride == null;
             lock (OpponentDeck)
-                OpponentDeck.SetHunchReads(_hiddenCards.SetHunches(), _hiddenCards.HandHunches(OpponentDeck.PublicKnownHand()));
+                // (With the whole hand read, a card remembered from a reveal isn't added on top: a Swap Frog counted twice pushed
+                // the Miracle Fusion they drew off the list, 2026-12-10.)
+                OpponentDeck.SetHunchReads(_hiddenCards.SetHunches(all),
+                    _hiddenCards.HandHunches(all ? new List<int>() : OpponentDeck.PublicKnownHand(), all), all);
             string note = OpponentDeck.DescribeHunches();
             if (note != _lastHunchNote && bot.DuelLog != null)
                 bot.LogNote($"hunches: {(note == "" ? "none" : note)}");

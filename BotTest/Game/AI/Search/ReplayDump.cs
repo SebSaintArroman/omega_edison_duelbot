@@ -212,6 +212,7 @@ namespace BotTest.Game.AI.Search
             public int DrawsAtStart { get; set; }
             public List<int> KnownTop { get; set; } = new();
             public List<int> ForcedDraws { get; set; } = new();
+            public List<int> ForcedMills { get; set; } = new();
             public List<int> RandomPicks { get; set; } = new();
             public Dictionary<int, int> ArrivedThisTurn { get; set; } = new();
             public Dictionary<int, int> EnemyArrivedThisTurn { get; set; } = new();
@@ -245,7 +246,7 @@ namespace BotTest.Game.AI.Search
                 StrategicState = v.StrategicState, OpponentSummonedAndAttackedWithThreatTurn = v.OpponentSummonedAndAttackedWithThreatTurn,
                 InBattlePhase = v.InBattlePhase, OnlyAttackerZone = v.OnlyAttackerZone, Main2Summoned = v.Main2Summoned.ToList(),
                 ActivatedThisTurn = v.ActivatedThisTurn.ToList(), LylaEffectUsed = v.LylaEffectUsed, ColdWaveActive = v.ColdWaveActive, DrawsAtStart = v.DrawsAtStart,
-                KnownTop = v.KnownTop.ToList(), ForcedDraws = v.ForcedDraws.ToList(), RandomPicks = v.RandomPicks.ToList(),
+                KnownTop = v.KnownTop.ToList(), ForcedDraws = v.ForcedDraws.ToList(), ForcedMills = v.ForcedMills.ToList(), RandomPicks = v.RandomPicks.ToList(),
                 ArrivedThisTurn = new(v.ArrivedThisTurn), EnemyArrivedThisTurn = new(v.EnemyArrivedThisTurn),
                 SkipTurns = v.SkipTurns, BlankNextDraw = v.BlankNextDraw, EnemyKnownExtra = v.EnemyKnownExtra.ToList(), EnemyDeckTop = v.EnemyDeckTop.ToList(), EnemyDeckKnown = v.EnemyDeckKnown.ToList(), EnemyDeckRest = v.EnemyDeckRest.ToList(),
                 EnemyInferredExtra = v.EnemyInferredExtra.ToList(),
@@ -286,7 +287,7 @@ namespace BotTest.Game.AI.Search
                 foreach (var kv in EnemySetMonsterOdds)
                     v.EnemySetMonsterOdds[kv.Key] = kv.Value.Where(o => o.Length == 2).Select(o => ((int)o[0], o[1])).ToList();
                 v.Main2Summoned.AddRange(Main2Summoned); v.ActivatedThisTurn.AddRange(ActivatedThisTurn);
-                v.KnownTop.AddRange(KnownTop); v.ForcedDraws.AddRange(ForcedDraws); v.RandomPicks.AddRange(RandomPicks);
+                v.KnownTop.AddRange(KnownTop); v.ForcedDraws.AddRange(ForcedDraws); v.ForcedMills.AddRange(ForcedMills); v.RandomPicks.AddRange(RandomPicks);
                 foreach (var kv in ArrivedThisTurn) v.ArrivedThisTurn[kv.Key] = kv.Value;
                 foreach (var kv in EnemyArrivedThisTurn) v.EnemyArrivedThisTurn[kv.Key] = kv.Value;
                 v.EnemyKnownExtra.AddRange(EnemyKnownExtra); v.EnemyDeckTop.AddRange(EnemyDeckTop); v.EnemyDeckKnown.AddRange(EnemyDeckKnown); v.EnemyDeckRest.AddRange(EnemyDeckRest);

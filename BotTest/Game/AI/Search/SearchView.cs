@@ -193,6 +193,10 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Cards our draw effects drew since the replay's start, in order (SearchPosition.ForcedDraws).</summary>
         public List<int> ForcedDraws { get; } = new();
+        /// <summary>Cards our mills took since the replay's start, in order (SearchPosition.ForcedMills).</summary>
+        public List<int> ForcedMills { get; } = new();
+        /// <summary>Cards their mills took since the replay's start (SearchPosition.EnemyForcedMills).</summary>
+        public List<int> EnemyForcedMills { get; } = new();
 
         /// <summary>Our hand cards that really left for the graveyard / banished in the replayed turn: a random pick (Thestalos's discard)
         /// takes them first (SearchPosition.RandomPicks).</summary>
@@ -270,6 +274,8 @@ namespace BotTest.Game.AI.Search
             v.Record = TurnRecord.Empty;
             v.DrawsAtStart = 0;
             v.ForcedDraws.Clear();
+            v.ForcedMills.Clear();
+            v.EnemyForcedMills.Clear();
             v.ArrivedThisTurn.Clear();
             v.EnemyArrivedThisTurn.Clear();
             return v;
@@ -303,6 +309,8 @@ namespace BotTest.Game.AI.Search
             v.EnemyDeckRest.AddRange(EnemyDeckRest);
             v.KnownTop.AddRange(KnownTop);
             v.ForcedDraws.AddRange(ForcedDraws);
+            v.ForcedMills.AddRange(ForcedMills);
+            v.EnemyForcedMills.AddRange(EnemyForcedMills);
             v.RandomPicks.AddRange(RandomPicks);
             v.Main2Summoned.AddRange(Main2Summoned);
             v.ActivatedThisTurn.AddRange(ActivatedThisTurn);
@@ -454,6 +462,8 @@ namespace BotTest.Game.AI.Search
             position.BattlePhaseDone = BattlePhaseDone;
             position.ColdWaveActive = ColdWaveActive;
             position.ForcedDraws.AddRange(ForcedDraws);
+            position.ForcedMills.AddRange(ForcedMills);
+            position.EnemyForcedMills.AddRange(EnemyForcedMills);
             position.RandomPicks.AddRange(RandomPicks);
             position.Forbidden.AddRange(Forbidden);
             position.Allowed.AddRange(Allowed);

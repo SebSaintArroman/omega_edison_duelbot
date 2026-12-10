@@ -85,18 +85,18 @@ namespace BotTest.Game.AI.Brains
             return true;
         }
 
-        /// <summary>The hunch for each of their set cards, by zone.</summary>
-        public Dictionary<(bool Monster, int Zone), int> SetHunches() =>
-            _sets.Where(kv => kv.Value.Revealed).ToDictionary(kv => kv.Key, kv => kv.Value.RealId);
+        /// <summary>The hunch for each of their set cards, by zone. <paramref name="all"/>: every card, whether hunched or not.</summary>
+        public Dictionary<(bool Monster, int Zone), int> SetHunches(bool all = false) =>
+            _sets.Where(kv => all || kv.Value.Revealed).ToDictionary(kv => kv.Key, kv => kv.Value.RealId);
 
         /// <summary>The hunches for their hand cards we don't know (<paramref name="known"/>: the ones revealed to us, one entry per copy).</summary>
-        public List<int> HandHunches(IEnumerable<int> known)
+        public List<int> HandHunches(IEnumerable<int> known, bool all = false)
         {
             var unknown = new List<Card>(_hand);
             foreach (int id in known)
-                if (unknown.FindIndex(c => c.RealId == OpponentDeckPredictor.Normalize(id) && c.Revealed) is >= 0 and var at)
+                if (unknown.FindIndex(c => c.RealId == OpponentDeckPredictor.Normalize(id) && (all || c.Revealed)) is >= 0 and var at)
                     unknown.RemoveAt(at);
-            return unknown.Where(c => c.Revealed).Select(c => c.RealId).ToList();
+            return unknown.Where(c => all || c.Revealed).Select(c => c.RealId).ToList();
         }
 
         /// <summary>Scores chances already worked out against the real cards (a line per chance), into the score file only.</summary>

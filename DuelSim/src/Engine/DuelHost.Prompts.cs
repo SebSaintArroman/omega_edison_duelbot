@@ -413,6 +413,9 @@ internal sealed partial class DuelHost
         };
     }
 
+    /// <summary>The cards already picked in the select/unselect prompt last read.</summary>
+    public IReadOnlyList<int> UnselectPicked { get; private set; } = Array.Empty<int>();
+
     private Prompt SelectUnselect(MessageReader r)
     {
         int player = r.U8();
@@ -424,11 +427,13 @@ internal sealed partial class DuelHost
         for (int i = 0; i < count; i++)
             selectable.Add((r.I32(), r.Loc()));
         uint unselectCount = r.U32();
+        var picked = new List<int>((int)unselectCount);
         for (int i = 0; i < unselectCount; i++)
         {
-            r.I32();
+            picked.Add(r.I32());
             r.Loc();
         }
+        UnselectPicked = picked;
 
         // Continue a multi-pick answer the bot already gave.
         if (_unselectQueue[player] is { } queue)
@@ -548,7 +553,7 @@ internal sealed partial class DuelHost
         // The fill order when no zone is given (the fallback): main monster zones centre-out (M3, M2, M4, M1, M5)
         // as Omega fills them by default, other zones in their own order. A zone the bot asks for is honoured, as
         // Omega does since the wrapper sends a zone bitmask.
-        static IEnumerable<int> ZoneOrder(uint location) => location == Ocg.LocMZone ? new[] { 2, 1, 3, 0, 4, 5, 6, 7 } : Enumerable.Range(0, 8);
+        static int[] ZoneOrder(uint location) => location == Ocg.LocMZone ? MonsterZoneOrder : SpellZoneOrder;
         var allZones = groups.SelectMany(g => ZoneOrder(g.Location).Where(s => (g.Mask & (1 << s)) != 0)
             .Select(s => (Player: Absolute(player, g.Relative), Location: (byte)g.Location, Sequence: (byte)s))).ToList();
 
@@ -593,12 +598,17 @@ internal sealed partial class DuelHost
         };
     }
 
+    // (Built once: these are read on every zone and position prompt of every line.)
+    private static readonly int[] MonsterZoneOrder = { 2, 1, 3, 0, 4, 5, 6, 7 };
+    private static readonly int[] SpellZoneOrder = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    private static readonly int[] AllPositions = { 0x1, 0x2, 0x4, 0x8 };
+
     private Prompt SelectPosition(MessageReader r)
     {
         int player = r.U8();
         int code = r.I32();
         int positions = r.U8();
-        var options = new[] { 0x1, 0x2, 0x4, 0x8 }.Where(p => (positions & p) != 0).Select(p => (byte)p).ToArray();
+        var options = AllPositions.Where(p => (positions & p) != 0).Select(p => (byte)p).ToArray();
         return new Prompt
         {
             Player = player, State = BotState.SelectPosition, MessageId = Msg.SelectPosition,

@@ -291,11 +291,11 @@ namespace OmegaBotWrapper.Logging
                     if (sent != null)
                         narration.Append($"{Environment.NewLine}    (validator changed it to: {sent})");
                     // A summon or monster set: the monsters it could have played instead.
-                    if (state == BotState.SelectIdleCmd && (chosen.StartsWith("NORMAL SUMMON") || chosen.StartsWith("SPECIAL SUMMON") || chosen.StartsWith("SET MONSTER")))
+                    if (state == BotState.SelectIdleCmd && (chosen.StartsWith("NORMAL SUMMON", StringComparison.Ordinal) || chosen.StartsWith("SPECIAL SUMMON", StringComparison.Ordinal) || chosen.StartsWith("SET MONSTER", StringComparison.Ordinal)))
                     {
                         var offered = options.Split(" | ")
-                            .Where(part => part.StartsWith("Summon:") || part.StartsWith("SpSummon:") || part.StartsWith("Set monster:"))
-                            .Where(part => !part.EndsWith(": -"))
+                            .Where(part => part.StartsWith("Summon:", StringComparison.Ordinal) || part.StartsWith("SpSummon:", StringComparison.Ordinal) || part.StartsWith("Set monster:", StringComparison.Ordinal))
+                            .Where(part => !part.EndsWith(": -", StringComparison.Ordinal))
                             .ToList();
                         if (offered.Count > 0)
                             narration.Append($"{Environment.NewLine}    monsters on offer: {string.Join("; ", offered)}");
@@ -519,7 +519,7 @@ namespace OmegaBotWrapper.Logging
         private string? _lastStrategicState;
 
         private static readonly string[] DroppedNotePrefixes =
-            { "brain score", "search-timing|", "scoring: " };
+            { "brain score", "search-timing|", "decision-timing|", "scoring: " };
 
         private Dictionary<string, object?>? CompactDecision(BotStateHeader header, string phase, BotState state, string options,
             string chosen, string? sent, string? drew, List<string> notes, List<ScoreBreakdown> breakdowns, List<string> changes, BoardSnapshot? board)

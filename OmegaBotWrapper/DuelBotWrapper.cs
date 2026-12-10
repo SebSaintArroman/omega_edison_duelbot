@@ -12,11 +12,12 @@ namespace OmegaBotWrapper
     /// <summary>
     /// Global wrapper to access the duel bot functionality
     /// </summary>
-    public class DuelBotWrapper
+    public partial class DuelBotWrapper
     {
         private readonly OmegaApiClient _api;
         private readonly BotStateDispatcher _dispatcher;
-        internal static readonly bool MeasureDecisionTime = Environment.GetEnvironmentVariable("DUELBOT_DECISION_TIMINGS") == "1";
+        /// <summary>A "decision-timing" note in the duel log per answered prompt: on unless DUELBOT_DECISION_TIMINGS=0.</summary>
+        internal static readonly bool MeasureDecisionTime = Environment.GetEnvironmentVariable("DUELBOT_DECISION_TIMINGS") != "0";
         private long _promptReadTicks;
         private Task<(string? Json, ExceptionDispatchInfo? Error)>? _promptJson;
 
@@ -327,7 +328,10 @@ namespace OmegaBotWrapper
             if (CurrentStateHeader.CurrentTurn > 0 && CurrentStateHeader.CurrentTurn != _lastTurnSeen)
             {
                 if (CurrentStateHeader.CurrentTurn < _lastTurnSeen)
+                {
                     DuelSerial++;
+                    _ownExtraCards.Clear();
+                }
                 _lastTurnSeen = CurrentStateHeader.CurrentTurn;
                 if (TurnStarted != null)
                 {
@@ -356,19 +360,23 @@ namespace OmegaBotWrapper
             }
             if (payload == null)
             {
+                if (state == BotState.None)
+                    PileDeadTimeStep(ct);
                 if (DuelLog != null && state is BotState.None or BotState.WaitingForDeck)
                     await DuelLog.OnIdleAsync();
                 return true;
             }
             long answerRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             bool accepted = await SendResponse(payload, ct);
+            ReportPileCheck();
             if (MeasureDecisionTime)
             {
                 long sent = Stopwatch.GetTimestamp();
                 static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
                 long logTicks = _dispatcher.DecisionLogTicks;
-                BotLogger.Log(BotID, "decision-timing", FormattableString.Invariant(
-                    $"prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|total_ms={Ms(sent - start):0.0}|accepted={accepted}"));
+                // Into the duel's log (kept with it; the console keeps only the last two sessions).
+                LogNote(FormattableString.Invariant(
+                    $"decision-timing|prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|total_ms={Ms(sent - start):0.0}|accepted={accepted}"));
             }
             return accepted;
         }
@@ -521,9 +529,17 @@ namespace OmegaBotWrapper
                 var key = (controller, location, sequence);
                 if (_cardCache.TryGetValue(key, out var cached) && CanReuseCardRead(cached))
                     return cached;
-                var fetch = FetchCardAsync();
+                var fetch = OwnExtraId(controller, location, sequence) is > 0 and var id && _ownExtraCards.TryGetValue(id, out var kept)
+                    ? Task.FromResult(At(kept, sequence))
+                    : FetchCardAsync();
                 _cardCache[key] = fetch;
                 return fetch;
+            }
+
+            static DynamicCard At(DynamicCard card, int sequence)
+            {
+                card.CurrentCoordinates.Sequence = (byte)sequence;
+                return card;
             }
 
             async Task<DynamicCard> FetchCardAsync()
@@ -552,15 +568,28 @@ namespace OmegaBotWrapper
                 var other = liveField && publicId != 0
                     ? PublicViewAsync(controller, location, sequence) : null;
                 var card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
+                CheckPileRead(theirs: false, controller, location, sequence, card);
                 if (liveField && card.ID > 0 && card.IsFaceup() &&
                     await (other ?? PublicViewAsync(controller, location, sequence)) is { } theirs)
                     AddPublicFacts(ref card, theirs);
                 // Visible cards carry their official id as Alias: lets the card database resolve server-only ids.
                 if (card.ID > 0)
                     CardDatabase.RegisterAlias(card.ID, card.Alias);
+                if (OwnExtraId(controller, location, sequence) == card.ID && card.ID > 0)
+                    _ownExtraCards[card.ID] = card;
                 return card;
             }
         }
+
+        // Our Extra Deck cards, by id, kept between prompts: nothing about a card changes while it waits there, and reading them one by
+        // one was 15 requests on every prompt. Hand, graveyard and field cards are read afresh.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DynamicCard> _ownExtraCards = new();
+
+        /// <summary>The card this decision's field lists at that place in our Extra Deck (live only); 0 for anywhere else.</summary>
+        private int OwnExtraId(int controller, int location, int sequence) =>
+            controller == 0 && location == (int)CardLocation.Extra && _api.GetType() == typeof(OmegaApiClient) &&
+            _fieldCache is { } field && field.Generation == FieldGeneration && field.Info.IsCompletedSuccessfully &&
+            field.Info.Result.OwnSide.Extra is { } extra && sequence >= 0 && sequence < extra.Length ? extra[sequence] : 0;
 
         private bool CanReuseCardRead(Task<DynamicCard> read)
         {
@@ -650,6 +679,7 @@ namespace OmegaBotWrapper
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
                 var fetch = _api.GetPlayerFieldCardInfo(key.Item1, location, sequence, limit.Token);
                 var card = await fetch;
+                CheckPileRead(theirs: true, controller, location, sequence, card);
                 if (cache)
                 {
                     lock (_fieldCacheLock)

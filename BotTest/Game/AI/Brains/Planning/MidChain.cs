@@ -503,14 +503,6 @@ namespace BotTest.Game.AI.Brains
                 _trackedBot?.LogNote("Reinforcement of the Army: search Necro Gardna to give Dark Grepher a discard");
                 return new[] { (byte)gardna };
             }
-            // The next card of a sum Omega asks one card at a time (Machina Fortress's discard): the search chose the sum at its first card (the
-            // engine asks it whole, Mcts.OptionsFor); the rest is completed by the brain, no new search.
-            if (!IsSearchTwin && state == BotState.SelectUnselectCard && _checkpoints.Count >= 2 && _checkpoints[^1].Answer == null &&
-                _checkpoints[^2] is { State: BotState.SelectUnselectCard, Answer: { Key: var prev } } && prev.StartsWith("pick:") && prev != "pick:")
-            {
-                _trackedBot?.LogNote("search: the next card of a sum the search chose at its first card: the brain completes it");
-                return null;
-            }
             // Their turn, or ours before any searched decision: the search from the turn's start (DeckBotBrain.TurnLog).
             if (!IsSearchTwin && _trackedBot != null && _ownTurnParity >= 0 && SearchWanted(_trackedBot) &&
                 (!IsOwnTurn(_currentHeader) || _anchor is not { } searched || searched.Turn != _currentHeader.CurrentTurn))
@@ -588,8 +580,9 @@ namespace BotTest.Game.AI.Brains
                 _deckPickedSinceSearch = 0;
                 var best = outcome == null ? null : BestByScore(outcome, original ?? options[0], options.ToHashSet());
                 // An option the replayed lines never met: no verdict here; the plan's pick, or else the search from the turn's start.
+                // With the plan's pick to fall back on, that's kept; otherwise the best of what was searched (never the brain alone).
                 if (outcome != null && PickNotFullySearched(bot, outcome, picks,
-                        original != null ? "the plan's pick kept" : "searching from the turn's start"))
+                        original != null ? "the plan's pick kept" : "the best searched pick played") && original != null)
                     best = null;
                 // A re-search that beats the plan's pick only inside the scores' uncertainty keeps the plan's pick,
                 // and is flagged for review.
@@ -678,6 +671,7 @@ namespace BotTest.Game.AI.Brains
             var searched = _sinceAnchor.Where(s => s.Key.StartsWith("pick:")).SelectMany(s => s.Key[5..].Split('+'))
                 .Where(k => k.EndsWith(".deck") && int.TryParse(k.Split('@')[0], out _)).Select(k => int.Parse(k.Split('@')[0])).ToList();
             view.ForcedDraws.Clear();
+            view.ForcedMills.Clear();
             var fromDeck = anchor.View.OwnDeck.GroupBy(id => id).ToDictionary(g => g.Key, g => g.Count());
             foreach (int id in now.OwnDeck)
                 if (fromDeck.TryGetValue(id, out int n) && n > 0)
@@ -747,6 +741,11 @@ namespace BotTest.Game.AI.Brains
             int extra = 0;
             int misses = 0;
             string? firstMiss = null;
+            var effects = _activations.Effects.ToArray();
+            Mcts Make(SearchSettings settings) => new(view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), holds)
+            {
+                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, Replay = script, UsedEffects = effects, LiveRootKeys = options,
+            };
             var session = Session;
             session?.Pause();
             try
@@ -756,11 +755,8 @@ namespace BotTest.Game.AI.Brains
                     int budget = budgetOrNull ?? WithinThinkLimit(SearchBudgetMs);
                     var settings = new SearchSettings(BudgetMs: budget, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                         FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
-                    var search = new Mcts(view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), holds)
-                    {
-                        MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, Replay = script, UsedEffects = _activations.Effects.ToArray(),
-                        LiveRootKeys = options,
-                    };
+                    settings = WithForcedStops(settings, rootState, options.Count);
+                    var search = Make(settings);
                     int seed = Interlocked.Increment(ref _searchSeed);
                     var more = await Task.Run(() => search.Run(seed, ct), ct);
                     misses += search.ReplayMisses;
@@ -783,7 +779,11 @@ namespace BotTest.Game.AI.Brains
                     ReplayDump.MidChainOf(view, script, used, _activations.Effects, brainKey));
                 FlagReplayIssue(bot, missNote + (saved != null ? $" [replay saved: {saved}]" : ""));
             }
-            return outcome is { Root.Count: > 0 } ? outcome with { NeverOffered = NeverOffered(start, options) } : null;
+            if (outcome is not { Root.Count: > 0 })
+                return null;
+            // Searched on from here once the answer is sent, as at any other decision.
+            OfferWaitingSearch($"{target}@{anchor.Turn}", tree, start, Make);
+            return outcome with { NeverOffered = NeverOffered(start, options) };
         }
 
         // Our zones as our turn began (zone -> code, position): a card that's different now arrived or changed this turn.

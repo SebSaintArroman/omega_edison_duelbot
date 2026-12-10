@@ -133,6 +133,21 @@ internal static class ReplayCheck
                     runs.Add(replay.Play(engine, rng));
             }
             int all = runs.Count(r => r.Miss == null);
+            if (s_trace && all < runs.Count)
+            {
+                var events = new List<string>();
+                replay.Trace = events.Add;
+                using var traced = new PuzzleEngine(SearchHost.Cards, SearchHost.Scripts, seed * 7919);
+                var again = new Random(seed);
+                for (int i = 0; i < lines; i++)
+                {
+                    events.Clear();
+                    if (replay.Play(traced, again).Miss != null)
+                        break;
+                }
+                replay.Trace = null;
+                write("    trace of a missed line:" + Environment.NewLine + string.Join(Environment.NewLine, events));
+            }
             write($"{(verbose ? "  " : head + ": ")}audit: {all}/{runs.Count} line(s) reached all {replay.Checkpoints.Count} checkpoints");
             foreach (var g in runs.Where(r => r.Miss != null).GroupBy(r => (r.MissAt, r.Miss)).OrderByDescending(g => g.Count()))
                 write($"    {g.Count()}x at checkpoint {g.Key.MissAt + 1}: {g.Key.Miss}");
@@ -173,6 +188,8 @@ internal static class ReplayCheck
                 // The last resort: the old replay from the turn's start (the event or chain that opened the root's window came before
                 // any checkpoint of ours this turn).
                 var (old, oldOutcome) = Search(replay, null, s_probeLines, probing: true);
+                if (s_trace && ProbeArrivals(old, oldOutcome) == 0)
+                    write($"  from the turn's start: {oldOutcome.FirstFailure ?? "no line"}");
                 if (ProbeArrivals(old, oldOutcome) > 0)
                 {
                     chosen = replay;
