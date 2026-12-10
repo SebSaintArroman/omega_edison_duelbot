@@ -3965,7 +3965,7 @@ namespace BotTest.Game.AI.Search
                         prompt.Player == 0 && _evaluator.MstOwnFutureFusion);
                     return SearchActions.Battle(battle)
                         .Where(c => c.Response.Action != BattleAction.Activate || !blockedRemoval.Contains(c.Response.Index))
-                        .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, c, host) &&
+                        .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, battle, c, host) &&
                                     !MoveRules.WabokuStopsAttacks(prompt, c, host))
                         .Select(c => new Option(c.Key, c.Label, SearchActions.Packet(c.Response))).ToList();
                 }

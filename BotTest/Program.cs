@@ -119,7 +119,7 @@ app.MapPost("/api/page-closed", (string? page) =>
     PageWatch.Closed(page);
     return Results.Ok(new { ok = true });
 });
-PageWatch.Start(app.Lifetime);
+PageWatch.Start(app.Lifetime, app.Services.GetRequiredService<BotControlService>().IsBusyNow);
 
 app.MapGet("/api/comments", (BotControlService controlService) => Results.Ok(controlService.GetComments()));
 

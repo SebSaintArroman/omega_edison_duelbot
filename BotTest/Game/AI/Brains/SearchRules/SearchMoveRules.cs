@@ -219,6 +219,27 @@ namespace BotTest.Game.AI.Brains
                 _baseContext = checkRules ? rules.BaseContext(_own, _theirs, ownLp, _opponentLp) : null;
             }
 
+            private CardRuleRegistry.Context? _situation;
+
+            // The card rules on the Main Phase menu: the shared situation, plus what only this menu knows.
+            private bool MayActivateHere(int id, CardRuleRegistry.Context menu)
+            {
+                var offered = _idle.ActivableCards ?? Array.Empty<DynamicCard>();
+                var situation = _situation ??= _rules.Situation(_host, true, offered);
+                var context = situation with
+                {
+                    NoOtherAnswer = menu.NoOtherAnswer, BattleAhead = menu.BattleAhead, OwnBanished = menu.OwnBanished,
+                    DrawTrapException = menu.DrawTrapException || situation.DrawTrapException,
+                    PlaguespreaderMayRevive = menu.PlaguespreaderMayRevive, NormalSummonUsed = menu.NormalSummonUsed,
+                    DarkGrepherAvailable = menu.DarkGrepherAvailable, ReinforcementHasSingleTarget = menu.ReinforcementHasSingleTarget,
+                };
+                foreach (var card in offered)
+                    if (SearchHost.Is(card.ID, id) && _rules.MayActivate(card, context, _host))
+                        return true;
+                return !offered.Any(card => SearchHost.Is(card.ID, id)) &&
+                    (CardRuleRegistry.TagsFor(id, context) & TagRules.Tag.DoNotActivate) == 0;
+            }
+
             private bool AnswersOne(in DynamicCard card)
             {
                 var key = (card.ID, card.Attack);
@@ -347,7 +368,7 @@ namespace BotTest.Game.AI.Brains
                     };
                 }
                 var cardTags = CardRuleRegistry.TagsFor(id, ruleContext);
-                if (action == MainAction.Activate && (cardTags & TagRules.Tag.DoNotActivate) != 0)
+                if (action == MainAction.Activate && !MayActivateHere(id, ruleContext))
                     return false;
                 // An attack boost waits for the damage step (unless the card has another effect on offer).
                 if (action == MainAction.Activate && (idle.ActivableCards ?? Array.Empty<DynamicCard>())
@@ -536,33 +557,91 @@ namespace BotTest.Game.AI.Brains
             (host?.ActivatedInTurn(1, host.Turn).Any(id => SearchHost.Is(id, Waboku)) == true ||
              _viewTurnActivationsCount && _view.TheirWabokuThisTurn && (host == null || host.Turn == _rootTurn));
 
-        /// <summary>
-        /// Our Mystical Space Typhoon in the Battle Phase: its card rule (no spell/trap of theirs to hit:
-        /// held) applies here too. Also D.D. Crow: held unless one of its reasons holds (CrowMayActivate). Only
-        /// these two: other cards' rules read context the battle prompt lacks.
-        /// </summary>
-        public bool BattleActivationAllowed(Prompt prompt, SearchActions.Choice<BattleCmdResponse> c, DuelHost? host)
+        /// <summary>An activation on the Battle Phase menu: the card's rules, as everywhere (MayActivate).</summary>
+        public bool BattleActivationAllowed(Prompt prompt, BattleCmdData battle, SearchActions.Choice<BattleCmdResponse> c, DuelHost? host)
         {
-            int id = SearchActions.KeyCardId(c.Key);
-            if (prompt.Player != 0 || c.Response.Action != BattleAction.Activate || !SearchHost.Is(id, MysticalSpaceTyphoon) && !SearchHost.Is(id, DDCrow))
+            if (prompt.Player != 0 || c.Response.Action != BattleAction.Activate ||
+                battle.ActivableCards is not { } cards || c.Response.Index >= cards.Length)
                 return true;
-            var own = host?.Summary(0);
-            var theirs = host?.Summary(1);
-            var context = BaseContext(own, theirs, host?.LifePoints(0) ?? _view.LifePoints[0], host?.LifePoints(1) ?? _view.LifePoints[1]);
-            if (SearchHost.Is(id, DDCrow))
-                // Crow's reasons, read as at a chain window (ChainOptions): no chain link here, our turn.
-                context = context with
-                {
-                    OwnGrave = own?.GraveCodes ?? _view.OwnGrave,
-                    OpponentGrave = theirs?.GraveCodes ?? _view.EnemyGrave,
-                    OpponentMonsterIds = theirs?.Monsters.Select(monster => monster.Code).ToArray() ?? Array.Empty<int>(),
-                    OpponentHand = theirs?.HandCodes ?? _view.EnemyKnownHand,
-                    UnknownOpponentHandCards = theirs?.HandCodes.Any(code => SearchHost.Is(code, SearchView.InertCard)) ?? false,
-                    IsOurTurn = true,
-                    OurFaceUpAttackers = own?.Monsters.Count(monster => monster.FaceUp && monster.AttackPosition) ?? 0,
-                };
-            return (CardRuleRegistry.TagsFor(id, context) & TagRules.Tag.DoNotActivate) == 0;
+            return MayActivate(cards[c.Response.Index], Situation(host, ourTurn: host?.TurnPlayer != 1, cards), host);
         }
+
+        // ------------------------------------------------------------------ "may we use this card now?"
+
+        /// <summary>
+        /// What the card rules read about the position, the same for every place a card is offered: chain window, Main Phase menu,
+        /// Battle Phase menu, "use this effect?". A menu may add facts of its own on top, never leave one of these out.
+        /// </summary>
+        private CardRuleRegistry.Context Situation(DuelHost? host, bool ourTurn, IReadOnlyList<DynamicCard> offered)
+        {
+            var ourSide = host?.Summary(0);
+            var enemySide = host?.Summary(1);
+            var activeLink = host?.CurrentSearchChain(0) ?? new SearchChainLink(-1, 0, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
+            // A D.D. Crow of ours already in this chain answers their graveyard target: the target still reads as
+            // targeted until the chain resolves, but it isn't a reason for a second Crow.
+            bool ourCrowInChain = host?.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, DDCrow)) == true;
+            var activeTargets = host != null && !ourCrowInChain ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>();
+            bool inDamageStep = host?.InDamageStep == true;
+            bool inAttackDeclaration = host is { Attacking: true, InDamageStep: false };
+            var battlers = host != null ? host.BattlingCards(0) : default;
+            bool gladiatorWouldBeDestroyed = inAttackDeclaration &&
+                battlers is { Own: { } ownBattler, Opponent: { } opponentBattler } &&
+                CardRules.GladiatorWouldBeDestroyed(ownBattler, opponentBattler);
+            bool battleWouldKillUs = inAttackDeclaration && host != null &&
+                CardRules.BattleWouldKillUs(battlers.Own, battlers.Opponent, host.TurnPlayer == 0, host.LifePoints(0));
+            bool opponentIsAttacking = host?.IsOpponentAttacking(0) == true;
+            bool drawTrapException = opponentIsAttacking && ourSide != null &&
+                ourSide.Monsters.Count + ourSide.SpellCodes.Count == 1 &&
+                ourSide.HandCodes.Any(code => SearchHost.Is(code, GorzTheEmissaryOfDarkness));
+            if (host is { TurnPlayer: 0, Phase: (int)DuelPhase.Standby })
+            {
+                int realTurn = _view.RealTurn + host.Turn - _rootTurn;
+                drawTrapException |= _view.OpponentSummonedAndAttackedWithThreatBefore(realTurn) ||
+                    host.PreviousTurnSummonedAndAttackedWithThreat;
+            }
+            return BaseContext(ourSide, enemySide, ourSide?.LifePoints ?? _view.LifePoints[0],
+                    enemySide?.LifePoints ?? _view.LifePoints[1]) with
+            {
+                ActiveChainPlayer = activeLink.Player, ActiveChainCardId = activeLink.CardId,
+                ActiveChainTargetIds = activeLink.TargetCardIds,
+                TargetedOpponentGraveCards = activeTargets,
+                OwnGrave = ourSide?.GraveCodes ?? _view.OwnGrave,
+                OpponentGrave = enemySide?.GraveCodes ?? _view.EnemyGrave,
+                OpponentMonsterIds = enemySide?.Monsters.Select(monster => monster.Code).ToArray() ?? Array.Empty<int>(),
+                OpponentHand = enemySide?.HandCodes ?? _view.EnemyKnownHand,
+                UnknownOpponentHandCards = enemySide?.HandCodes.Any(code => SearchHost.Is(code, SearchView.InertCard)) ?? false,
+                IsOurTurn = ourTurn,
+                OwnBanished = offered.Any(card => SearchHost.Is(card.ID, BurialFromADifferentDimension))
+                    ? (IReadOnlyCollection<int>?)host?.BanishedCodes(0) ?? _view.OwnBanished : null,
+                OurFaceUpAttackers = ourSide?.Monsters.Count(monster => monster.FaceUp && monster.AttackPosition) ?? 0,
+                CanWinThisTurn = host != null && CanWinThisTurn(host),
+                OwnMonsterIds = ourSide?.Monsters.Select(monster => monster.Code).ToArray(),
+                OpponentIsAttacking = opponentIsAttacking,
+                InDamageStep = inDamageStep, InAttackDeclaration = inAttackDeclaration, BattleWouldKillUs = battleWouldKillUs, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
+                OwnBattlerIsGladiator = battlers is { Own: { } battlingOwn } && CardRules.IsGladiatorBeast(battlingOwn.ID),
+                DrawTrapException = drawTrapException,
+                OwnFutureFusionInDrawPhase = OwnFutureFusionInDrawPhase(host, ourSide),
+                BattleAhead = ourTurn && host != null && RealPhase(host) == (int)DuelPhase.Main1,
+                Phase = host != null ? RealPhase(host) : -1,
+                OpponentSetThisTurn = host?.SetThisTurnSpellTraps(1) ?? -1,
+            };
+        }
+
+        private bool BackrowDoomedByDeck(DuelHost? host) =>
+            host != null && host.Summary(0) is { } ours && _backrowDoomRule?.Invoke(host.TurnPlayer == 0, (DuelPhase)host.Phase, ours) == true;
+
+        private bool IsDoomed(DuelHost? host, in DynamicCard card)
+        {
+            var at = card.CurrentCoordinates;
+            return at.Location == (byte)CardLocation.Grave
+                ? host?.IsTargetedByOpponent(0, at.Location, at.Sequence) == true
+                : host?.Doomed(0, at.Location, at.Sequence) == true ||
+                  at.Location == (byte)CardLocation.SpellZone && BackrowDoomedByDeck(host);
+        }
+
+        /// <summary>The one card-rule answer to "may we use this card now?" (DoNotActivate and everything that lifts it).</summary>
+        private bool MayActivate(in DynamicCard card, CardRuleRegistry.Context situation, DuelHost? host) =>
+            (CardRuleRegistry.TagsFor(card.ID, situation with { IsDoomed = IsDoomed(host, card) }) & TagRules.Tag.DoNotActivate) == 0;
 
         // ------------------------------------------------------------------ card picks
 
@@ -719,70 +798,15 @@ namespace BotTest.Game.AI.Brains
             var cards = chain.SelectableCards ?? Array.Empty<DynamicCard>();
             var ourSide = host?.Summary(0);
             var enemySide = host?.Summary(1);
-            var activeLink = host?.CurrentSearchChain(0) ?? new SearchChainLink(-1, 0, Array.Empty<int>(), Array.Empty<ChainFieldTarget>());
-            // A D.D. Crow of ours already in this chain answers their graveyard target: the target still reads as
-            // targeted until the chain resolves, but it isn't a reason for a second Crow.
-            bool ourCrowInChain = host?.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, DDCrow)) == true;
-            var activeTargets = host != null && !ourCrowInChain ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>();
-            bool inDamageStep = host?.InDamageStep == true;
-            bool inAttackDeclaration = host is { Attacking: true, InDamageStep: false };
+            var activationContext = Situation(host, ourTurn, cards);
+            var activeTargets = activationContext.TargetedOpponentGraveCards;
+            bool inDamageStep = activationContext.InDamageStep;
+            bool opponentIsAttacking = activationContext.OpponentIsAttacking;
             var battlers = prompt.Player == 0 && host != null ? host.BattlingCards(0) : default;
-            bool gladiatorWouldBeDestroyed = inAttackDeclaration &&
-                battlers is { Own: { } ownBattler, Opponent: { } opponentBattler } &&
-                CardRules.GladiatorWouldBeDestroyed(ownBattler, opponentBattler);
-            bool battleWouldKillUs = inAttackDeclaration && prompt.Player == 0 && host != null &&
-                CardRules.BattleWouldKillUs(battlers.Own, battlers.Opponent, host.TurnPlayer == 0, host.LifePoints(0));
-            bool deckConsidersBackrowDoomed = prompt.Player == 0 && host != null && ourSide != null &&
-                _backrowDoomRule?.Invoke(host.TurnPlayer == 0, (DuelPhase)host.Phase, ourSide) == true;
-            bool opponentIsAttacking = host?.IsOpponentAttacking(0) == true;
-            bool drawTrapException = opponentIsAttacking && ourSide != null &&
-                ourSide.Monsters.Count + ourSide.SpellCodes.Count == 1 &&
-                ourSide.HandCodes.Any(code => SearchHost.Is(code, GorzTheEmissaryOfDarkness));
-            if (prompt.Player == 0 && host is { TurnPlayer: 0, Phase: (int)DuelPhase.Standby })
-            {
-                int realTurn = _view.RealTurn + host.Turn - _rootTurn;
-                drawTrapException |= _view.OpponentSummonedAndAttackedWithThreatBefore(realTurn) ||
-                    host.PreviousTurnSummonedAndAttackedWithThreat;
-            }
-            var activationContext = BaseContext(ourSide, enemySide, ourSide?.LifePoints ?? _view.LifePoints[0],
-                    enemySide?.LifePoints ?? _view.LifePoints[1]) with
-            {
-                ActiveChainPlayer = activeLink.Player, ActiveChainCardId = activeLink.CardId,
-                ActiveChainTargetIds = activeLink.TargetCardIds,
-                TargetedOpponentGraveCards = activeTargets,
-                OwnGrave = ourSide?.GraveCodes ?? _view.OwnGrave,
-                OpponentGrave = enemySide?.GraveCodes ?? _view.EnemyGrave,
-                OpponentMonsterIds = enemySide?.Monsters.Select(monster => monster.Code).ToArray() ?? Array.Empty<int>(),
-                OpponentHand = enemySide?.HandCodes ?? _view.EnemyKnownHand,
-                UnknownOpponentHandCards = enemySide?.HandCodes.Any(code => SearchHost.Is(code, SearchView.InertCard)) ?? false,
-                IsOurTurn = ourTurn,
-                OwnBanished = cards.Any(card => SearchHost.Is(card.ID, BurialFromADifferentDimension))
-                    ? (IReadOnlyCollection<int>?)host?.BanishedCodes(0) ?? _view.OwnBanished : null,
-                OurFaceUpAttackers = ourSide?.Monsters.Count(monster => monster.FaceUp && monster.AttackPosition) ?? 0,
-                CanWinThisTurn = host != null && CanWinThisTurn(host),
-                OwnMonsterIds = ourSide?.Monsters.Select(monster => monster.Code).ToArray(),
-                OpponentIsAttacking = opponentIsAttacking,
-                InDamageStep = inDamageStep, InAttackDeclaration = inAttackDeclaration, BattleWouldKillUs = battleWouldKillUs, GladiatorWouldBeDestroyed = gladiatorWouldBeDestroyed,
-                OwnBattlerIsGladiator = battlers is { Own: { } battlingOwn } && CardRules.IsGladiatorBeast(battlingOwn.ID),
-                DrawTrapException = drawTrapException,
-                OwnFutureFusionInDrawPhase = OwnFutureFusionInDrawPhase(host, ourSide),
-                BattleAhead = ourTurn && host != null && RealPhase(host) == (int)DuelPhase.Main1,
-                Phase = host != null ? RealPhase(host) : -1,
-                OpponentSetThisTurn = host?.SetThisTurnSpellTraps(1) ?? -1,
-            };
-            bool IsDoomed(DynamicCard card)
-            {
-                var at = card.CurrentCoordinates;
-                return at.Location == (byte)CardLocation.Grave
-                    ? host?.IsTargetedByOpponent(0, at.Location, at.Sequence) == true
-                    : host?.Doomed(0, at.Location, at.Sequence) == true ||
-                      deckConsidersBackrowDoomed && at.Location == (byte)CardLocation.SpellZone;
-            }
+            bool deckConsidersBackrowDoomed = prompt.Player == 0 && BackrowDoomedByDeck(host);
             int IndexOf(MoveOption option) => BitConverter.ToInt32(option.Packet, 0);
             if (prompt.Player == 0 && !chain.Forced)
-                list = list.Where(option => IndexOf(option) < 0 ||
-                    (CardRuleRegistry.TagsFor(cards[IndexOf(option)].ID, activationContext with { IsDoomed = IsDoomed(cards[IndexOf(option)]) })
-                        & TagRules.Tag.DoNotActivate) == 0).ToList();
+                list = list.Where(option => IndexOf(option) < 0 || MayActivate(cards[IndexOf(option)], activationContext, host)).ToList();
             // DeclineEffectOnSummon: not in the card's own summon window (Lyla offered right after her summon), as in EffectAnswer.
             if (prompt.Player == 0 && !chain.Forced && host != null)
                 list = list.Where(option => IndexOf(option) < 0 ||
@@ -797,11 +821,11 @@ namespace BotTest.Game.AI.Brains
                     host.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, BattleFader)))
                 {
                     list.RemoveAll(option => IndexOf(option) is var index && index >= 0 &&
-                        SearchHost.Is(cards[index].ID, CompulsoryEvacuationDevice) && !IsDoomed(cards[index]));
+                        SearchHost.Is(cards[index].ID, CompulsoryEvacuationDevice) && !IsDoomed(host, cards[index]));
                 }
                 var doomedDraw = list.FirstOrDefault(option => IndexOf(option) is var index && index >= 0 &&
                     (SearchHost.Is(cards[index].ID, JarOfGreed) || SearchHost.Is(cards[index].ID, LegacyOfYataGarasu)) &&
-                    IsDoomed(cards[index]));
+                    IsDoomed(host, cards[index]));
                 if (doomedDraw != null)
                     return new() { doomedDraw with { MandatoryReason = "draw before removal" } };
                 if (!ourTurn && host != null && battlers.Opponent is { } attacking)
@@ -832,7 +856,7 @@ namespace BotTest.Game.AI.Brains
                     list.RemoveAll(option =>
                     {
                         int index = IndexOf(option);
-                        return boosts.Contains(index) && !allowed.Contains(index) && !IsDoomed(cards[index]);
+                        return boosts.Contains(index) && !allowed.Contains(index) && !IsDoomed(host, cards[index]);
                     });
                 }
             }
@@ -852,8 +876,8 @@ namespace BotTest.Game.AI.Brains
                     host?.LifePoints(1) ?? _view.LifePoints[1]) with
             {
                 OwnHand = host?.Summary(0).HandCodes ?? _view.OwnHand,
-                ActiveChainPlayer = activeLink.Player, ActiveChainCardId = activeLink.CardId,
-                ActiveChainTargetIds = activeLink.TargetCardIds, TargetedOpponentGraveCards = activeTargets,
+                ActiveChainPlayer = activationContext.ActiveChainPlayer, ActiveChainCardId = activationContext.ActiveChainCardId,
+                ActiveChainTargetIds = activationContext.ActiveChainTargetIds, TargetedOpponentGraveCards = activeTargets,
                 OwnGrave = activationContext.OwnGrave, OpponentGrave = activationContext.OpponentGrave,
                 OpponentMonsterIds = activationContext.OpponentMonsterIds, OpponentHand = activationContext.OpponentHand,
                 UnknownOpponentHandCards = activationContext.UnknownOpponentHandCards,
@@ -920,7 +944,7 @@ namespace BotTest.Game.AI.Brains
                 OwnMonsterIds = ownSide?.Monsters.Select(monster => monster.Code).ToArray(),
             };
             var effectTags = CardRuleRegistry.TagsFor(effect.EffectCard.ID, effectContext);
-            if ((effectTags & TagRules.Tag.DoNotActivate) != 0)
+            if (!MayActivate(effect.EffectCard, Situation(host, host?.TurnPlayer != 1, new[] { effect.EffectCard }), host))
                 return new("no", "decline the effect", new byte[] { 0 }, "do not activate");
             if ((effectTags & TagRules.Tag.DeclineEffectOnSummon) != 0 && host?.IsSummonWindow(0, effect.EffectCard.ID) == true)
                 return new("no", "decline the effect", new byte[] { 0 }, "decline the effect on summon");

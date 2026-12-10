@@ -16,19 +16,18 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>
-        /// A small hold on Compulsory Evacuation Device in their turn's chain windows before the attack comes, unless the brain chose it here
+        /// A small hold on Compulsory Evacuation Device on their turn before the attack comes, unless the brain chose it here
         /// (saving our own monster) or it's doomed (HeroFrog's Draw Phase clear marks its backrow doomed). There are plenty of reasons to use it
         /// early, so this is only a nudge; the big cost is on bouncing a monster that comes straight back from the hand (BounceSelfSummoner.cs).
         /// </summary>
-        private async Task HoldCompulsoryBeforeAttackAsync(DecisionContext<SelectChainData> context, int answer)
+        private async Task HoldCompulsoryBeforeAttackAsync(BotStateHeader header, IReadOnlyList<DynamicCard> offered, int answer)
         {
-            if (IsOwnTurn(context.Header) || await CurrentField.IsBotUnderAttack())
+            if (IsOwnTurn(header) || await CurrentField.IsBotUnderAttack())
                 return;
-            var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
-            for (int i = 0; i < offered.Length; i++)
+            for (int i = 0; i < offered.Count; i++)
                 if (i != answer && offered[i].IsCode(CompulsoryEvacuationDevice) && offered[i].CurrentCoordinates.Controller == 0 &&
                     !await DoomedAsync(offered[i]))
-                    HoldKey(offered[i].ID, "chain:", DeckRules.CompulsoryOnAttack);
+                    HoldActivation(offered[i].ID, DeckRules.CompulsoryOnAttack);
         }
     }
 }

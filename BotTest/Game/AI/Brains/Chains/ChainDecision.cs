@@ -22,26 +22,40 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>
         /// After the deck brain's chain answer (every deck, real and search twin: called from RefineChainAsync, since the deck brains
-        /// override OnSelectChainAsync), the holds for this window, so a line that uses a held card pays for it: stat changes outside the damage step
-        /// (StatBoostInDamageStep), Waboku on our own turn (WabokuOwnTurn), then the deck's own (RecordDeckChainHoldsAsync).
+        /// override OnSelectChainAsync), the holds for this window, so a line that uses a held card pays for it.
         /// </summary>
         private async Task RecordChainHoldsAsync(DecisionContext<SelectChainData> context, int answer)
         {
             _holds.ClearChain();
             // Answers the brain is saving for a bigger attacker (StapleChains.cs).
             foreach (int id in _savedSingles)
-                HoldKey(id, "chain:", DeckRules.HoldForBiggerAttacker);
+                HoldActivation(id, DeckRules.HoldForBiggerAttacker);
             _savedSingles.Clear();
-            var phase = (DuelPhase)context.Header.CurrentPhase;
-            await HoldEarlyStatChangesAsync(context, phase); // Chains/Rules/StatBoostInDamageStep.cs
-            await HoldWabokuOnOwnTurnAsync(context, phase);  // Chains/Rules/WabokuOwnTurn.cs
-            await HoldBackrowRemovalOutsideMain1Async(context, phase); // Chains/Rules/BackrowRemovalProtects.cs
-            await HoldCompulsoryBeforeAttackAsync(context, answer); // Chains/Rules/CompulsoryWaitsForAttack.cs
-            await RecordDeckChainHoldsAsync(context);
+            bool ownMain1 = IsOwnTurn(context.Header) && (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1;
+            await RecordActivationHoldsAsync(context.Bot, context.Header, context.StateData.SelectableCards, ownMain1, answer);
         }
 
-        /// <summary>A deck's own holds for a chain window (its cards' effects offered there that its rules say not to use). Default: none.</summary>
-        protected virtual Task RecordDeckChainHoldsAsync(DecisionContext<SelectChainData> context) => Task.CompletedTask;
+        /// <summary>
+        /// The rules that make using an offered card cost points, for every place a card is offered (chain window, Main Phase menu,
+        /// Battle Phase menu): stat changes outside the damage step, Waboku on our own turn, backrow removal that clears no way,
+        /// Compulsory before the attack, then the deck's own. Add new ones here, never to one menu only.
+        /// </summary>
+        private async Task RecordActivationHoldsAsync(DuelBotWrapper bot, BotStateHeader header, IReadOnlyList<DynamicCard>? offered,
+            bool removalClearsTheWay, int answer = -1)
+        {
+            if (offered is not { Count: > 0 })
+                return;
+            var phase = (DuelPhase)header.CurrentPhase;
+            await HoldEarlyStatChangesAsync(bot, offered, phase); // Chains/Rules/StatBoostInDamageStep.cs
+            await HoldWabokuOnOwnTurnAsync(header, offered, phase); // Chains/Rules/WabokuOwnTurn.cs
+            if (!removalClearsTheWay)
+                await HoldBackrowRemovalAsync(offered, phase); // Chains/Rules/BackrowRemovalProtects.cs
+            await HoldCompulsoryBeforeAttackAsync(header, offered, answer); // Chains/Rules/CompulsoryWaitsForAttack.cs
+            await RecordDeckActivationHoldsAsync(header, offered);
+        }
+
+        /// <summary>A deck's own holds on using a card (what its rules say not to use). Default: none.</summary>
+        protected virtual Task RecordDeckActivationHoldsAsync(BotStateHeader header, IReadOnlyList<DynamicCard> offered) => Task.CompletedTask;
 
         /// <summary>Our set card is about to be removed anyway: their chain targets it, or they just activated Heavy Storm.</summary>
         protected async Task<bool> DoomedAsync(DynamicCard ours, BotStateHeader? header = null)

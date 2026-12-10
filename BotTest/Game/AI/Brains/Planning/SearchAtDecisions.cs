@@ -266,7 +266,10 @@ namespace BotTest.Game.AI.Brains
                 await HoldEmptyBurialSetAsync(context);
                 await HoldForTorrentialTestAsync(context);
                 await HoldSmashingGroundAsync(context);
-                await HoldBackrowRemovalOutsideMain1Async(context); // Chains/Rules/BackrowRemovalProtects.cs
+                var idle = context.StateData;
+                await RecordActivationHoldsAsync(context.Bot, context.Header, idle.ActivableCards,
+                    (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 &&
+                    (idle.CanBattlePhase || (idle.SummonableCards?.Length ?? 0) > 0 || (idle.SpecialSummonableCards?.Length ?? 0) > 0));
                 HoldHandTrapSets(context);
                 await HoldTrapDustshootUnsetAsync(context);
                 await DeckHoldsAsync(context);
@@ -421,6 +424,7 @@ namespace BotTest.Game.AI.Brains
                     _expectedLine = null;
                     _prevPlayed = _lastPlayed; _lastPlayed = null;
                 }
+                await RecordActivationHoldsAsync(context.Bot, context.Header, context.StateData.ActivableCards, removalClearsTheWay: false);
                 chosen = await SearchBattleAsync(context, brainChoice, ct);
                 if (chosen.Action == BattleAction.ToEndPhase && !IsSearchTwin)
                     await RetargetDeadTimeAsync(context.Bot, context.Header, await CurrentField.GetBotField(), endingOurTurn: true);

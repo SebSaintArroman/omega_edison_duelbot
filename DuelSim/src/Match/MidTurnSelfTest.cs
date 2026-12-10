@@ -43,6 +43,40 @@ internal static class MidTurnSelfTest
         check("duel log: a resolved chain is not open", OmegaBotWrapper.OmegaDuelLog.OpenChain(after).Count == 0, "");
     }
 
+    /// <summary>
+    /// A card's activation rule gives the same verdict on the Main Phase menu and the Battle Phase menu (2026-12-10: a Waboku
+    /// went off from the Battle Phase menu, which only checked two cards): held with nothing to save, allowed when doomed.
+    /// </summary>
+    private static void CheckActivationRulesEveryMenu(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        foreach (bool doomed in new[] { false, true })
+            foreach (uint phase in new uint[] { PhaseMain1, Ocg.PhaseBattleStep })
+            {
+                string what = $"Waboku on the {(phase == PhaseMain1 ? "Main" : "Battle")} Phase menu, {(doomed ? "doomed: allowed" : "nothing to save: held")}";
+                var position = new SearchPosition { StartTurn = 2, MidTurnPlayer = 0, MidTurnPhase = phase };
+                position.Add(Laquari, 0, Ocg.LocMZone, 2, Ocg.PosFaceUpAttack);
+                position.Add(Waboku, 0, Ocg.LocSZone, 0, Ocg.PosFaceDown);
+                using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+                if (host == null)
+                {
+                    check(what, false, error ?? "");
+                    continue;
+                }
+                host.MidTurn = position.BuildMidTurnStart();
+                var rules = new SearchMoveRules(new SearchView(), TagRules.BotStrategicState.Base, 0, false, (_, _) => false, host.Turn,
+                    (_, _, _) => doomed);
+                var prompt = host.NextPrompt(6);
+                bool? allowed = null;
+                if (prompt?.Data is IdleCmdData idle && idle.ActivableCards?.Any(card => SearchHost.Is(card.ID, Waboku)) == true)
+                    allowed = rules.ForMain(prompt, idle, true, host, false, false, false).Allowed(Waboku, MainAction.Activate);
+                else if (prompt?.Data is BattleCmdData battle)
+                    foreach (var choice in SearchActions.Battle(battle).Where(c => c.Response.Action == BattleAction.Activate))
+                        allowed = rules.BattleActivationAllowed(prompt, battle, choice, host);
+                check(what, allowed == doomed, allowed is { } a ? $"allowed {a}" : $"not offered at {prompt?.Data?.GetType().Name}");
+            }
+    }
+
     public static int Run(SimPaths paths, Action<string> write)
     {
         var cards = CardStore.Load(paths.CardDbs);
@@ -277,6 +311,7 @@ internal static class MidTurnSelfTest
         write(failures == 0 ? "all engine checks passed" : $"{failures} engine check(s) failed");
         EffectHistoryChecks(Check);
         CheckOmegaDuelLog(Check);
+        CheckActivationRulesEveryMenu(cards, scripts, Check);
         return failures;
     }
 

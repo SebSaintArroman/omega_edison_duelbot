@@ -28,45 +28,22 @@ namespace BotTest.Game.AI.Brains
             return false;
         }
 
-        /// <summary>A chain window: our removal offered outside our Main Phase 1 is held (unless doomed or it has a standing use).</summary>
-        private async Task HoldBackrowRemovalOutsideMain1Async(DecisionContext<SelectChainData> context, DuelPhase phase)
-        {
-            if (IsOwnTurn(context.Header) && phase == DuelPhase.Main1)
-                return;
-            var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
-            bool? standing = null;
-            for (int i = 0; i < offered.Length; i++)
-            {
-                if (offered[i].CurrentCoordinates.Controller != 0 || !offered[i].IsCode(BackrowRemoval) || await DoomedAsync(offered[i]))
-                    continue;
-                standing ??= await BackrowRemovalHasStandingUseAsync(phase);
-                if (standing == true)
-                    return;
-                HoldKey(offered[i].ID, "chain:", DeckRules.BackrowRemovalProtects);
-            }
-        }
-
         /// <summary>
-        /// Our main phase: our removal is held unless it's Main Phase 1 with a summon or a Battle Phase still to come (whatever the brain chose:
-        /// its flow can pick a play before it reaches its removal rules).
+        /// Our removal offered where it clears no way is held (unless doomed or it has a standing use). The caller skips this where
+        /// it does clear the way: our Main Phase 1, and at the Main Phase menu only with a summon or the Battle Phase still to come
+        /// (whatever the brain chose: its flow can pick a play before it reaches its removal rules).
         /// </summary>
-        private async Task HoldBackrowRemovalOutsideMain1Async(DecisionContext<IdleCmdData> context)
+        private async Task HoldBackrowRemovalAsync(IReadOnlyList<DynamicCard> offered, DuelPhase phase)
         {
-            var data = context.StateData;
-            var phase = (DuelPhase)context.Header.CurrentPhase;
-            bool clearsTheWay = phase == DuelPhase.Main1 &&
-                (data.CanBattlePhase || (data.SummonableCards?.Length ?? 0) > 0 || (data.SpecialSummonableCards?.Length ?? 0) > 0);
-            if (clearsTheWay)
-                return;
             bool? standing = null;
-            foreach (var card in data.ActivableCards ?? Array.Empty<DynamicCard>())
+            foreach (var card in offered)
             {
-                if (!card.IsCode(BackrowRemoval) || await DoomedAsync(card))
+                if (card.CurrentCoordinates.Controller != 0 || !card.IsCode(BackrowRemoval) || await DoomedAsync(card))
                     continue;
                 standing ??= await BackrowRemovalHasStandingUseAsync(phase);
                 if (standing == true)
                     return;
-                Hold(card.ID, MainAction.Activate, DeckRules.BackrowRemovalProtects);
+                HoldActivation(card.ID, DeckRules.BackrowRemovalProtects);
             }
         }
     }

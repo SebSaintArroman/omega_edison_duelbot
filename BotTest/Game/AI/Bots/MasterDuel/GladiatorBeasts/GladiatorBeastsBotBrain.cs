@@ -570,14 +570,13 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
         // The turn a routine wants the next tag-out to bring in Bestiari (Gyzarus material).
         private int _tagBestiariTurn = -1;
 
-        protected override async Task RecordDeckChainHoldsAsync(DecisionContext<SelectChainData> context)
+        protected override async Task RecordDeckActivationHoldsAsync(BotStateHeader header, IReadOnlyList<DynamicCard> offered)
         {
-            if (IsOwnTurn(context.Header) ||
-                (DuelPhase)context.Header.CurrentPhase is not (DuelPhase.Draw or DuelPhase.Standby))
+            if (IsOwnTurn(header) || (DuelPhase)header.CurrentPhase is not (DuelPhase.Draw or DuelPhase.Standby))
                 return;
-            foreach (var card in context.StateData.SelectableCards ?? Array.Empty<DynamicCard>())
-                if (card.IsCode(CardId.RaigekiBreak) && !await DoomedAsync(card, context.Header))
-                    HoldKey(card.ID, "chain:", GladRules.RaigekiThreat);
+            foreach (var card in offered)
+                if (card.IsCode(CardId.RaigekiBreak) && !await DoomedAsync(card, header))
+                    HoldActivation(card.ID, GladRules.RaigekiThreat);
         }
 
         private async Task<IdleCmdResponse?> TryRaigekiThreatAsync(DecisionContext<IdleCmdData> context, IdleCmdData state, List<DynamicCard> enemyMonsters)

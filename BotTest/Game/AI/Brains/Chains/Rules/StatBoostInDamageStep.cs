@@ -52,7 +52,7 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Holds our offered cards that only change ATK/DEF, outside the damage step: unless the deck lets
         /// one go early (StatBoostMayGoEarlyAsync) or it's doomed.</summary>
-        private async Task HoldEarlyStatChangesAsync(DecisionContext<SelectChainData> context, DuelPhase phase)
+        private async Task HoldEarlyStatChangesAsync(DuelBotWrapper bot, IReadOnlyList<DynamicCard> cards, DuelPhase phase)
         {
             // Exception: their card just activated depends on ATK (Bottomless: "1500 or more ATK"): a stat change
             // can answer it, e.g. Shrink on our own monster to get under it. "The damage step": an attack in
@@ -63,14 +63,13 @@ namespace BotTest.Game.AI.Brains
                                     (await CurrentField.IsBotUnderAttack() || await CurrentField.IsBotUnderAttack(false));
             if (!attackInProgress && !await TheirActivationReadsAtkAsync())
             {
-                var cards = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
-                for (int i = 0; i < cards.Length; i++)
+                for (int i = 0; i < cards.Count; i++)
                     if (cards[i].CurrentCoordinates.Controller == 0 && await OnlyChangesStatsAsync(cards[i].ID) &&
                         !await StatBoostMayGoEarlyAsync(cards[i], phase) && !await DoomedAsync(cards[i]))
                     {
-                        HoldKey(cards[i].ID, "chain:", DeckRules.StatBoostInDamageStep);
+                        HoldActivation(cards[i].ID, DeckRules.StatBoostInDamageStep);
                         if (!IsSearchTwin)
-                            context.Bot.LogNote($"deck brain: {CardNames.Get(cards[i].ID)} held for the damage step (it only changes ATK/DEF)");
+                            bot.LogNote($"deck brain: {CardNames.Get(cards[i].ID)} held for the damage step (it only changes ATK/DEF)");
                     }
             }
         }
