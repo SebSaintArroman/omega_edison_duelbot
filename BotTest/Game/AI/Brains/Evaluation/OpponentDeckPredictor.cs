@@ -1176,9 +1176,8 @@ namespace BotTest.Game.AI.Brains
                         hits[t] += hits[t + 1];
                 // Their Extra Deck's attackers: the biggest left, made with BoardEvaluator.ExtraDeckAttackerChance.
                 int extraBest = 0;
-                // (Remaining counts Main Deck copies, so none of these ever counts: kept as it was, the cheap test first.)
                 foreach (var id in deck.Extra.Keys)
-                    if (Remaining(deck, id) > 0 && stats(id) is { } s && s.Attack > extraBest)
+                    if (deck.Extra[id] > _seen.GetValueOrDefault(id) && stats(id) is { } s && s.Attack > extraBest)
                         extraBest = s.Attack;
                 int draws = CountedDraws(deck, unknownCards);
                 int lastHits = -1;

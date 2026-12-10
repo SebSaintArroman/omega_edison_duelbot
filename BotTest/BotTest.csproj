@@ -17,11 +17,10 @@
       The bot's own mini simulator for the play search (Game/AI/Search): DuelSim's engine layer, compiled in from
       DuelSim/src so both share one copy. Card data and scripts are read from DuelSim/vendor at run time.
     -->
-    <Compile Include="..\DuelSim\src\Native\*.cs;..\DuelSim\src\Engine\*.cs;..\DuelSim\src\Data\*.cs;..\DuelSim\src\SimPaths.cs"
-             Link="Simulator\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\DuelSim\src\Native\*.cs;..\DuelSim\src\Engine\*.cs;..\DuelSim\src\Data\*.cs;..\DuelSim\src\SimPaths.cs" Link="Simulator\%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.0" />
-    <None Include="..\DuelSim\vendor\ocgcore-x64\ocgcore.dll" CopyToOutputDirectory="PreserveNewest" Link="ocgcore.dll"
-          Condition="Exists('..\DuelSim\vendor\ocgcore-x64\ocgcore.dll')" />
+    <None Include="..\DuelSim\vendor\ocgcore-x64\ocgcore.dll" CopyToOutputDirectory="PreserveNewest" Link="ocgcore.dll" Condition="Exists('..\DuelSim\vendor\ocgcore-x64\ocgcore.dll')" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
 
   <ItemGroup>

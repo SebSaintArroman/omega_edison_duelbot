@@ -102,12 +102,11 @@ namespace BotTest.Game.AI.Brains
                 return index;
             }
             var ourSpellZone = await CurrentField.GetCardsInSpellZone();
-            // Their card's targets come from their side: controller 1 is us. Our own side's controller only counts
-            // as ours when their zone there is empty.
+            // A target marked theirs still counts as ours in a spell/trap zone where they have no card.
             var theirSpellZones = enemySpells.Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
             bool HitsOurs(CardCoordinate t, CardCoordinate at) =>
                 t.Location == at.Location && t.Sequence == at.Sequence &&
-                (t.Controller != at.Controller || t.Location == (byte)CardLocation.SpellZone && !theirSpellZones.Contains(t.Sequence));
+                (t.Controller == at.Controller || t.Location == (byte)CardLocation.SpellZone && !theirSpellZones.Contains(t.Sequence));
             // A doomed card with a cost: its own weighing, the card itself free (DoomedCostlyWorthAsync). Logged either way.
             async Task<int?> CostlyDoomed(int i, DynamicCard? threat, int reach, string how)
             {

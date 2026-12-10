@@ -174,7 +174,7 @@ namespace BotTest.Game.AI.Brains
             fits = fits.Where(c => c.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone).ToList();
             int At(CardCoordinate t)
             {
-                bool own = t.Controller == 1; // read from their side: 1 = us
+                bool own = t.Controller == 0;
                 var side = t.Location == (byte)CardLocation.MonsterZone ? own ? view.OwnMonsters : view.EnemyMonsters
                     : t.Location == (byte)CardLocation.SpellZone ? own ? view.OwnSpells : view.EnemySpells : new List<ViewCard>();
                 return side.FirstOrDefault(c => c.Sequence == t.Sequence)?.Code ?? 0;
@@ -357,6 +357,22 @@ namespace BotTest.Game.AI.Brains
                     (chainCard, chainTargets, fieldTargets) = await TheirChainLinkAsync(view, bot);
             }
             catch { /* best effort: the checkpoint matches on the board alone */ }
+            // Omega's duel log names the link outright, targets or none: it stands over what the card reads suggest.
+            if (state == BotState.SelectChain && header.LastChainPlayer == 1 &&
+                await bot.OpenChainFromLogAsync() is { Count: > 0 } chain && chain[^1] is { Bot: false, Card: > 0 } link)
+            {
+                bot.LogNote("omega's duel log: chain " + string.Join(" -> ", chain.Select(l => $"{(l.Bot ? "our" : "their")} {CardNames.Get(l.Card)}" +
+                    (l.Targets.Count > 0 ? $" (targets {string.Join(", ", l.Targets.Select(t => t.Card > 0 ? CardNames.Get(t.Card) : "a face-down card"))})" : ""))) +
+                    (chainCard == 0 ? "; the card reads named none" : Same(chainCard, link.Card) ? "" : $"; the card reads named {CardNames.Get(chainCard)}"));
+                var inGrave = link.Targets.Where(t => !t.Bot && t.Card > 0)
+                    .Select(t => view.EnemyGrave.FirstOrDefault(code => Same(code, t.Card))).Where(code => code > 0).ToList();
+                if (chainCard == 0 || !Same(chainCard, link.Card))
+                    (chainCard, chainTargets, fieldTargets) = (link.Card, inGrave.Count > 0 ? inGrave : null, null);
+                else if (chainTargets is not { Count: > 0 } && inGrave.Count > 0)
+                    chainTargets = inGrave;
+
+                static bool Same(int a, int b) => Search.SearchHost.Is(a, b) || Search.SearchHost.Is(b, a);
+            }
             _checkpoints.Add(new TurnCheckpoint { State = state, Phase = header.CurrentPhase, View = view, Generation = generation,
                 ChainCard = chainCard, ChainTargets = chainTargets, ChainFieldTargets = fieldTargets });
             (_lastSeenOwnHand, _lastSeenTheirHand) = (view.OwnHand.ToList(), view.EnemyHandCount);
@@ -372,11 +388,11 @@ namespace BotTest.Game.AI.Brains
             foreach (var card in theirs)
             {
                 var targets = (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>())
-                    // Read from their side (0 = them): ours only when our graveyard has that slot (Omega's controller isn't always theirs).
+                    // Their graveyard: a target marked ours counts as ours only when our graveyard has that slot.
                     .Where(t => t.Location == (byte)CardLocation.Grave && t.Sequence < grave.Count &&
-                                !(t.Controller == 1 && t.Sequence < view.OwnGrave.Count))
+                                !(t.Controller == 0 && t.Sequence < view.OwnGrave.Count))
                     .Select(t => grave[t.Sequence]).Where(code => code > 0).ToList();
-                var field = FieldTargets(card.CurrentChainTargets, fromTheirCard: true);
+                var field = FieldTargets(card.CurrentChainTargets);
                 if (targets.Count > 0 || field.Length > 0)
                     return (card.ID, targets, field);
             }
@@ -387,7 +403,7 @@ namespace BotTest.Game.AI.Brains
                     by.Location == card.CurrentCoordinates.Location && by.Sequence == card.CurrentCoordinates.Sequence))
                 .Select(own => own.CurrentCoordinates).ToArray())).Where(link => link.Targets.Length > 0).ToList();
             if (targeted.Count == 1)
-                return (targeted[0].Card.ID, null, FieldTargets(targeted[0].Targets, fromTheirCard: false));
+                return (targeted[0].Card.ID, null, FieldTargets(targeted[0].Targets));
 
             // Omega can also expose the targets through the active card's public target list.
             if (theirs.Any(card => card.TargetCards is { Length: > 0 }))
@@ -395,7 +411,7 @@ namespace BotTest.Game.AI.Brains
                 var active = (await ActivatedNowAsync()).Cards;
                 if (active.Count == 1)
                 {
-                    var field = FieldTargets(active[0].TargetCards, fromTheirCard: true);
+                    var field = FieldTargets(active[0].TargetCards);
                     if (field.Length > 0)
                         return (active[0].ID, null, field);
                 }
@@ -410,16 +426,15 @@ namespace BotTest.Game.AI.Brains
             }
             return (0, null, null);
 
-            // Their cards are read from their side, so targets reported on them count the players the other way round (1 = us); our
-            // own cards' places are already ours. The other side only when that zone is empty.
-            ChainFieldTarget[] FieldTargets(CardCoordinate[]? coordinates, bool fromTheirCard)
+            // The reported side; the other only when that zone is empty.
+            ChainFieldTarget[] FieldTargets(CardCoordinate[]? coordinates)
             {
                 bool Occupied(int controller, CardCoordinate t) => (t.Location == (byte)CardLocation.MonsterZone
                     ? controller == 0 ? view.OwnMonsters : view.EnemyMonsters
                     : controller == 0 ? view.OwnSpells : view.EnemySpells).Any(c => c.Sequence == t.Sequence);
                 return (coordinates ?? Array.Empty<CardCoordinate>())
                     .Where(t => t.Controller < 2 && t.Location is (byte)CardLocation.MonsterZone or (byte)CardLocation.SpellZone)
-                    .Select(t => (At: t, Side: fromTheirCard ? 1 - t.Controller : t.Controller))
+                    .Select(t => (At: t, Side: (int)t.Controller))
                     .Where(t => Occupied(t.Side, t.At) || Occupied(1 - t.Side, t.At))
                     .Select(t => new ChainFieldTarget(Occupied(t.Side, t.At) ? t.Side : 1 - t.Side, t.At.Location, t.At.Sequence))
                     .Distinct().ToArray();

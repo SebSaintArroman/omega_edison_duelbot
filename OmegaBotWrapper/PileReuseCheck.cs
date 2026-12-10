@@ -22,6 +22,19 @@ namespace OmegaBotWrapper
         private static readonly System.Reflection.FieldInfo[] CardFields = typeof(DynamicCard).GetFields();
         private static readonly JsonSerializerOptions FactJson = new() { IncludeFields = true };
 
+        /// <summary>The chain now open, as Omega's duel log lists it (live only; empty when it can't be read).</summary>
+        public async Task<IReadOnlyList<OmegaDuelLog.Link>> OpenChainFromLogAsync()
+        {
+            if (!LiveApi)
+                return Array.Empty<OmegaDuelLog.Link>();
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
+                return await _api.GetDuelLog(limit.Token) is { } log ? OmegaDuelLog.OpenChain(OmegaDuelLog.Parse(log)) : Array.Empty<OmegaDuelLog.Link>();
+            }
+            catch { return Array.Empty<OmegaDuelLog.Link>(); } // best effort: the board reads stand
+        }
+
         private bool LiveApi => _api.GetType() == typeof(OmegaApiClient);
 
         private static bool IsPile(int location) => location is (int)CardLocation.Grave or (int)CardLocation.Removed;

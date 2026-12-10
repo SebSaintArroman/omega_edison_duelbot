@@ -21,6 +21,28 @@ internal static class MidTurnSelfTest
         Laquari = 78868776, Bestiari = 41470137, RushRecklessly = 70046172, BookOfMoon = 14087893;
     private const uint PhaseMain1 = Ocg.PhaseMain1, PhaseMain2 = Ocg.PhaseMain2;
 
+    /// <summary>OmegaDuelLog on a made-up log in Omega's format: the open chain with its targets, no draws, nothing once resolved.</summary>
+    private static void CheckOmegaDuelLog(Action<string, bool, string> check)
+    {
+        static string Name(int id) => $"<link=\"{id}\"><color=#EC8A1C><u>Card {id}</u></color></link>";
+        static string You(string text) => $"<color=#FF5733>Player</color>: {text}\r\n";
+        static string Bot(string text) => $"<color=#3341FF>Bot</color>: {text}\r\n";
+        const string Activated = " <color=#F55D4B>Activated</color> as Chain Link <color=#FFBD00>";
+        string open = You("Draws 1x " + Name(111)) + Bot("<color=#FFBD00>5</color> card(s) were drawn") + You("Main Phase I") +
+            // One card under two ids, and an effect text over several lines.
+            You(Name(21502796) + " <color=#F55D4B>Apply these effects.\n\u25cf Destroy 1 card.</color>" + Activated + "1</color>.") +
+            Bot(Name(222) + " got targeted by " + Name(21502816)) +
+            Bot(Name(333) + Activated + "2</color>.") +
+            You("Unknown got targeted by " + Name(333));
+        var entries = OmegaBotWrapper.OmegaDuelLog.Parse(open);
+        var chain = OmegaBotWrapper.OmegaDuelLog.OpenChain(entries);
+        string got = string.Join("; ", chain.Select(l => $"{(l.Bot ? "bot" : "player")} {l.Card} -> {string.Join(",", l.Targets.Select(t => $"{(t.Bot ? "bot" : "player")} {t.Card}"))}"));
+        check("duel log: open chain with each link's targets", got == "player 21502796 -> bot 222; bot 333 -> player 0", got);
+        check("duel log: draws are dropped", entries.All(e => e.Card != 111 && e.Other != 111), "");
+        var after = OmegaBotWrapper.OmegaDuelLog.Parse(open + Bot(Name(222) + " was Destroyed by a card effect"));
+        check("duel log: a resolved chain is not open", OmegaBotWrapper.OmegaDuelLog.OpenChain(after).Count == 0, "");
+    }
+
     public static int Run(SimPaths paths, Action<string> write)
     {
         var cards = CardStore.Load(paths.CardDbs);
@@ -254,6 +276,7 @@ internal static class MidTurnSelfTest
         CheckInferredExtraDeck(cards, scripts, Check);
         write(failures == 0 ? "all engine checks passed" : $"{failures} engine check(s) failed");
         EffectHistoryChecks(Check);
+        CheckOmegaDuelLog(Check);
         return failures;
     }
 
@@ -461,6 +484,11 @@ internal static class MidTurnSelfTest
         check("the public Vayu cards imply Armed Wing in the opponent's Extra Deck", wings > 0, $"{wings} copies inferred");
         check("a spent Extra Deck copy is removed from the estimate", wings > 0 &&
             read.RemainingExtraDeck(grave.Append(BlackwingArmedWing)).Count(id => id == BlackwingArmedWing) == wings - 1, "");
+
+        // With only their Extra Deck monster able to reach the mark, the chance is its own ExtraDeckAttackerChance.
+        var big = read.AttackerChances(new[] { 2300 }, 1, id => id == BlackwingArmedWing ? (2300, 6) : (0, 4));
+        check("their Extra Deck attacker counts in the attacker odds", big is { Length: 1 } && big[0] > 0 && big[0] <= BoardEvaluator.ExtraDeckAttackerChance + 1e-9,
+            big is { Length: 1 } ? $"{big[0]:P0}" : "no list data");
 
         var view = new SearchView { MidTurnPhase = PhaseMain1, MidTurnPlayer = 1, SkipTurns = 3, RealTurn = 4 };
         view.EnemyGrave.AddRange(grave);

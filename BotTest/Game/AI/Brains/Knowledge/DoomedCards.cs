@@ -28,11 +28,10 @@ namespace BotTest.Game.AI.Brains
             var ourSpellZone = await CurrentField.GetCardsInSpellZone();
             var at = ours.CurrentCoordinates;
             var theirSpellZones = enemySpells.Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
-            // Their card's targets come from their side (controller 1 = us). Our own side's controller only counts
-            // as ours when their zone there is empty.
+            // A target marked theirs still counts as ours in a spell/trap zone where they have no card.
             bool HitsOurs(CardCoordinate t) =>
                 t.Location == at.Location && t.Sequence == at.Sequence &&
-                (t.Controller != at.Controller || t.Location == (byte)CardLocation.SpellZone && !theirSpellZones.Contains(t.Sequence));
+                (t.Controller == at.Controller || t.Location == (byte)CardLocation.SpellZone && !theirSpellZones.Contains(t.Sequence));
             if (enemyCards.Any(card => (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Concat(card.TargetCards ?? Array.Empty<CardCoordinate>()).Any(HitsOurs)))
                 return true;
             static IEnumerable<CardCoordinate> TargetedBy(DynamicCard card) =>

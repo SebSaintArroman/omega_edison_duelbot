@@ -91,6 +91,15 @@ namespace OmegaBotWrapper
             return result.Code == 200;
         }
 
+        private sealed class DuelLogReply
+        {
+            public string? Log;
+        }
+
+        /// <summary>Omega's record of the duel so far (see OmegaDuelLog), or null outside a duel.</summary>
+        public async Task<string?> GetDuelLog(CancellationToken ct = default) =>
+            (await GetAsync<DuelLogReply>("/get-duel-log", ct)).Log;
+
         public virtual Task<FieldInfo> GetBotFieldInfo(int botId, CancellationToken ct = default) =>
             GetAsync<FieldInfo>($"/bot-field-info/{botId}", ct);
 

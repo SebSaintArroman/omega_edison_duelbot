@@ -569,9 +569,19 @@ namespace OmegaBotWrapper
                     ? PublicViewAsync(controller, location, sequence) : null;
                 var card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
                 CheckPileRead(theirs: false, controller, location, sequence, card);
+                // Omega counts the targets on their card from their side (0 = them, 1 = us). Everything here, DuelSim included,
+                // counts from ours.
+                bool theirCard = controller == 1 && LiveApi;
+                if (theirCard)
+                    card.CurrentChainTargets = Flip(card.CurrentChainTargets);
                 if (liveField && card.ID > 0 && card.IsFaceup() &&
                     await (other ?? PublicViewAsync(controller, location, sequence)) is { } theirs)
+                {
                     AddPublicFacts(ref card, theirs);
+                    // Their own view often holds the chain targets ours leaves out (seen live 2026-12-10).
+                    if (theirCard && theirs.ID == card.ID && card.CurrentChainTargets is not { Length: > 0 })
+                        card.CurrentChainTargets = Flip(theirs.CurrentChainTargets);
+                }
                 // Visible cards carry their official id as Alias: lets the card database resolve server-only ids.
                 if (card.ID > 0)
                     CardDatabase.RegisterAlias(card.ID, card.Alias);
@@ -642,7 +652,7 @@ namespace OmegaBotWrapper
 
         /// <summary>
         /// A card of theirs from their own view, as the bot's would show it: players the other way round, none of their moves, Status kept
-        /// apart (PublicStatus), and no chain targets (how their view numbers those isn't known yet).
+        /// apart (PublicStatus), and no chain targets (no chain is open where this view stands alone).
         /// </summary>
         internal static DynamicCard FromTheirView(DynamicCard card)
         {
