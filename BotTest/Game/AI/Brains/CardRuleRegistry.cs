@@ -46,8 +46,11 @@ namespace BotTest.Game.AI.Brains
             // The phase (DuelPhase as int; -1 unknown) and how many of their face-down spells/traps were set this
             // turn (-1 unknown): MST's End Phase snipe.
             int Phase = -1, int OpponentSetThisTurn = -1, IReadOnlyCollection<int>? OwnBanished = null,
-            // Our monster in the battle now is a Gladiator Beast (Shield Warrior only ever protects one). False when there's no battle.
-            bool OwnBattlerIsGladiator = false)
+            // Shield Warrior is needed in the battle now: our Gladiator Beast would be destroyed, or losing our battling monster means certain
+            // death this turn; and nothing protects it yet. False when there's no battle.
+            bool ShieldWarriorNeeded = false,
+            // Their field holds no card at all; or a War Chariot we know is set there with a Gladiator Beast to use it from.
+            bool NothingOfTheirsOnField = false, bool WarChariotReady = false)
         {
             /// <summary> Stardust Dragon on their field: the flag a caller set, or read from their monsters when
             /// the caller listed them.

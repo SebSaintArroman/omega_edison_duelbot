@@ -50,27 +50,24 @@ internal sealed class MidTurnStart
 
     private readonly List<(int Controller, uint Sequence)> _standIns = new();
 
-    /// <summary>Queues the ghost resolutions on a duel whose board is placed (puzzle loaded) and not yet started; the caller then
-    /// processes them to the end, answering what they ask (DuelHost.NextPrompt). The number queued.</summary>
-    public int QueueGhosts(OcgDuel duel)
+    /// <summary>Queues one ghost resolution on a duel whose board is placed (puzzle loaded) and not yet started; the caller processes it
+    /// to the end before queuing the next, answering what it asks from this ghost's record (DuelHost.NextPrompt). False: it can't run.</summary>
+    public bool QueueGhost(OcgDuel duel, Ghost listed)
     {
-        int queued = 0;
-        foreach (var listed in Ghosts)
+        var ghost = listed;
+        if (ghost.Location == 0)
         {
-            var ghost = listed;
-            if (ghost.Location == 0)
-            {
-                duel.AddCard(ghost.Controller, ghost.StandInCode, Ocg.LocRemoved, 0, Ocg.PosFaceUpAttack);
-                ghost = ghost with { Location = Ocg.LocRemoved, Sequence = duel.QueryCount(ghost.Controller, Ocg.LocRemoved) - 1 };
-                _standIns.Add((ghost.Controller, ghost.Sequence));
-            }
-            if (ghost.Descriptions.Any(d => duel.GhostResolve(ghost.Controller, ghost.Location, ghost.Sequence, d, ghost.Player, ghost.Targets)))
-                queued++;
-            else
-                Problems.Add($"ghost {ghost.Label}: no such card / effect / target");
+            duel.AddCard(ghost.Controller, ghost.StandInCode, Ocg.LocRemoved, 0, Ocg.PosFaceUpAttack);
+            ghost = ghost with { Location = Ocg.LocRemoved, Sequence = duel.QueryCount(ghost.Controller, Ocg.LocRemoved) - 1 };
+            _standIns.Add((ghost.Controller, ghost.Sequence));
         }
-        GhostsResolved = queued;
-        return queued;
+        if (ghost.Descriptions.Any(d => duel.GhostResolve(ghost.Controller, ghost.Location, ghost.Sequence, d, ghost.Player, ghost.Targets)))
+        {
+            GhostsResolved++;
+            return true;
+        }
+        Problems.Add($"ghost {listed.Label}: no such card / effect / target");
+        return false;
     }
 
     /// <summary>After the ghosts: the after-ghosts fix-up, each card's turn state and battles, then into the turn. Null: started.</summary>

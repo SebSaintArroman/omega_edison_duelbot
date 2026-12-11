@@ -46,13 +46,36 @@ namespace BotTest.Game.AI.Search
             // Hand, Deck and Extra Deck: copies are interchangeable and the order differs between rebuilds (every
             // engine shuffles its own way), so the card alone is the key. Keyed by position, a search pick from the
             // deck didn't replay.
-            return at.Location switch
+            // Built in a stack buffer: an interpolated string rents from the shared array pool on every call, and this runs
+            // for every card of every prompt of every line.
+            Span<char> buffer = stackalloc char[64];
+            int length = 0;
+            id.TryFormat(buffer, out int written);
+            length += written;
+            buffer[length++] = '@';
+            switch (at.Location)
             {
-                (byte)CardLocation.Hand => $"{id}@hand",
-                (byte)CardLocation.Deck => $"{id}@{at.Controller}.deck",
-                (byte)CardLocation.Extra => $"{id}@{at.Controller}.extra",
-                _ => $"{id}@{at.Controller}.{at.Location}.{at.Sequence}",
-            };
+                case (byte)CardLocation.Hand:
+                    "hand".CopyTo(buffer[length..]);
+                    return new string(buffer[..(length + 4)]);
+                case (byte)CardLocation.Deck:
+                case (byte)CardLocation.Extra:
+                    at.Controller.TryFormat(buffer[length..], out written);
+                    length += written;
+                    string pile = at.Location == (byte)CardLocation.Deck ? ".deck" : ".extra";
+                    pile.CopyTo(buffer[length..]);
+                    return new string(buffer[..(length + pile.Length)]);
+                default:
+                    at.Controller.TryFormat(buffer[length..], out written);
+                    length += written;
+                    buffer[length++] = '.';
+                    at.Location.TryFormat(buffer[length..], out written);
+                    length += written;
+                    buffer[length++] = '.';
+                    at.Sequence.TryFormat(buffer[length..], out written);
+                    length += written;
+                    return new string(buffer[..length]);
+            }
         }
 
         private static string Name(in DynamicCard card) => card.ID > 0 ? CardNames.Get(card.ID) : "a face-down card";
@@ -104,8 +127,8 @@ namespace BotTest.Game.AI.Search
         /// </summary>
         internal static List<string> IdleOptionKeys(IdleCmdData data)
         {
-            var keys = new List<string>();
-            var seen = new HashSet<string>();
+            var keys = new List<string>(24);
+            var seen = new HashSet<string>(24);
             void Add(string key)
             {
                 if (seen.Add(key))

@@ -33,7 +33,22 @@ namespace BotTest.Game.AI.Search
         int TraceLines = 0,
         /// <summary>Root moves to send lines to until each has FocusLines, the one with the fewest first.</summary>
         IReadOnlyList<string>? FocusRoots = null,
-        int FocusLines = 0);
+        int FocusLines = 0,
+        /// <summary>A chain window or yes/no where the rules leave one answer: stop the run once this many lines have shown the root has only that
+        /// answer (the stopping loop's "only pass allowed by the rules" check, which would otherwise wait for the whole budget). 0 = off.</summary>
+        int ForcedRootLines = 0,
+        /// <summary>With ForcedRootLines: also end the run when the root still has no answer the real decision offers after that many lines (no line
+        /// reaches the decision: the stopping loop gives up on a run like that anyway, and the brain answers).</summary>
+        bool StopWhenNoRoot = false,
+        /// <summary>With ForcedRootLines: end the run when the rules leave one answer (only "pass" in a chain window, one answer to a yes/no).</summary>
+        bool ForcedAnswers = false,
+        /// <summary>With ForcedAnswers: the lines after which a lone answer ends the run (0 = ForcedRootLines).</summary>
+        int ForcedAnswerLines = 0,
+        /// <summary>The rule gate's check: end the run once GateLines lines have been through the root (the tree's earlier ones count, with a
+        /// few new ones among them) and every one had this answer on offer after the rules (null = off). A line without it keeps the run
+        /// going to its budget, as before.</summary>
+        string? GateKey = null,
+        int GateLines = 0);
 
     /// <param name="Mean">The move's score in card units (MctsNode.LineValue).</param>
     /// <param name="Average">The plain average of every line through it, for the log.</param>
@@ -1075,9 +1090,15 @@ namespace BotTest.Game.AI.Search
             return (mean, Math.Sqrt(FrozenScores.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, n - 1) / n), n);
         }
 
+        /// <summary>Priority of the threads of a search somebody is waiting on: a notch above the game client's own (live, Omega's window runs beside the bot
+        /// and takes cores from the search). DUELBOT_SEARCH_PRIORITY=normal for the old behaviour.</summary>
+        internal static readonly ThreadPriority DecisionPriority =
+            string.Equals(Environment.GetEnvironmentVariable("DUELBOT_SEARCH_PRIORITY"), "normal", StringComparison.OrdinalIgnoreCase) ? ThreadPriority.Normal : ThreadPriority.AboveNormal;
+
         /// <summary>Searches until the budget (or MaxIterations, or cancellation), then reports the root's answers.</summary>
-        public SearchOutcome Run(int seed, CancellationToken ct = default, ThreadPriority priority = ThreadPriority.Normal)
+        public SearchOutcome Run(int seed, CancellationToken ct = default, ThreadPriority? priority = null)
         {
+            priority ??= DecisionPriority;
             // Every line of this search reads the static numbers of the root's strategic state (StateTuning), its threads included.
             using var stateScope = StateTuning.Use(State);
             SearchHost.Register(_view.AllKnownIds().Concat(Scenarios?.SelectMany(s => s.Cards.Values) ?? Array.Empty<int>()));
@@ -1112,7 +1133,19 @@ namespace BotTest.Game.AI.Search
                 {
                     string? failure = Iterate(rng, engine, brain, lineProgress, lineCancellation);
                     iterations[t]++;
-                    Interlocked.Increment(ref done);
+                    long finished = Interlocked.Increment(ref done);
+                    // The rules leave the root one answer: the stopping loop decides on that as soon as the lines have shown it.
+                    if (_settings.ForcedRootLines > 0 && finished >= ForcedCheckFrom && (iterations[t] & 7) == 0 && RootForced(finished))
+                    {
+                        stop.Cancel();
+                        break;
+                    }
+                    if (_settings.GateKey != null && finished >= Math.Min(GateNewLines, _settings.GateLines) && (iterations[t] & 7) == 0 &&
+                        AlwaysAllowed(_settings.GateKey))
+                    {
+                        stop.Cancel();
+                        break;
+                    }
                     if (failure != null)
                     {
                         failures[t]++;
@@ -1135,7 +1168,7 @@ namespace BotTest.Game.AI.Search
                     failures[t]++;
                     Interlocked.CompareExchange(ref firstFailure, $"search thread failed: {ex.Message}", null);
                 }
-            }) { IsBackground = true, Name = $"mcts {t}", Priority = priority }).ToList();
+            }) { IsBackground = true, Name = $"mcts {t}", Priority = priority.Value }).ToList();
             foreach (var worker in workers)
                 worker.Start();
             // Watchdog: a thread still busy WatchdogGraceMs past the budget is stuck in one line; it's reported
@@ -1170,6 +1203,43 @@ namespace BotTest.Game.AI.Search
             var workerElapsed = clock.Elapsed;
             var outcome = Outcome(workerElapsed, iterations.Sum(), failures.Sum(), firstFailure);
             return outcome with { ReportElapsed = clock.Elapsed - workerElapsed };
+        }
+
+        /// <summary>Whether the lines so far left the root one answer: only "pass" in a chain window, one answer to a yes/no. The same test as
+        /// the stopping loop's (SearchAtDecisions.ThinkUntilSureAsync), which only runs when a search run ends.</summary>
+        private int ForcedCheckFrom => _settings is { ForcedAnswers: true, ForcedAnswerLines: > 0 }
+            ? Math.Min(_settings.ForcedAnswerLines, _settings.ForcedRootLines) : _settings.ForcedRootLines;
+
+        // A check on a node the tree already knows still plays this many lines, so a rule that turned against the answer shows.
+        private const int GateNewLines = 24;
+
+        private bool AlwaysAllowed(string key)
+        {
+            lock (_start.Lock)
+                return _start.RuleArrivals >= _settings.GateLines && _start.RuleAllowed?.GetValueOrDefault(key) == _start.RuleArrivals;
+        }
+
+        private bool RootForced(long finished)
+        {
+            lock (_start.Lock)
+            {
+                string? only = null;
+                // No answer the real decision offers at the root (no line reaches it, or they meet another prompt first).
+                if (_settings.StopWhenNoRoot && finished >= _settings.ForcedRootLines &&
+                    !_start.Children.Keys.Any(key => IsMove(key) && (LiveRootKeys == null || LiveRootKeys.Contains(key))))
+                    return true;
+                if (!_settings.ForcedAnswers)
+                    return false;
+                foreach (var key in _start.Children.Keys)
+                {
+                    if (!IsMove(key))
+                        continue;
+                    if (only != null && only != key)
+                        return false;
+                    only = key;
+                }
+                return _rootState == BotState.SelectChain ? only == "pass" : only != null;
+            }
         }
 
         /// <summary>Lines a follow-up answer needs before a move's value is read through it (MctsNode.LineValue). Tune from logs.</summary>
@@ -2053,7 +2123,7 @@ namespace BotTest.Game.AI.Search
                         drawsAtRoot = host.OurCardsDrawn;
                         host.HideUnseenDeckReveals();
                         ourCardsAtRoot = OurCards();
-                        tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
+                        tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)), host.TheirCostReturns.Count);
                         (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                         CaptureLineStart(host);
                         long at = Stopwatch.GetTimestamp();
@@ -2149,7 +2219,7 @@ namespace BotTest.Game.AI.Search
                                 drawsAtRoot = host.OurCardsDrawn;
                                 host.HideUnseenDeckReveals();
                                 ourCardsAtRoot = OurCards();
-                                tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
+                                tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)), host.TheirCostReturns.Count);
                                 (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                                 CaptureLineStart(host);
                                 long reachedAt = Stopwatch.GetTimestamp();
@@ -2165,7 +2235,7 @@ namespace BotTest.Game.AI.Search
                             drawsAtRoot = host.OurCardsDrawn;
                             host.HideUnseenDeckReveals();
                             ourCardsAtRoot = OurCards();
-                            tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
+                            tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)), host.TheirCostReturns.Count);
                             (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                             CaptureLineStart(host);
                             CheckPosition(host);
@@ -2298,7 +2368,8 @@ namespace BotTest.Game.AI.Search
                             : node == _start && LiveRootKeys != null ? OnlyLive(AsLiveKeys(rawOptions, LiveRootKeys), LiveRootKeys, prompt.State) : rawOptions) is var options &&
                         (node != _start || NoteOffered(node, prompt, LiveRootKeys)) &&
                         (node != _start || !ours || NoteRuleAllowed(options, prompt, host, rng)) &&
-                        (options.Count > 1 || ours && (prompt.Data is IdleCmdData ||
+                        // The decision itself (nothing answered at the root yet) is recorded even with one answer left.
+                        (options.Count > 1 || node == _start && ours && options.Count == 1 || ours && (prompt.Data is IdleCmdData ||
                          prompt.Data is SelectChainData && (node == _start || FromTurnStart != null) ||
                          // A yes/no a rule answers (one answer in the lines) is still the root when it's the live decision: its lines count.
                          node == _start && (prompt.Data is BattleCmdData || YesNoLegalKeys(prompt) != null))))
@@ -2334,8 +2405,11 @@ namespace BotTest.Game.AI.Search
                         }
                         if (node == _start && ours)
                             NoteRootMissing(prompt, options, brain);
+                        // (Not the chain window the engine shows as the Main Phase prompt: filed under it, the real Main Phase decision that follows
+                        // found the window's node, with only chain answers.)
+                        bool windowAsIdle = node == _start && _rootState == BotState.SelectChain && prompt.Data is IdleCmdData && !chainWindowPassed;
                         // Our main / battle decisions are filed by board and answers, so a later decision finds them again.
-                        if (ours && prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd)
+                        if (!windowAsIdle && ours && prompt.State is BotState.SelectIdleCmd or BotState.SelectBattleCmd)
                         {
                             // Match the live idle prompt's legal actions even when search policy leaves
                             // only one move, for example ending the turn after the last set.
@@ -2416,7 +2490,7 @@ namespace BotTest.Game.AI.Search
                         }
                         // From the turn's start, our other decisions (chain windows, picks, yes/no, positions) are
                         // filed too: the next real prompt of the turn continues the search from its node.
-                        else if (ours && FromTurnStart != null && FrozenRoot == null)
+                        else if (!windowAsIdle && ours && FromTurnStart != null && FrozenRoot == null)
                         {
                             node.Origin ??= _start;
                             var legalKeys = prompt.Data is SelectChainData chain
@@ -2575,6 +2649,10 @@ namespace BotTest.Game.AI.Search
                         Answer(host, prompt, selectedOption.Packet);
                         continue;
                     }
+                    // The decision itself had no answer for the tree: the line plays on outside it, so a later prompt's answers are never filed
+                    // as this decision's.
+                    if (rootReached && node == _start)
+                        inTree = false;
                     // Before our decision the rebuilt turn only replays phases the real turn has already had (Draw,
                     // Standby): nobody uses anything optional there, or the position would change before we decide.
                     if (!rootReached && Passive(prompt) is { } pass)
@@ -2756,6 +2834,7 @@ namespace BotTest.Game.AI.Search
             double nextTurn = BoardEvaluator.NextTurnThreatWeight * (_evaluator.NextTurnThreats(endOurs, endTheirs) - start.NextTurn);
             if (host.Turn > SearchTurn)
                 penalty += tally.OnSkippedNormalSummon(turnEnd?.Theirs ?? endTheirs, note);
+            penalty += tally.OnTheirTagOuts(host.TheirCostReturns, note);
             // Compare both positions at the decision's reserve prices so changing state doesn't revalue untouched cards.
             var endCounts = _evaluator.CountAdvantage(endOurs, endTheirs, start.Pressuring);
             var startCounts = start.Advantage;
@@ -3314,14 +3393,27 @@ namespace BotTest.Game.AI.Search
             return list;
         }
 
+        private static bool ActivatesAll(IdleCmdData idle, IReadOnlyCollection<string> windowKeys)
+        {
+            var activations = SearchActions.IdleOptionKeys(idle)
+                .Where(k => k.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal)).Select(SearchActions.KeyCardId).ToList();
+            return windowKeys.Where(k => k.StartsWith("chain:", StringComparison.Ordinal))
+                .All(k => activations.Any(card => SearchHost.Is(card, SearchActions.KeyCardId(k))));
+        }
+
         /// <summary>The prompt's state is the root's, or the other kind of card pick (Omega's plain pick the engine asks as select / unselect).</summary>
         private bool SameRootState(BotState state) => state == _rootState ||
             state is BotState.SelectCard or BotState.SelectUnselectCard && _rootState is BotState.SelectCard or BotState.SelectUnselectCard;
 
         private bool IsRootPrompt(Prompt p, DuelHost h, string? key, Random rng)
         {
+            if (h.Attacking && !h.InDamageStep &&
+                FromTurnStart?.Checkpoints[^1] is { State: BotState.SelectChain, View.PastAttackDeclaration: true })
+                return false;
             // Omega's chain window after a chain resolved in our turn, the engine's Main Phase prompt in its place: the same board.
+            // (Only when that prompt can activate every card the window offers: a trigger, Blizzard's or Black Whirlwind's, never is there.)
             if (key != null && p.State == BotState.SelectIdleCmd && _rootState == BotState.SelectChain && h.TurnPlayer == 0 && !h.Attacking &&
+                p.Data is IdleCmdData window && ActivatesAll(window, LiveRootKeys ?? RootOptionKeys()) &&
                 (FromTurnStart is not { } windowReplay || windowReplay.Checkpoints[^1] is { ChainCard: <= 0 } w && w.View.AttackInProgress == null))
             {
                 static string Board(string k) => k.LastIndexOf('#') is var at and >= 0 ? k[..at] : k;
@@ -3903,7 +3995,7 @@ namespace BotTest.Game.AI.Search
                         prompt.Player == 0 && _evaluator.MstOwnFutureFusion);
                     return SearchActions.Battle(battle)
                         .Where(c => c.Response.Action != BattleAction.Activate || !blockedRemoval.Contains(c.Response.Index))
-                        .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, c, host) &&
+                        .Where(c => SearchMoveRules.BattleAllowed(prompt, battle, c) && MoveRules.BattleActivationAllowed(prompt, battle, c, host) &&
                                     !MoveRules.WabokuStopsAttacks(prompt, c, host))
                         .Select(c => new Option(c.Key, c.Label, SearchActions.Packet(c.Response))).ToList();
                 }
@@ -3998,7 +4090,7 @@ namespace BotTest.Game.AI.Search
                     if (!chain.Forced)
                         list.Add(new MoveOption("pass", "don't chain", BitConverter.GetBytes(-1)));
                     foreach (int i in MctsPolicy.ChainChoices(host, prompt.Player, cards, chain.Forced,
-                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion))
+                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion, descs))
                     {
                         // A once-per-turn effect of ours already used this turn (the rebuilt card forgot): as at main decisions.
                         if (ourTurn && prompt.Player == 0 && !chain.Forced &&
@@ -4018,7 +4110,7 @@ namespace BotTest.Game.AI.Search
                 case SelectYesNoData { Description: 31 }:
                     return new List<Option> { new("yes", "yes", new byte[] { 1 }) };
                 case SelectEffectYnData effect:
-                    if (host != null && !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, false))
+                    if (host != null && !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, false, effect.Description))
                         return new List<Option> { new("no", "decline the effect", new byte[] { 0 }, "no opposing destruction target") };
                     if (MoveRules.EffectAnswer(prompt, effect, host) is { } forcedAnswer)
                         return new List<Option> { ToOption(forcedAnswer) };
@@ -4063,7 +4155,9 @@ namespace BotTest.Game.AI.Search
         // Built in one go (this runs at every decision of every line); the text is what string.Join over the sorted parts gave.
         private static void AppendIds(System.Text.StringBuilder sb, IEnumerable<int> ids)
         {
-            var list = new List<int>(ids);
+            // (Sized for a graveyard when the source has no count: growing from empty showed in profiles.)
+            var list = new List<int>(ids.TryGetNonEnumeratedCount(out int count) ? count : 32);
+            list.AddRange(ids);
             for (int i = 0; i < list.Count; i++)
                 list[i] = Canon(list[i]);
             list.Sort();
@@ -4073,7 +4167,8 @@ namespace BotTest.Game.AI.Search
 
         private static void AppendSorted(System.Text.StringBuilder sb, IEnumerable<string> parts, char separator)
         {
-            var list = new List<string>(parts);
+            var list = new List<string>(parts.TryGetNonEnumeratedCount(out int count) ? count : 16);
+            list.AddRange(parts);
             list.Sort(StringComparer.Ordinal);
             for (int i = 0; i < list.Count; i++)
                 (i > 0 ? sb.Append(separator) : sb).Append(list[i]);

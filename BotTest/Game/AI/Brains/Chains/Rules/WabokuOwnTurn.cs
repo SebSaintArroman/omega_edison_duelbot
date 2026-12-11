@@ -31,17 +31,14 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>Holds Waboku on our own turn unless it's the legitimate case (WabokuLegitimateOwnTurnAsync) or it's
         /// doomed.</summary>
-        private async Task HoldWabokuOnOwnTurnAsync(DecisionContext<SelectChainData> context, DuelPhase phase)
+        private async Task HoldWabokuOnOwnTurnAsync(BotStateHeader header, IReadOnlyList<DynamicCard> offered, DuelPhase phase)
         {
             // Waboku in our own turn (S8): costs a line unless it's your legitimate case or doomed - the planner chooses, these are
             // conditions, not the brain's pick.
-            if (IsOwnTurn(context.Header) && !await WabokuLegitimateOwnTurnAsync(phase))
-            {
-                var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
-                for (int i = 0; i < offered.Length; i++)
-                    if (offered[i].IsCode(Waboku) && offered[i].CurrentCoordinates.Controller == 0 && !await DoomedAsync(offered[i]))
-                        HoldKey(offered[i].ID, "chain:", DeckRules.WabokuOwnTurn);
-            }
+            if (IsOwnTurn(header) && !await WabokuLegitimateOwnTurnAsync(phase))
+                foreach (var card in offered)
+                    if (card.IsCode(Waboku) && card.CurrentCoordinates.Controller == 0 && !await DoomedAsync(card))
+                        HoldActivation(card.ID, DeckRules.WabokuOwnTurn);
         }
     }
 }

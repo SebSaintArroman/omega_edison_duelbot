@@ -35,6 +35,8 @@ namespace BotTest.Game.AI.Brains
         private static readonly Tuned<double> KristyaBonus = new(1.5); // user, 2026-12-03: 5 less the 3.5 of SpecialSummonLockValue
         [Tunable("General effect-score correction for Red Dragon Archfiend. User, 2026-12-04: its destruction is weak and its End Phase destroys our own monsters that didn't attack: -3.")]
         private static readonly Tuned<double> RedDragonArchfiendPenalty = new(-3);
+        [Tunable("General effect-score correction for Colossal Fighter. User, 2026-12-11: its comeback is brilliant, bump it up.")]
+        private static readonly Tuned<double> ColossalFighterBonus = new(2);
 
         /// <summary>
         /// Cards in our deck lists whose effects ask the brain nothing (mandatory or passive; the search plays them out in the
@@ -187,6 +189,7 @@ namespace BotTest.Game.AI.Brains
             // Red Dragon Archfiend Correction (user, 2026-12-04): its "destroy all Defense Position monsters" is unusual and weak (scored
             // 5.3 as a destroy-all), and its End Phase destroys our other monsters that didn't attack (the lines see that happen).
             new(new[] { RedDragonArchfiend }, TagRules.Tag.None, Correction: new(General: RedDragonArchfiendPenalty)),
+            new(new[] { ColossalFighter }, TagRules.Tag.None, Correction: new(General: ColossalFighterBonus)),
 
             // Jar of Greed and Legacy of Yata-Garasu About to be removed anyway: DoNotActivate lifts, and the
             // doomed-card logic uses it. AlwaysSet: every copy in hand is set in the set window.
@@ -235,10 +238,12 @@ namespace BotTest.Game.AI.Brains
                     ? TagRules.Tag.DoNotActivate
                     : TagRules.Tag.None),
 
-            // Shield Warrior: a hard card rule (user 2026-12-09, comments 10 and 23): only ever to keep a Gladiator Beast of ours alive in the
-            // battle. Never for any other monster, and never with no battle (banished at Battle Start for nothing, 170633 #18).
-            new(new[] { CardId.ShieldWarrior }, TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => context.OwnBattlerIsGladiator ? TagRules.Tag.None : TagRules.Tag.DoNotActivate),
+            // Shield Warrior: a hard card rule (user 2026-12-09, comments 10 and 23; 2026-12-10): always to keep a Gladiator Beast of ours that
+            // would be destroyed alive in the battle, one per battle. Any other monster only when we would certainly die this turn without
+            // it. Never with no battle (banished at Battle Start for nothing, 170633 #18). (TagsToDisableWhen lifts tags: it was written
+            // backwards until 2026-12-10.)
+            new(new[] { CardId.ShieldWarrior }, TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity,
+                TagsToDisableWhen: context => context.ShieldWarriorNeeded ? TagRules.Tag.DoNotActivate : TagRules.Tag.ActivateAtFirstOpportunity),
 
             // Blackwing - Sirocco the Dawn Never without another Blackwing of ours on the field. Never onto their
             // empty field, unless the boost makes one lethal attack; a one-attack lethal
@@ -282,8 +287,12 @@ namespace BotTest.Game.AI.Brains
 
             // Dark Armed Dragon Its effect never while Stardust Dragon is on their field (it negates the destroy):
             // no on-summon activation either. Still summoned, it can attack Stardust.
+            // The activation is a free choice, not forced, with nothing of theirs to destroy (only our own cards would be) or into a
+            // War Chariot we know can negate it.
             new(new[] { DarkArmedDragon }, TagRules.Tag.AnswersAnyThreat | TagRules.Tag.ActivateOnSummon | TagRules.Tag.NeverSummonInDefence | TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => context.StardustUp ? TagRules.Tag.ActivateOnSummon : TagRules.Tag.DoNotActivate,
+                TagsToDisableWhen: context => context.StardustUp ? TagRules.Tag.ActivateOnSummon
+                    : context.NothingOfTheirsOnField || context.WarChariotReady ? TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateOnSummon
+                    : TagRules.Tag.DoNotActivate,
                 TargetPriority: (summonWindow, hint, card) => summonWindow && hint == DHint.DESTROY &&
                     (card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone ||
                      card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone &&

@@ -12,11 +12,12 @@ namespace OmegaBotWrapper
     /// <summary>
     /// Global wrapper to access the duel bot functionality
     /// </summary>
-    public class DuelBotWrapper
+    public partial class DuelBotWrapper
     {
         private readonly OmegaApiClient _api;
         private readonly BotStateDispatcher _dispatcher;
-        internal static readonly bool MeasureDecisionTime = Environment.GetEnvironmentVariable("DUELBOT_DECISION_TIMINGS") == "1";
+        /// <summary>A "decision-timing" note in the duel log per answered prompt: on unless DUELBOT_DECISION_TIMINGS=0.</summary>
+        internal static readonly bool MeasureDecisionTime = Environment.GetEnvironmentVariable("DUELBOT_DECISION_TIMINGS") != "0";
         private long _promptReadTicks;
         private Task<(string? Json, ExceptionDispatchInfo? Error)>? _promptJson;
 
@@ -310,6 +311,7 @@ namespace OmegaBotWrapper
         /// <returns>Will return True everytime the bot finishes one loop without error, or False otherwise</returns>
         private async Task<bool> Heartbeat(CancellationToken ct = default)
         {
+            int requestsBefore = _api.RequestCount;
             long start = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             // New heartbeat, new decision: field data cached during the last one is stale now.
             lock (_fieldCacheLock)
@@ -327,7 +329,10 @@ namespace OmegaBotWrapper
             if (CurrentStateHeader.CurrentTurn > 0 && CurrentStateHeader.CurrentTurn != _lastTurnSeen)
             {
                 if (CurrentStateHeader.CurrentTurn < _lastTurnSeen)
+                {
                     DuelSerial++;
+                    _ownExtraCards.Clear();
+                }
                 _lastTurnSeen = CurrentStateHeader.CurrentTurn;
                 if (TurnStarted != null)
                 {
@@ -335,6 +340,7 @@ namespace OmegaBotWrapper
                     catch (Exception ex) { BotLogger.Error(BotID, "turn-start snapshot failed", ex); }
                 }
             }
+            await UseAnsweredBoardAsync(state);
             long turnRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             // Every prompt, before anything answers it (the brain's turn record: its checkpoints, whichever path then answers).
             if (recordPrompt)
@@ -343,6 +349,7 @@ namespace OmegaBotWrapper
                 catch (Exception ex) { BotLogger.Error(BotID, "prompt record failed", ex); }
             }
             long promptRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
+            int requestsRecorded = _api.RequestCount;
             _promptReadTicks = 0;
             byte[]? payload;
             try { payload = await _dispatcher.DispatchAsync(state, ct); }
@@ -356,19 +363,31 @@ namespace OmegaBotWrapper
             }
             if (payload == null)
             {
+                if (state == BotState.None)
+                    PileDeadTimeStep(ct);
                 if (DuelLog != null && state is BotState.None or BotState.WaitingForDeck)
                     await DuelLog.OnIdleAsync();
                 return true;
             }
             long answerRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
-            bool accepted = await SendResponse(payload, ct);
+            bool accepted;
+            long sent = 0;
+            try
+            {
+                accepted = await SendResponse(payload, ct);
+                sent = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
+            }
+            finally { DuelLog?.WritePending(); }
+            long written = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
+            KeepAnsweredBoard(state, _dispatcher.LastData, payload, accepted);
+            ReportPileCheck();
             if (MeasureDecisionTime)
             {
-                long sent = Stopwatch.GetTimestamp();
                 static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
                 long logTicks = _dispatcher.DecisionLogTicks;
-                BotLogger.Log(BotID, "decision-timing", FormattableString.Invariant(
-                    $"prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|total_ms={Ms(sent - start):0.0}|accepted={accepted}"));
+                // Into the duel's log (kept with it; the console keeps only the last two sessions).
+                LogNote(FormattableString.Invariant(
+                    $"decision-timing|prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|write_ms={Ms(written - sent):0.0}|total_ms={Ms(sent - start):0.0}|requests={_api.RequestCount - requestsBefore}|record_requests={requestsRecorded - requestsBefore}|accepted={accepted}"));
             }
             return accepted;
         }
@@ -433,7 +452,10 @@ namespace OmegaBotWrapper
                 // The view can lag behind a draw (2026-12-08: 5 cards against our 6): read it again.
                 // It can also list the new card without its name yet (2026-12-09 #33: "doesn't name it either"): read again for that too.
                 bool Named(int[] view) => view.All(id => id > 0);
-                for (int again = 0; again < 3 && (seen.Length != hand.Length || (!Named(seen) && again < 2)); again++)
+                // A view that names none of our cards is a hidden hand, not a late one: waiting doesn't change it (2026-12-10: 72 such
+                // reads in the live logs, each waiting 0.5 s; none ever named the card).
+                bool Hidden(int[] view) => view.Length > 1 && view.All(id => id <= 0);
+                for (int again = 0; again < 3 && !Hidden(seen) && (seen.Length != hand.Length || (!Named(seen) && again < 2)); again++)
                 {
                     await Task.Delay(250, limit.Token);
                     seen = (await _api.GetPlayerFieldInfo(limit.Token)).EnemySide.Hand ?? Array.Empty<int>();
@@ -521,9 +543,17 @@ namespace OmegaBotWrapper
                 var key = (controller, location, sequence);
                 if (_cardCache.TryGetValue(key, out var cached) && CanReuseCardRead(cached))
                     return cached;
-                var fetch = FetchCardAsync();
+                var fetch = OwnExtraId(controller, location, sequence) is > 0 and var id && _ownExtraCards.TryGetValue(id, out var kept)
+                    ? Task.FromResult(At(kept, sequence))
+                    : FetchCardAsync();
                 _cardCache[key] = fetch;
                 return fetch;
+            }
+
+            static DynamicCard At(DynamicCard card, int sequence)
+            {
+                card.CurrentCoordinates.Sequence = (byte)sequence;
+                return card;
             }
 
             async Task<DynamicCard> FetchCardAsync()
@@ -547,20 +577,43 @@ namespace OmegaBotWrapper
                     CardDatabase.RegisterAlias(seen.ID, seen.Alias);
                     return FromTheirView(seen);
                 }
-                // The opponent's view of the same card, asked for at the same time (live only: offline boards have no such view).
-                // Confirm what the bot can see before spending a request on a zone reported as hidden or empty.
-                var other = liveField && publicId != 0
-                    ? PublicViewAsync(controller, location, sequence) : null;
-                var card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
+                var keptCopy = await KeptPileCardAsync(controller, location, sequence);
+                var card = keptCopy ?? await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
+                if (keptCopy == null)
+                    CheckPileRead(theirs: false, controller, location, sequence, card);
+                // Omega counts the targets on their card from their side (0 = them, 1 = us). Everything here, DuelSim included,
+                // counts from ours.
+                bool theirCard = controller == 1 && LiveApi;
+                if (theirCard)
+                    card.CurrentChainTargets = Flip(card.CurrentChainTargets);
+                // The opponent's view of the same card (live only: offline boards have no such view), once ours shows it face up:
+                // asking for both at once saved nothing (Omega answers one request per two frames) and read our set cards for nothing.
                 if (liveField && card.ID > 0 && card.IsFaceup() &&
-                    await (other ?? PublicViewAsync(controller, location, sequence)) is { } theirs)
+                    await PublicViewAsync(controller, location, sequence) is { } theirs)
+                {
                     AddPublicFacts(ref card, theirs);
+                    // Their own view often holds the chain targets ours leaves out (seen live 2026-12-10).
+                    if (theirCard && theirs.ID == card.ID && card.CurrentChainTargets is not { Length: > 0 })
+                        card.CurrentChainTargets = Flip(theirs.CurrentChainTargets);
+                }
                 // Visible cards carry their official id as Alias: lets the card database resolve server-only ids.
                 if (card.ID > 0)
                     CardDatabase.RegisterAlias(card.ID, card.Alias);
+                if (OwnExtraId(controller, location, sequence) == card.ID && card.ID > 0)
+                    _ownExtraCards[card.ID] = card;
                 return card;
             }
         }
+
+        // Our Extra Deck cards, by id, kept between prompts: nothing about a card changes while it waits there, and reading them one by
+        // one was 15 requests on every prompt. Hand, graveyard and field cards are read afresh.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DynamicCard> _ownExtraCards = new();
+
+        /// <summary>The card this decision's field lists at that place in our Extra Deck (live only); 0 for anywhere else.</summary>
+        private int OwnExtraId(int controller, int location, int sequence) =>
+            controller == 0 && location == (int)CardLocation.Extra && _api.GetType() == typeof(OmegaApiClient) &&
+            _fieldCache is { } field && field.Generation == FieldGeneration && field.Info.IsCompletedSuccessfully &&
+            field.Info.Result.OwnSide.Extra is { } extra && sequence >= 0 && sequence < extra.Length ? extra[sequence] : 0;
 
         private bool CanReuseCardRead(Task<DynamicCard> read)
         {
@@ -612,8 +665,24 @@ namespace OmegaBotWrapper
         private static CardCoordinate[] Flip(CardCoordinate[]? list) => (list ?? Array.Empty<CardCoordinate>()).Where(c => c.Location != 0).Select(FlipOne).ToArray();
 
         /// <summary>
+        /// A card read from the opponent's view, with every player number turned to ours (0 = the bot): its place and owner, and the
+        /// places of everything it targets, equips, negates or is targeted by. That view counts from their side.
+        /// </summary>
+        public static DynamicCard InOurNumbering(DynamicCard card)
+        {
+            card.CurrentCoordinates = FlipOne(card.CurrentCoordinates);
+            card.Owner = (byte)(1 - Math.Min((int)card.Owner, 1));
+            (card.ReasonCard, card.EquipTarget, card.Negator, card.Negating) =
+                (FlipOne(card.ReasonCard), FlipOne(card.EquipTarget), FlipOne(card.Negator), FlipOne(card.Negating));
+            (card.EquipCards, card.TargetCards) = (Flip(card.EquipCards), Flip(card.TargetCards));
+            (card.OwnTargets, card.ChainOnlyOwnTargets, card.CurrentChainTargets) =
+                (Flip(card.OwnTargets), Flip(card.ChainOnlyOwnTargets), Flip(card.CurrentChainTargets));
+            return card;
+        }
+
+        /// <summary>
         /// A card of theirs from their own view, as the bot's would show it: players the other way round, none of their moves, Status kept
-        /// apart (PublicStatus), and no chain targets (how their view numbers those isn't known yet).
+        /// apart (PublicStatus), and no chain targets (no chain is open where this view stands alone).
         /// </summary>
         internal static DynamicCard FromTheirView(DynamicCard card)
         {
@@ -650,6 +719,7 @@ namespace OmegaBotWrapper
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
                 var fetch = _api.GetPlayerFieldCardInfo(key.Item1, location, sequence, limit.Token);
                 var card = await fetch;
+                CheckPileRead(theirs: true, controller, location, sequence, card);
                 if (cache)
                 {
                     lock (_fieldCacheLock)

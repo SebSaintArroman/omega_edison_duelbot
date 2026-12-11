@@ -207,7 +207,7 @@ namespace BotTest.Game.AI.Brains
         protected bool HasFlipEffect(DynamicCard card) => _flipEffect.Contains(card.ID);
 
         /// <summary>Whether this monster's FLIP effect destroys, banishes or returns a card (Ryko), from its text. Unknown: yes.</summary>
-        protected static bool FlipHitsACard(int code)
+        internal static bool FlipHitsACard(int code)
         {
             if (!Search.SearchHost.Available)
                 return true;

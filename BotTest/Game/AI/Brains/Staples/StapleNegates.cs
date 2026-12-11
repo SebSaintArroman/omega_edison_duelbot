@@ -24,7 +24,7 @@ namespace BotTest.Game.AI.Brains
         private (int Turn, int Controller, int Location, int Sequence, int Id)? _plannedTarget;
 
         /// <summary>Remembers the target for the card we're about to use (picked in StapleTargets).</summary>
-        /// <param name="theirs">Whose card it is, when known (cards read from the opponent's side can carry controller 0).</param>
+        /// <param name="theirs">Whose card it is, when the caller knows.</param>
         protected void PlanTarget(int turn, DynamicCard target, bool? theirs = null) =>
             _plannedTarget = (turn, theirs is bool t ? (t ? 1 : 0) : target.CurrentCoordinates.Controller, target.CurrentCoordinates.Location, target.CurrentCoordinates.Sequence, target.ID);
 
@@ -339,7 +339,8 @@ namespace BotTest.Game.AI.Brains
             if (removal.IsCode(BottomlessTrapHole))
                 return ours.Where(m => m.Attack >= 1500).ToList();
             var targets = (removal.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Concat(removal.TargetCards ?? Array.Empty<CardCoordinate>()).ToList();
-            var targeted = ours.Where(m => targets.Any(t => t.Location == (byte)CardLocation.MonsterZone && t.Sequence == m.CurrentCoordinates.Sequence)).ToList();
+            var targeted = ours.Where(m => targets.Any(t => t.Controller == m.CurrentCoordinates.Controller && t.Location == (byte)CardLocation.MonsterZone &&
+                t.Sequence == m.CurrentCoordinates.Sequence)).ToList();
             if (targeted.Count == 0 && removal.IsCode(DimensionalPrison))
             {
                 var attacker = await CurrentField.GetBotBattlingMonster(isOwnSide: true);

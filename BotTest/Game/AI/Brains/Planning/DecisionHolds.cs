@@ -90,7 +90,15 @@ namespace BotTest.Game.AI.Brains
         [Tunable("A former dice roll: the brain holds the move itself when the chance is at least this (the search pays the cost in proportion either way).", Group = TableGroups.Search)]
         public static readonly Tuned<double> HoldChanceForBrain = new(0.5);
 
-        /// <summary>A hold on answers whose key starts with this prefix ("chain:" for a chain window's answers).</summary>
+        /// <summary>A hold on using a card, wherever it is offered: a chain window, the Main Phase menu, the Battle Phase menu.</summary>
+        protected void HoldActivation(int cardId, string rule) => HoldKey(cardId, AnyActivation, rule);
+
+        private const string AnyActivation = "activate";
+
+        private static bool IsActivationKey(string key) => key.StartsWith("chain:", StringComparison.Ordinal) ||
+            key.StartsWith("bact:", StringComparison.Ordinal) || key.StartsWith($"{(int)MainAction.Activate}:", StringComparison.Ordinal);
+
+        /// <summary>A hold on answers whose key starts with this prefix.</summary>
         protected void HoldKey(int cardId, string prefix, string rule)
         {
             if (cardId <= 0)
@@ -135,7 +143,7 @@ namespace BotTest.Game.AI.Brains
 
             internal IReadOnlyList<HeldMove> Moves => _holds;
             internal void Clear() => _holds.Clear();
-            internal void ClearChain() => _holds.RemoveAll(hold => hold.Prefix == "chain:");
+            internal void ClearChain() => _holds.RemoveAll(hold => hold.Prefix is "chain:" or AnyActivation);
             internal void Add(HeldMove move) => _holds.Add(move);
 
             /// <summary>The held moves among these option keys: key -> (cost, rule). Empty when none.</summary>
@@ -160,7 +168,8 @@ namespace BotTest.Game.AI.Brains
                     int canon = Canon(id);
                     foreach (var hold in _holds)
                     {
-                        bool prefixOk = hold.Prefix == null ? !key.StartsWith("attack:") && !key.StartsWith("bact:") : key.StartsWith(hold.Prefix);
+                        bool prefixOk = hold.Prefix == null ? !key.StartsWith("attack:") && !key.StartsWith("bact:")
+                            : hold.Prefix == AnyActivation ? IsActivationKey(key) : key.StartsWith(hold.Prefix);
                         if (prefixOk && Canon(hold.CardId) == canon)
                         {
                             result[key] = (hold.Cost, hold.Rule);

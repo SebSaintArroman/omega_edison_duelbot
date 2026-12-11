@@ -76,7 +76,7 @@ namespace BotTest.Game.AI.Brains
                     return null;
             }
 
-            int openSpellZones = 5 - (await GetPlayerCardsInZoneAsync(CardLocation.SpellZone)).Count(card =>
+            int openSpellZones = 5 - (await CurrentField.GetCardsInSpellZone()).Count(card =>
                 card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone && card.CurrentCoordinates.Sequence < 5);
             // Allure needs a free Spell/Trap Zone to activate from the hand.
             if (setSteps.Count >= openSpellZones)

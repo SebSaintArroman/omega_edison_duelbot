@@ -16,7 +16,13 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        // Turn-start search is the default. Set DUELBOT_DEADTIME_PLAN=1 to also plan during the opponent's turn.
+        // Between prompts, the lines behind the move just sent are searched on (InTurnSearch; DUELBOT_INTURN_SEARCH=0 turns it off).
+        // DUELBOT_DEADTIME_PLAN=1 also plans our next turn during the opponent's.
+        public static bool InTurnSearch { get; set; } = Environment.GetEnvironmentVariable("DUELBOT_INTURN_SEARCH") != "0";
+
+        /// <summary>DuelSim: there's no wait for a server or a human, so the in-turn search runs this long after each answer. 0 = off.</summary>
+        public static int SimulatedWaitMs { get; set; }
+
         public static bool DeadTimePlanning { get; set; } = Environment.GetEnvironmentVariable("DUELBOT_DEADTIME_PLAN") == "1";
 
         /// <summary>Only this deck's brain (by class name: "HeroFrog" for HeroFrogBotBrain) searches in dead time (both DuelSim bots share the process), or null for any.</summary>
@@ -30,7 +36,7 @@ namespace BotTest.Game.AI.Brains
         {
             get
             {
-                if (!DeadTimePlanning || !SearchHost.Available || IsSearchTwin ||
+                if (!(DeadTimePlanning || InTurnSearch) || !SearchHost.Available || IsSearchTwin ||
                     DeadTimeOnlyFor != null && !GetType().Name.StartsWith(DeadTimeOnlyFor, StringComparison.OrdinalIgnoreCase))
                     return null;
                 lock (SessionLock)
@@ -39,6 +45,50 @@ namespace BotTest.Game.AI.Brains
         }
 
         private string? _deadTimeFingerprint;
+
+        // The search this prompt's decision ran, to carry on with once its answer is sent.
+        private MctsSession.Target? _waiting;
+
+        /// <summary>A decision was searched: this is how to search on from it while we wait for what comes next.</summary>
+        private void OfferWaitingSearch(string key, MctsTree tree, MctsNode start, Func<SearchSettings, Mcts> build)
+        {
+            if (!IsSearchTwin && (InTurnSearch || SimulatedWaitMs > 0))
+                _waiting = new MctsSession.Target
+                {
+                    Key = key, Label = tree.Label, Tree = tree, Start = start, Build = build,
+                    Settings = new SearchSettings(Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon),
+                };
+        }
+
+        /// <summary>A prompt arrived: the background search waits while we handle it.</summary>
+        private void HoldWaitingSearch(DuelBotWrapper bot)
+        {
+            if (!IsSearchTwin && Session?.Hold() is > 0 and var lines)
+                bot.LogNote($"search: {lines} more line(s) played while waiting");
+        }
+
+        /// <summary>The answer is sent: the lines behind it are searched on until the next prompt.</summary>
+        private void StartWaitingSearch(ReplayStep? step)
+        {
+            if (IsSearchTwin)
+                return;
+            var next = _waiting;
+            _waiting = null;
+            var session = Session;
+            if (next != null && step != null)
+            {
+                next.Settings = next.Settings with { FocusRoots = new[] { step.Exact ?? step.Key, step.Key }, FocusLines = int.MaxValue };
+                next.Key = $"{next.Key}>{step.Exact ?? step.Key}";
+                if (session != null)
+                    session.SetTarget(next);
+                else if (SimulatedWaitMs > 0)
+                {
+                    var outcome = next.Build(next.Settings with { BudgetMs = SimulatedWaitMs }).Run(Interlocked.Increment(ref _searchSeed));
+                    _trackedBot?.LogNote($"search: {outcome.Iterations} more line(s) played while waiting (simulated, {SimulatedWaitMs} ms)");
+                }
+            }
+            session?.Release();
+        }
 
         /// <summary>
         /// At every prompt outside our main and battle decisions: what the dead-time search should grow. During their turn
@@ -57,7 +107,7 @@ namespace BotTest.Game.AI.Brains
 
         private async Task RetargetDeadTimeAsync(DuelBotWrapper bot, BotStateHeader header, FieldInfo field, bool endingOurTurn = false)
         {
-            var session = Session;
+            var session = DeadTimePlanning ? Session : null;
             bool simulated = session == null && SimulatedDeadTimeMs > 0;
             if (IsSearchTwin || SearchBudgetMs <= 0 || !PlaySearchSupported || session == null && !simulated)
                 return;
@@ -99,41 +149,24 @@ namespace BotTest.Game.AI.Brains
             await RefreshStopOddsAsync();
             ProjectStandby(view);
             var tree = new MctsTree { Label = label };
-            var target = MakeTarget(bot, view, tree, tree.Root, BotState.SelectIdleCmd, fingerprint, label);
+            var evaluator = MakeEvaluator(view);
+            var brains = SearchBrains(bot);
+            Mcts Make(SearchSettings s) => new(view, tree, tree.Root, BotState.SelectIdleCmd, null, Array.Empty<int>(), s, evaluator, brains)
+            { MayChoose = PlanMayChoose, Suggestions = PlanSuggestions };
+            var settings = new SearchSettings(Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon);
             if (simulated)
             {
-                var search = new Mcts(target.View, tree, tree.Root, target.RootState, null, Array.Empty<int>(),
-                    target.Settings with { BudgetMs = SimulatedDeadTimeMs }, target.Evaluator, target.Brains)
-                { MayChoose = target.MayChoose, Suggestions = target.Suggestions };
+                var search = Make(settings with { BudgetMs = SimulatedDeadTimeMs });
                 var outcome = await Task.Run(() => search.Run(Interlocked.Increment(ref _searchSeed)));
                 _deadTree = (nextTurn, tree);
                 bot.LogNote($"mcts: dead time (simulated, {SimulatedDeadTimeMs} ms): {label}, {outcome.Iterations} lines, depth {outcome.Depth}" +
                             (outcome.BestLine is { Count: > 0 } best ? $"; best line so far: {string.Join(" -> ", best.Select(s => s.Label))}" : ""));
                 return;
             }
-            session!.SetTarget(target);
+            session!.SetTarget(new MctsSession.Target { Key = fingerprint, Label = label, Tree = tree, Start = tree.Root, Settings = settings, Build = Make });
+            session.Release();
             bot.LogNote($"mcts: searching {label} in dead time [{KeyHash(fingerprint)}]");
         }
-
-        /// <summary>What the dead-time search grows: this view's root prompt, in this tree from this node.</summary>
-        private MctsSession.Target MakeTarget(DuelBotWrapper bot, SearchView view, MctsTree tree, MctsNode start, BotState rootState, string key, string label,
-            TurnReplay? atDecision = null, string? rootKey = null, IReadOnlyCollection<string>? rootOptions = null) => new()
-        {
-            FromTurnStart = atDecision,
-            RootKey = atDecision == null ? null : rootKey,
-            LiveRootKeys = atDecision == null ? null : rootOptions,
-            Key = key,
-            Label = label,
-            View = view,
-            Tree = tree,
-            Start = start,
-            RootState = rootState,
-            Evaluator = MakeEvaluator(view),
-            Settings = new SearchSettings(Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon),
-            Brains = SearchBrains(bot),
-            MayChoose = PlanMayChoose,
-            Suggestions = PlanSuggestions,
-        };
 
         /// <param name="scenarios">The search deals their set cards as scenarios (BuildSetScenarios): those cards' risk is played out in the
         /// lines, so it isn't charged as well.</param>

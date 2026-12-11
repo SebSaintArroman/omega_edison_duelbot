@@ -128,6 +128,10 @@ namespace BotTest.Game.AI.Brains
             bot.LogNote($"turn log: turn {header.CurrentTurn} ({TurnOwnerWord(header.CurrentTurn)}) starts; snapshot {SnapshotWhen(_turnStart)}: " +
                         $"our hand {view.OwnHand.Count}, field {view.OwnMonsters.Count}+{view.OwnSpells.Count}; " +
                         $"their hand {view.EnemyHandCount}, field {view.EnemyMonsters.Count}+{view.EnemySpells.Count}; LP {view.LifePoints[0]} / {view.LifePoints[1]}");
+            // How Omega words a card moving (added to a hand, returned to a deck), to read it later (2026-12-10).
+            foreach (var (ours, text) in await bot.NewDuelLogLinesAsync())
+                bot.LogNote($"omega's duel log line ({(ours ? "bot" : "them")}): " + System.Text.RegularExpressions.Regex.Replace(text, @"\{(\d+)\}",
+                    m => CardNames.Get(int.Parse(m.Groups[1].Value))));
         }
 
         // What Omega says about each face-up card beyond its stats, logged when it changes ("card facts"): the extra effect texts players see,
@@ -357,6 +361,22 @@ namespace BotTest.Game.AI.Brains
                     (chainCard, chainTargets, fieldTargets) = await TheirChainLinkAsync(view, bot);
             }
             catch { /* best effort: the checkpoint matches on the board alone */ }
+            // Omega's duel log names the link outright, targets or none: it stands over what the card reads suggest.
+            if (state == BotState.SelectChain && header.LastChainPlayer == 1 &&
+                await bot.OpenChainFromLogAsync() is { Count: > 0 } chain && chain[^1] is { Bot: false, Card: > 0 } link)
+            {
+                bot.LogNote("omega's duel log: chain " + string.Join(" -> ", chain.Select(l => $"{(l.Bot ? "our" : "their")} {CardNames.Get(l.Card)}" +
+                    (l.Targets.Count > 0 ? $" (targets {string.Join(", ", l.Targets.Select(t => t.Card > 0 ? CardNames.Get(t.Card) : "a face-down card"))})" : ""))) +
+                    (chainCard == 0 ? "; the card reads named none" : Same(chainCard, link.Card) ? "" : $"; the card reads named {CardNames.Get(chainCard)}"));
+                var inGrave = link.Targets.Where(t => !t.Bot && t.Card > 0)
+                    .Select(t => view.EnemyGrave.FirstOrDefault(code => Same(code, t.Card))).Where(code => code > 0).ToList();
+                if (chainCard == 0 || !Same(chainCard, link.Card))
+                    (chainCard, chainTargets, fieldTargets) = (link.Card, inGrave.Count > 0 ? inGrave : null, null);
+                else if (chainTargets is not { Count: > 0 } && inGrave.Count > 0)
+                    chainTargets = inGrave;
+
+                static bool Same(int a, int b) => Search.SearchHost.Is(a, b) || Search.SearchHost.Is(b, a);
+            }
             _checkpoints.Add(new TurnCheckpoint { State = state, Phase = header.CurrentPhase, View = view, Generation = generation,
                 ChainCard = chainCard, ChainTargets = chainTargets, ChainFieldTargets = fieldTargets });
             (_lastSeenOwnHand, _lastSeenTheirHand) = (view.OwnHand.ToList(), view.EnemyHandCount);
@@ -372,7 +392,7 @@ namespace BotTest.Game.AI.Brains
             foreach (var card in theirs)
             {
                 var targets = (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>())
-                    // As TryChainCrowAsync reads it: ours only when our graveyard has that slot (Omega's controller isn't always theirs).
+                    // Their graveyard: a target marked ours counts as ours only when our graveyard has that slot.
                     .Where(t => t.Location == (byte)CardLocation.Grave && t.Sequence < grave.Count &&
                                 !(t.Controller == 0 && t.Sequence < view.OwnGrave.Count))
                     .Select(t => grave[t.Sequence]).Where(code => code > 0).ToList();
@@ -410,6 +430,7 @@ namespace BotTest.Game.AI.Brains
             }
             return (0, null, null);
 
+            // The reported side; the other only when that zone is empty.
             ChainFieldTarget[] FieldTargets(CardCoordinate[]? coordinates)
             {
                 bool Occupied(int controller, CardCoordinate t) => (t.Location == (byte)CardLocation.MonsterZone
@@ -417,8 +438,9 @@ namespace BotTest.Game.AI.Brains
                     : controller == 0 ? view.OwnSpells : view.EnemySpells).Any(c => c.Sequence == t.Sequence);
                 return (coordinates ?? Array.Empty<CardCoordinate>())
                     .Where(t => t.Controller < 2 && t.Location is (byte)CardLocation.MonsterZone or (byte)CardLocation.SpellZone)
-                    .Where(t => Occupied(t.Controller, t) || Occupied(1 - t.Controller, t))
-                    .Select(t => new ChainFieldTarget(Occupied(t.Controller, t) ? t.Controller : 1 - t.Controller, t.Location, t.Sequence))
+                    .Select(t => (At: t, Side: (int)t.Controller))
+                    .Where(t => Occupied(t.Side, t.At) || Occupied(1 - t.Side, t.At))
+                    .Select(t => new ChainFieldTarget(Occupied(t.Side, t.At) ? t.Side : 1 - t.Side, t.At.Location, t.At.Sequence))
                     .Distinct().ToArray();
             }
         }
@@ -538,10 +560,12 @@ namespace BotTest.Game.AI.Brains
         // Plaguespreader's graveyard effect was just used: our face-up monsters (zone -> card) before it resolved (the new one is it).
         private Dictionary<int, int>? _monstersBeforePlagueRevive;
 
-        /// <summary>A Plaguespreader Zombie of ours its own effect revived: banished when it leaves the field (the rebuilt position re-applies it).</summary>
+        /// <summary>Banished when it leaves the field (the rebuilt position re-applies it): a Plaguespreader Zombie of ours its own effect
+        /// revived, and a Battle Fader on either side that was Special Summoned (by its own effect, as far as these decks go).</summary>
         protected bool IsBanishOnLeave(DynamicCard card) =>
-            card.CurrentCoordinates.Controller == 0 && card.IsFaceup() &&
-            _banishOnLeaveZones.TryGetValue(card.CurrentCoordinates.Sequence, out int code) && card.ID == code;
+            card.IsFaceup() && (card.IsSpecialSummoned && card.IsCode(CardId.BattleFader) ||
+                card.CurrentCoordinates.Controller == 0 &&
+                _banishOnLeaveZones.TryGetValue(card.CurrentCoordinates.Sequence, out int code) && card.ID == code);
 
         /// <summary>A Jinzo our Jinzo - Returner revived: it dies in our next End Phase whatever happens (a temporary monster).</summary>
         protected bool IsReturnerJinzo(DynamicCard card) =>
@@ -713,6 +737,7 @@ namespace BotTest.Game.AI.Brains
                 if (sent.Key.StartsWith("chain:"))
                     RecordChainLyla(activated);
             }
+            StartWaitingSearch(step);
             if (IsSearchTwin || _checkpoints.Count == 0 || _checkpoints[^1].Answer != null || _checkpoints[^1].State != state)
                 return;
             // A window offering only cards Omega doesn't name yet, passed: no checkpoint (a rebuilt board can't open it, and every
@@ -863,8 +888,9 @@ namespace BotTest.Game.AI.Brains
                 return null;
             var outcome = await TurnStartSearchAsync(bot, state, options, options[0], ct);
             var best = outcome == null ? null : BestByScore(outcome, options[0], options.ToHashSet());
-            if (outcome != null && PickNotFullySearched(bot, outcome, picks, "the brain picks"))
-                return null;
+            // Flagged for review; the best of what was searched still decides (never the brain alone).
+            if (outcome != null)
+                PickNotFullySearched(bot, outcome, picks, "the best searched pick played");
             if (best == null || best.Key == "cancel")
                 return null;
             var pick = picks.First(p => p.Key == best.Key);
@@ -942,6 +968,7 @@ namespace BotTest.Game.AI.Brains
                     // lines) applies here too.
                     var settings = new SearchSettings(BudgetMs: budgetOrNull ?? WithinThinkLimit(SearchBudgetMs), Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                         FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
+                    settings = WithForcedStops(settings, rootState, options.Count);
                     var search = new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, SearchBrains(bot), holds)
                     {
                         MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey,
@@ -955,7 +982,8 @@ namespace BotTest.Game.AI.Brains
                 }
                 if (checkBudgetMs is int checkMs)
                 {
-                    var settings = new SearchSettings(BudgetMs: checkMs, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon);
+                    var settings = new SearchSettings(BudgetMs: checkMs, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
+                        GateKey: brainKey, GateLines: RuleGateLines);
                     var check = new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, SearchBrains(bot), holds)
                     {
                         MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey,
@@ -965,6 +993,14 @@ namespace BotTest.Game.AI.Brains
                     outcome = await Task.Run(() => check.Run(checkSeed, ct), ct);
                     misses += check.ReplayMisses;
                     firstMiss ??= check.FirstReplayMiss;
+                    // A check that ended early gives up lines later decisions of this turn would have found in the tree: they're
+                    // played once the answer is on its way instead (unless this prompt's own search already waits to go on).
+                    if (outcome is { Root.Count: > 0 } && _waiting == null)
+                        OfferWaitingSearch($"{rootKey}@{start.Turn}", tree, root, searchSettings =>
+                            new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), searchSettings, evaluator, SearchBrains(bot), holds)
+                            {
+                                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey, LiveRootKeys = options,
+                            });
                 }
                 else
                     outcome = await ThinkUntilSureAsync(bot, RunOnce, brainKey, options.ToHashSet(), rootState);
@@ -983,6 +1019,12 @@ namespace BotTest.Game.AI.Brains
             if (checkBudgetMs == null && outcome is { Root.Count: > 0 })
                 SaveDecision(bot, rootState, options, brainKey, evaluator, holds, replay.Start.Record, "from the turn's start", outcome);
             _lastTurnStartSearch = outcome is { Root.Count: > 0 } ? (start.Turn, dealt, root) : null;
+            if (checkBudgetMs == null && outcome is { Root.Count: > 0 })
+                OfferWaitingSearch($"{rootKey}@{start.Turn}", tree, root, searchSettings =>
+                    new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), searchSettings, evaluator, SearchBrains(bot), holds)
+                    {
+                        MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey, LiveRootKeys = options,
+                    });
             return outcome is { Root.Count: > 0 } ? outcome with { NeverOffered = NeverOffered(root, options) } : null;
         }
 

@@ -35,7 +35,7 @@ namespace BotTest.Game.AI.Brains
             if (bot == null || !SearchHost.Available)
                 return Array.Empty<int>();
             var fieldCards = (await GetBotMonsterCardsAsync())
-                .Concat(await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
+                .Concat(await CurrentField.GetCardsInSpellZone())
                 .Where(card => card.Owner == 0).Select(card => card.ID);
             var seen = (own.Hand ?? Array.Empty<int>()).Concat(own.Grave ?? Array.Empty<int>())
                 .Concat(own.Banish ?? Array.Empty<int>()).Concat(fieldCards);
@@ -144,8 +144,6 @@ namespace BotTest.Game.AI.Brains
         private async Task<bool> SharedIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move,
             IdleCmdData? allowed = null)
         {
-            if (!IsSearchTwin && move.Action == MainAction.ToBattlePhase && InSetWindow(context.Header))
-                return false;
             var state = context.StateData;
             if (move.Action == MainAction.Activate &&
                 (state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
@@ -407,9 +405,15 @@ namespace BotTest.Game.AI.Brains
                     var deck = (await CurrentField.GetBotField()).OwnSide.Main ?? Array.Empty<int>();
                     // Their monsters too: Dark Armed Dragon's on-summon activation is off while Stardust Dragon is
                     // on their field.
+                    var theirMonsters = await GetEnemyMonsterCardsAsync();
+                    var theirSpells = await GetEnemySpellCardsAsync();
+                    var theirFaceUp = theirMonsters.Where(monster => monster.ID > 0 && monster.IsFaceup()).Select(monster => monster.ID).ToArray();
                     var summonContext = new CardRuleRegistry.Context(deck, Array.Empty<int>(), 0, 0, 0, false, IsOurTurn: true,
-                        OpponentMonsterIds: (await GetEnemyMonsterCardsAsync()).Where(monster => monster.ID > 0 && monster.IsFaceup())
-                            .Select(monster => monster.ID).ToArray());
+                        OpponentMonsterIds: theirFaceUp,
+                        NothingOfTheirsOnField: theirMonsters.Count == 0 && theirSpells.Count == 0,
+                        WarChariotReady: theirFaceUp.Any(CardRules.IsGladiatorBeast) && theirSpells.Any(card => !card.IsFaceup() &&
+                            OpponentDeck.SetIdentity(false, card.CurrentCoordinates.Sequence) is int known &&
+                            SearchHost.Is(known, CardId.GladiatorBeastWarChariot)));
                     if ((CardRuleRegistry.TagsFor(cards[summoned].ID, summonContext) & TagRules.Tag.ActivateOnSummon) != 0)
                     {
                         MarkStapleActivated(cards[summoned].ID); // its follow-up prompts (Card Trooper's number) know it's ours
@@ -477,7 +481,7 @@ namespace BotTest.Game.AI.Brains
             var sent = _sentBattleBoosts is { } previous && previous.Battle == battleKey
                 ? previous : new BattleBoosts(battleKey, battler.Attack, 0);
             int trackedPending = Math.Clamp(sent.BaseAttack + sent.Total - battler.Attack, 0, sent.Total);
-            int pending = (await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
+            int pending = (await CurrentField.GetCardsInSpellZone())
                 .Where(card => card.IsFaceup() && (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Any(target =>
                     target.Controller == 0 && target.Location == (byte)CardLocation.MonsterZone &&
                     target.Sequence == battler.CurrentCoordinates.Sequence))

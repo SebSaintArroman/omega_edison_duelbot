@@ -14,7 +14,7 @@ public static class Program
         Usage:
           DuelSim run <deckA> <deckB> [--duels N] [--seed N] [--format MasterDuel] [--no-bot-logs] [--timeout-min N]
           DuelSim run ... [--out DIR] [--result FILE.json]   (also: a deck can be a tuned variant from tuning/, e.g. vayu-test-existing)
-          DuelSim run ... [--search MS] [--search-a MS] [--search-b MS] [--search-horizon N]   [--dead-time MS]   (MCTS: ms per decision, turns ahead; optional simulated dead-time search, off by default)
+          DuelSim run ... [--search MS] [--search-a MS] [--search-b MS] [--search-horizon N]   [--dead-time MS] [--wait MS]   (MCTS: ms per decision, turns ahead; optional simulated dead-time search, off by default)
           DuelSim replay-check FILE.json|DIR [--lines N] [--ms MS] [--seed N] [--verbose] [--stale-every N] [--turn-start] [--max-back N] [--probe N]   (re-run a live turn's replay the bot saved on a miss: BotTest/duel-logs/replays)
           DuelSim search-bench <deckA> <deckB> | --scenario FILE.json  [--ms MS] [--threads N] [--horizon N] [--repeat N] [--trace KEY] [--profile-puzzle-parse]   (MCTS on one position: best line, lines/s)
           DuelSim evolve [--base Vayu] [--name vayu-test] [--generations N] [--duels 100] [--workers N]
@@ -103,7 +103,11 @@ public static class Program
         // No dead-time search: the turn-start search (4 s in total on the first decision of each turn) prepares the
         // turn, in DuelSim as live. --dead-time MS brings back a simulated once-per-turn dead-time search for
         // testing.
+        // Nor an in-turn background search; --wait MS searches on for that long after each answer, as a live wait would.
         BotTest.Game.AI.Brains.DeckBotBrain.DeadTimePlanning = false;
+        BotTest.Game.AI.Brains.DeckBotBrain.InTurnSearch = false;
+        BotTest.Game.AI.Brains.DeckBotBrain.SimulatedWaitMs =
+            int.TryParse(Option2(args, "--wait", ""), out int waitMs) && waitMs >= 0 ? waitMs : 0;
         BotTest.Game.AI.Brains.DeckBotBrain.SimulatedDeadTimeMs =
             int.TryParse(Option2(args, "--dead-time", ""), out int deadMs) && deadMs >= 0 ? deadMs : 0;
 

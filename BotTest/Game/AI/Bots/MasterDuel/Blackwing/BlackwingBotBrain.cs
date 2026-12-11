@@ -2585,15 +2585,14 @@ place == BotTest.Game.AI.Brains.CardPlace.Hand && Search.SearchHost.Is(code, Car
             return (blackwings.Count < 2 || enemyMonsters.Count == 0 && !singleLethal) && Rule(BlackwingRules.SiroccoBoostPointless);
         }
 
-        /// <summary>The chain window after a summon offers Sirocco's boost too: held there.</summary>
-        protected override async Task RecordDeckChainHoldsAsync(DecisionContext<SelectChainData> context)
+        /// <summary>Sirocco's boost is offered in the chain window after a summon too: held wherever it's offered.</summary>
+        protected override async Task RecordDeckActivationHoldsAsync(BotStateHeader header, IReadOnlyList<DynamicCard> offered)
         {
-            var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
             if (!offered.Any(card => card.IsCode(CardId.BlackwingSiroccoTheDawn) && card.CurrentCoordinates is { Controller: 0, Location: (byte)CardLocation.MonsterZone }))
                 return;
             if (SiroccoBoostPointless(await GetBotMonsterCardsAsync(), await GetEnemyMonsterCardsAsync(), await CurrentField.GetBotLifePoints(isOwnSide: false)))
                 foreach (var card in offered.Where(card => card.IsCode(CardId.BlackwingSiroccoTheDawn)))
-                    HoldKey(card.ID, "chain:", BlackwingRules.SiroccoBoostPointless);
+                    HoldActivation(card.ID, BlackwingRules.SiroccoBoostPointless);
         }
 
         /// <summary>Bora special summonable from the hand that adds no kill and no direct hit this turn (or no battle is ahead): held

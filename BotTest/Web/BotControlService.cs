@@ -139,7 +139,8 @@ public sealed class BotControlService
     private int _rejoinsThere;
     private const int MaxAutoRejoins = 3;
 
-    private bool IsBusyNow()
+    /// <summary>A duel is being played (or waited for) now.</summary>
+    internal bool IsBusyNow()
     {
         lock (_sync)
             return _isBusy;

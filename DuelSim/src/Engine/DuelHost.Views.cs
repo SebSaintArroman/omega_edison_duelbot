@@ -190,7 +190,7 @@ internal sealed partial class DuelHost
     }
 
     /// <summary>/field-card-info and /bot-field-card-info: one card, by relative controller and Omega location.</summary>
-    public DynamicCard? CardAt(int viewer, int relativeController, int location, int sequence)
+    public DynamicCard? CardAt(int viewer, int relativeController, int location, int sequence, bool playerView = false)
     {
         int controller = Absolute(viewer, relativeController);
         uint loc = (uint)location;
@@ -201,7 +201,14 @@ internal sealed partial class DuelHost
         if (card == null)
             return null;
         lock (_core)
-            return ToDynamic(viewer, new LocInfo((byte)controller, (byte)loc, seq, card.Position), card);
+        {
+            var result = ToDynamic(viewer, new LocInfo((byte)controller, (byte)loc, seq, card.Position), card);
+            // Omega's player view also says a face-up card's effects are negated, which the bot's own view doesn't (live 2026-12-07:
+            // a Vayu Synchro reads status 0x0, public 0x1). The bot reads it there.
+            if (playerView && (card.Position & 0x5) != 0 && loc is Ocg.LocMZone or Ocg.LocSZone)
+                result.Status |= (int)card.Status & (int)Ocg.StatusDisabled;
+            return result;
+        }
     }
 
     /// <summary>/field-info and /bot-field-info: both sides from the viewer's point of view.</summary>

@@ -10,9 +10,6 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        protected virtual Task<List<DynamicCard>> GetPlayerCardsInZoneAsync(CardLocation location, bool isOwnSide = true) =>
-            CurrentField.GetPlayerCardsInLocation(location, isOwnSide ? 0 : 1);
-
         protected virtual Task<List<DynamicCard>> GetBotHandCardsAsync() =>
             CurrentField.GetBotHandCards();
 

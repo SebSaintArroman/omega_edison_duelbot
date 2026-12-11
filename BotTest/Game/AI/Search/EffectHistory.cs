@@ -414,8 +414,14 @@ namespace BotTest.Game.AI.Search
             var graveGain = Gained(last.EnemyGrave, now.EnemyGrave).ToList();
             var banishedGain = Gained(last.EnemyBanished, now.EnemyBanished).ToList();
             bool WasUp(int code) => last.EnemyMonsters.Any(m => m.Code > 0 && Canon(m.Code) == code);
+            // (A card whose hand effect puts itself on the field was never used if it went from the hand to the graveyard unseen:
+            // 2026-12-10, Battle Fader discarded for Raigeki Break, and half the lines then had their Battle Phase ended by it.)
+            static bool SummonsItselfFromHand(int code) => SearchHost.Cards.Get(Canon(code))?.Text is { } text &&
+                (text.Contains("Special Summon this card from your hand", StringComparison.OrdinalIgnoreCase) ||
+                 text.Contains("Special Summon this card (from your hand)", StringComparison.OrdinalIgnoreCase));
             foreach (int code in graveGain.Distinct())
-                found.AddRange(Effects(code).Where(e => e.Lasting && !e.Targets && (e.OnLeaving || e.Hand && !WasUp(code) && now.EnemyHandCount < last.EnemyHandCount))
+                found.AddRange(Effects(code).Where(e => e.Lasting && !e.Targets && (e.OnLeaving ||
+                        e.Hand && !WasUp(code) && now.EnemyHandCount < last.EnemyHandCount && !SummonsItselfFromHand(code)))
                     .Select(e => (code, -1, e)));
             // Out of the graveyard: banished for its effect, or back on the field / in the hand.
             foreach (int code in Gained(now.EnemyGrave, last.EnemyGrave).Distinct())

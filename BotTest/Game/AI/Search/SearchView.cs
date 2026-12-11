@@ -77,6 +77,9 @@ namespace BotTest.Game.AI.Search
         internal readonly record struct BattleCard(int Code, int Zone);
         internal readonly record struct BattleAttack(int Player, BattleCard Attacker, BattleCard? Target);
         public BattleAttack? AttackInProgress { get; set; }
+        /// <summary>The real window is past the attack's declaration (Omega's attack flag is down while the battle is on). The engine
+        /// gives fewer windows than Omega, so the search must not take its declaration window for this one.</summary>
+        public bool PastAttackDeclaration { get; set; }
         /// <summary>A face-down monster when the deck read can't name one: a plain 1200/1500 body (Beaver Warrior).</summary>
         public const int UnknownSetMonster = BeaverWarrior;
 
@@ -103,6 +106,8 @@ namespace BotTest.Game.AI.Search
 
         public int[] LifePoints { get; } = new int[2];
         public List<int> OwnHand { get; } = new();
+        /// <summary>Cards in our real hand Omega didn't name yet (just drawn): not in <see cref="OwnHand"/>.</summary>
+        public int OwnHandUnnamed { get; set; }
         public List<int> OwnDeck { get; } = new();
         public List<int> OwnGrave { get; } = new();
         public List<int> OwnBanished { get; } = new();
@@ -193,6 +198,12 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Cards our draw effects drew since the replay's start, in order (SearchPosition.ForcedDraws).</summary>
         public List<int> ForcedDraws { get; } = new();
+        /// <summary>Cards our mills took since the replay's start, in order (SearchPosition.ForcedMills).</summary>
+        public List<int> ForcedMills { get; } = new();
+        /// <summary>Cards their mills took since the replay's start (SearchPosition.EnemyForcedMills).</summary>
+        public List<int> EnemyForcedMills { get; } = new();
+        /// <summary>Cards their draw effects drew since the replay's start, in order (SearchPosition.EnemyForcedDraws).</summary>
+        public List<int> EnemyForcedDraws { get; } = new();
 
         /// <summary>Our hand cards that really left for the graveyard / banished in the replayed turn: a random pick (Thestalos's discard)
         /// takes them first (SearchPosition.RandomPicks).</summary>
@@ -270,6 +281,9 @@ namespace BotTest.Game.AI.Search
             v.Record = TurnRecord.Empty;
             v.DrawsAtStart = 0;
             v.ForcedDraws.Clear();
+            v.ForcedMills.Clear();
+            v.EnemyForcedMills.Clear();
+            v.EnemyForcedDraws.Clear();
             v.ArrivedThisTurn.Clear();
             v.EnemyArrivedThisTurn.Clear();
             return v;
@@ -282,12 +296,13 @@ namespace BotTest.Game.AI.Search
             var v = new SearchView
             {
                 AttackInProgress = AttackInProgress,
+                PastAttackDeclaration = PastAttackDeclaration,
                 EnemyHandCount = EnemyHandCount, EnemyExtraCount = EnemyExtraCount, NormalSummonUsed = NormalSummonUsed, EnemyNormalSummonUsed = EnemyNormalSummonUsed,
                 BattlePhaseDone = BattlePhaseDone, FirstTurnOfDuel = FirstTurnOfDuel, RealTurn = RealTurn, InBattlePhase = InBattlePhase,
                 StrategicState = StrategicState,
                 ThreatHistory = ThreatHistory.Copy(),
                 OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
-                ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
+                ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, OwnHandUnnamed = OwnHandUnnamed, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
                 LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected,
                 TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
                 MidTurnPhase = MidTurnPhase, MidTurnPlayer = MidTurnPlayer,
@@ -303,6 +318,9 @@ namespace BotTest.Game.AI.Search
             v.EnemyDeckRest.AddRange(EnemyDeckRest);
             v.KnownTop.AddRange(KnownTop);
             v.ForcedDraws.AddRange(ForcedDraws);
+            v.ForcedMills.AddRange(ForcedMills);
+            v.EnemyForcedMills.AddRange(EnemyForcedMills);
+            v.EnemyForcedDraws.AddRange(EnemyForcedDraws);
             v.RandomPicks.AddRange(RandomPicks);
             v.Main2Summoned.AddRange(Main2Summoned);
             v.ActivatedThisTurn.AddRange(ActivatedThisTurn);
@@ -454,6 +472,9 @@ namespace BotTest.Game.AI.Search
             position.BattlePhaseDone = BattlePhaseDone;
             position.ColdWaveActive = ColdWaveActive;
             position.ForcedDraws.AddRange(ForcedDraws);
+            position.ForcedMills.AddRange(ForcedMills);
+            position.EnemyForcedMills.AddRange(EnemyForcedMills);
+            position.EnemyForcedDraws.AddRange(EnemyForcedDraws);
             position.RandomPicks.AddRange(RandomPicks);
             position.Forbidden.AddRange(Forbidden);
             position.Allowed.AddRange(Allowed);

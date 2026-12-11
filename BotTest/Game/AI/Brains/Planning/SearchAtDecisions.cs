@@ -1,4 +1,4 @@
-using BotTest.Game.AI.Search;
+﻿using BotTest.Game.AI.Search;
 using DuelSim.Data;
 using OmegaBotWrapper;
 using OmegaBotWrapper.Enum;
@@ -266,8 +266,15 @@ namespace BotTest.Game.AI.Brains
                 await HoldEmptyBurialSetAsync(context);
                 await HoldForTorrentialTestAsync(context);
                 await HoldSmashingGroundAsync(context);
-                await HoldBackrowRemovalOutsideMain1Async(context); // Chains/Rules/BackrowRemovalProtects.cs
+                var idle = context.StateData;
+                await RecordActivationHoldsAsync(context.Bot, context.Header, idle.ActivableCards,
+                    (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 &&
+                    (idle.CanBattlePhase || (idle.SummonableCards?.Length ?? 0) > 0 || (idle.SpecialSummonableCards?.Length ?? 0) > 0));
                 HoldHandTrapSets(context);
+                await HoldSetsBeforeBattleAsync(context);
+                await HoldSummonsBeforeRemovalAsync(context);
+                await HoldPlagueBeforeBigSummonAsync(context);
+                await HoldGottomsTributingItselfAsync(context);
                 await HoldTrapDustshootUnsetAsync(context);
                 await DeckHoldsAsync(context);
                 return await SearchIdleAsync(context, brainChoice, ct);
@@ -299,11 +306,11 @@ namespace BotTest.Game.AI.Brains
                 return brainChoice;
             // Options the deck rules out entirely (e.g. Blackwing's Blizzard without a revive target) are left out of what the search may pick.
             var choices = SearchActions.Idle(WithoutRuledOut(data)).Where(Allowed).ToList();
-            // In the set window (we set a card this Main Phase) only sets, position changes and the end of the
-            // turn; no more spell/trap sets once its set plan is played out.
+            // In the set window (we set a card this Main Phase) only sets, position changes, the Battle Phase and the end
+            // of the turn; no more spell/trap sets once its set plan is played out.
             bool inSetWindow = !IsSearchTwin && InSetWindow(context.Header), setPlanDone = inSetWindow && SetPlanDone(context.Header);
             if (inSetWindow)
-                choices = choices.Where(c => c.Response.Action is MainAction.SetMonster or MainAction.ToEndPhase ||
+                choices = choices.Where(c => c.Response.Action is MainAction.SetMonster or MainAction.ToEndPhase or MainAction.ToBattlePhase ||
                                              c.Response.Action == MainAction.Repos && !SearchActions.IsFlipSummon(data, c.Response) ||
                                              c.Response.Action == MainAction.SetSpell && !setPlanDone).ToList();
             var brainKey = choices.FirstOrDefault(c => c.Response.Action == brainChoice.Action && c.Response.Index == brainChoice.Index)?.Key;
@@ -317,7 +324,7 @@ namespace BotTest.Game.AI.Brains
                 ? SearchActions.SetWindowKey : brainKey;
             if (searchBrainKey == null && inSetWindow && keys.Contains("end"))
             {
-                context.Bot.LogNote("search: in the set window: the brain's move isn't a set, a position change or the end of the turn; ending the turn stands in for it");
+                context.Bot.LogNote("search: in the set window: the brain's move isn't a set, a position change, the Battle Phase or the end of the turn; ending the turn stands in for it");
                 searchBrainKey = "end";
             }
             // The brain's move is forbidden (a blocked or ruled-out one): every allowed move is still searched, with the Battle Phase or the end
@@ -421,6 +428,7 @@ namespace BotTest.Game.AI.Brains
                     _expectedLine = null;
                     _prevPlayed = _lastPlayed; _lastPlayed = null;
                 }
+                await RecordActivationHoldsAsync(context.Bot, context.Header, context.StateData.ActivableCards, removalClearsTheWay: false);
                 chosen = await SearchBattleAsync(context, brainChoice, ct);
                 if (chosen.Action == BattleAction.ToEndPhase && !IsSearchTwin)
                     await RetargetDeadTimeAsync(context.Bot, context.Header, await CurrentField.GetBotField(), endingOurTurn: true);
@@ -667,7 +675,7 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary> A pick whose real options weren't all searched (SearchOutcome.NeverOffered): the scores of the
-        /// others can't decide it. Logged loudly and flagged for review. True when the search must not decide.
+        /// others may miss a better one. Logged loudly and flagged for review. True when something went unsearched.
         /// </summary>
         private bool PickNotFullySearched(DuelBotWrapper bot, SearchOutcome outcome, IReadOnlyList<SearchActions.Pick> picks, string fallback)
         {
@@ -675,7 +683,7 @@ namespace BotTest.Game.AI.Brains
                 return false;
             string names = string.Join(", ", outcome.NeverOffered.Select(k => picks.FirstOrDefault(p => p.Key == k)?.Label ?? k));
             FlagReplayIssue(bot, $"search: !!! UNSEARCHED OPTION(S) at a pick: {names} never came up in the replayed lines " +
-                                 $"(searched: {string.Join(", ", outcome.Root.Select(s => $"{s.Label} n={s.Visits}"))}); not decided by score, {fallback}");
+                                 $"(searched: {string.Join(", ", outcome.Root.Select(s => $"{s.Label} n={s.Visits}"))}); {fallback}");
             return true;
         }
 
@@ -757,6 +765,36 @@ namespace BotTest.Game.AI.Brains
                 FlagForReview(bot, "stale-boards.jsonl", $"search: STALE BOARD in {stale} sampled check(s) of the lines (first: {first})");
         }
 
+        // The cards the prompt now up offers that a link on the open chain already targets (SearchActions.CardKey).
+        private HashSet<string>? _chainTargetedPicks;
+
+        private static HashSet<string>? ChainTargetedPicks(object? data)
+        {
+            var offered = data switch
+            {
+                SelectCardData pick => pick.SelectableCards,
+                SelectUnselectCardData pick => pick.SelectableCards,
+                _ => null
+            };
+            return offered?.Where(card => card.ChainOnlyOwnTargets is { Length: > 0 }).Select(card => Search.SearchActions.CardKey(card)).ToHashSet();
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex PileCopy = new(@"(\d+)@([01])\.(16|32)\.\d+",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// Two answers that differ only in which copy of a card in a graveyard or banished pile they take. Copies of an Extra Deck,
+        /// Ritual or Special-Summon-only monster don't count: one may have been properly summoned and the other not. Nor does a copy
+        /// a link on the open chain already targets (<paramref name="targeted"/>): a second Jinzo - Returner takes the other Jinzo.
+        /// </summary>
+        internal static bool SameButTheCopy(string a, string b, IReadOnlySet<string>? targeted = null)
+        {
+            const int Restricted = (int)(CardType.Fusion | CardType.Synchro | CardType.Ritual | CardType.SpSummon);
+            string Bare(string key) => PileCopy.Replace(key, m =>
+                (Search.SearchHost.Type(int.Parse(m.Groups[1].Value)) & Restricted) != 0 || targeted?.Contains(m.Value) == true ? m.Value : $"{m.Groups[1].Value}@{m.Groups[2].Value}.{m.Groups[3].Value}");
+            return a != b && a.Contains('@') && Bare(a) == Bare(b);
+        }
+
         /// <summary> The search, then more of it until its best-scoring move has enough lines behind it. Before
         /// TaperAfterMs the best move also has to be significantly ahead (not Unsure); after it, the tapering line
         /// count alone decides, so even a true tie ends (by about TaperAfterMs + 10 s at 200 lines). Each extra run
@@ -790,7 +828,10 @@ namespace BotTest.Game.AI.Brains
                 MinPlayLines = need;
                 var top = outcome.Root.Where(s => legal.Contains(s.Key)).OrderByDescending(s => s.Mean).FirstOrDefault();
                 if (top == null)
+                {
+                    FlagReplayIssue(bot, $"search: no root move is a legal answer (root: {string.Join(", ", outcome.Root.Take(6).Select(s => s.Key))}; legal: {string.Join(", ", legal.Take(6))})");
                     break;
+                }
                 // A chain window where the rules (DoNotActivate and the like) leave only "pass" of the game's
                 // options: nothing to choose, so no floor and no line requirement. The root only grows children for
                 // allowed moves, so once a few lines are in, a lone "pass" child means every activation was
@@ -816,7 +857,10 @@ namespace BotTest.Game.AI.Brains
                 // Moves within error of the best (the close-call margin: 2 x sqrt(se1^2 + se2^2)) need their lines
                 // too, and get a share of the focus until they have them. Two orders of the same play aren't a
                 // doubt.
-                var transposed = outcome.Transposed ?? Array.Empty<(string A, string B)>();
+                // Nor are two copies of one card in a graveyard or banished pile (2026-12-10: 10 s choosing between two Jinzos).
+                var transposed = (outcome.Transposed ?? Array.Empty<(string A, string B)>())
+                    .Concat(outcome.Root.Where(s => s.Key != top.Key && SameButTheCopy(s.Key, top.Key, _chainTargetedPicks)).Select(s => (A: top.Key, B: s.Key)))
+                    .ToList();
                 var challengers = outcome.Root.Where(s => legal.Contains(s.Key) && s.Key != top.Key &&
                         (top.Mean - s.Mean <= 2 * Math.Sqrt(top.StdErr * top.StdErr + s.StdErr * s.StdErr) ||
                          // Still scored on the average of all its follow-ups, while one of them already looks as
@@ -1009,6 +1053,23 @@ namespace BotTest.Game.AI.Brains
                     ? best.Key : brainKey;
             }
         }
+
+        /// <summary>Lines a run plays before it may end early because the rules left the root one answer (Mcts.RootForced): about ten times
+        /// ScreenLines, so an answer only some lines allow still shows up.</summary>
+        private const int ForcedRootLines = 400;
+
+        /// <summary>Lines before a lone answer (only "pass", one yes/no) ends the run and is sent; the waiting search carries on from it
+        /// (user, 2026-12-10: forced passes answered straight away). A second legal answer shows by the second line (163 saved windows,
+        /// two seeds, 2026-12-10: never later).</summary>
+        private const int ForcedAnswerLines = 64;
+
+        /// <summary>The settings that end a run early once its lines show the stopping loop's verdict is already fixed (a forced answer, or a root no line reaches).</summary>
+        private SearchSettings WithForcedStops(SearchSettings settings, BotState rootState, int legalMoves) =>
+            IsSearchTwin ? settings : settings with
+            {
+                ForcedRootLines = ForcedRootLines, StopWhenNoRoot = true, ForcedAnswerLines = ForcedAnswerLines,
+                ForcedAnswers = legalMoves > 1 && rootState is BotState.SelectChain or BotState.SelectEffectYn or BotState.SelectYesNo,
+            };
 
         [Tunable("Every legal move needs this many lines before a decision is made (a fair look at each), however far ahead another is.", Section = "Search")]
         public static readonly Tuned<int> ScreenLines = new(40);
@@ -1358,6 +1419,8 @@ namespace BotTest.Game.AI.Brains
             int budget = planCheck ? 1 : _extraBudgetMs ?? WithinThinkLimit(SearchBudgetMs + TurnStartStep(bot));
             var settings = new SearchSettings(BudgetMs: budget, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
                 MaxIterations: planCheck ? 0 : int.MaxValue, FocusRoots: _focusRoot?.Keys, FocusLines: _focusRoot?.Lines ?? 0);
+            if (!planCheck)
+                settings = WithForcedStops(settings, rootState, offered.Count);
             bool deferProbe = planCheck && session == null;
             BoardEvaluator evaluator;
             Dictionary<string, (double Cost, string Rule)> rootHolds;
@@ -1393,9 +1456,17 @@ namespace BotTest.Game.AI.Brains
                 _prepared = (turn, rootState, view, evaluator, rootHolds, replay, deferProbe);
             }
             var atDecision = _prepared!.Value.AtDecision;
-            var search = new Mcts(atDecision?.Start ?? view, tree, start, rootState, brainKey, used, settings, evaluator, SearchBrains(bot), rootHolds)
+            var usedEffects = _activations.Effects.ToArray();
+            var scenarios = _scenarios;
+            bool inSetWindow = !IsSearchTwin && rootState == BotState.SelectIdleCmd && InSetWindow(_currentHeader);
+            bool setPlanDone = !IsSearchTwin && rootState == BotState.SelectIdleCmd && SetPlanDone(_currentHeader);
+            // A routine the brain's move starts here: lines through that move follow it, so the routine is scored on the engine.
+            (string, IReadOnlyList<PlanStep>, Func<PlanStep, IReadOnlyCollection<string>, string?>)? routine = null;
+            if (_planAdoptedThisDecision && _searchLine is { } routineLine && _planInfo?.Source.StartsWith("routine") == true)
+                routine = (brainKey, routineLine.Steps.Skip(routineLine.Next).Where(IsMainOrBattle).ToList(), RoutineMatch);
+            Mcts Make(SearchSettings searchSettings) => new(atDecision?.Start ?? view, tree, start, rootState, brainKey, used, searchSettings, evaluator, SearchBrains(bot), rootHolds)
             {
-                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, UsedEffects = _activations.Effects.ToArray(),
+                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, UsedEffects = usedEffects,
                 // The root's moves under the real decision's keys (as MidChain): Omega's pre-errata ids give some
                 // activations another effect description than the engine's (Lyla 22624393*16 live, 22624373*16 in
                 // the engine), and a card the lines put in another zone another zone. Without this the search's own
@@ -1403,7 +1474,7 @@ namespace BotTest.Game.AI.Brains
                 LiveRootKeys = offered,
                 FromTurnStart = atDecision,
                 RootKey = atDecision == null ? null : key,
-                Scenarios = _scenarios,
+                Scenarios = scenarios,
                 ScenarioMinLines = ScenarioMinLines,
                 // A settled root move gets no more lines while another isn't: it has its lines and its score is backed by them.
                 RootSettled = IsSearchTwin ? null : (visits, score, average, err) =>
@@ -1411,13 +1482,11 @@ namespace BotTest.Game.AI.Brains
                     var stat = new RootStat("", "", visits, score, average, err);
                     return HasItsLines(stat) && ScoreBacked(stat);
                 },
-                StartInSetWindow = !IsSearchTwin && rootState == BotState.SelectIdleCmd && InSetWindow(_currentHeader),
-                StartSetPlanDone = !IsSearchTwin && rootState == BotState.SelectIdleCmd && SetPlanDone(_currentHeader),
-                // A routine the brain's move starts here: lines through that move follow it, so the routine is scored on the engine.
-                Routine = _planAdoptedThisDecision && _searchLine is { } routineLine && _planInfo?.Source.StartsWith("routine") == true
-                    ? (brainKey, routineLine.Steps.Skip(routineLine.Next).Where(IsMainOrBattle).ToList(), RoutineMatch)
-                    : null,
+                StartInSetWindow = inSetWindow,
+                StartSetPlanDone = setPlanDone,
+                Routine = routine,
             };
+            var search = Make(settings);
             int seed = deferProbe ? 0 : Interlocked.Increment(ref _searchSeed);
             try
             {
@@ -1437,8 +1506,9 @@ namespace BotTest.Game.AI.Brains
                     bot.LogNote($"search: {outcome.Failures} of its lines failed ({outcome.FirstFailure})");
                 if (outcome.Root.Count > 0)
                     SaveDecision(bot, rootState, offered.ToList(), brainKey, evaluator, rootHolds, (atDecision?.Start ?? view).Record, origin, outcome);
-                // While we wait for the server (and their chains), the dead-time search keeps growing this decision.
-                session?.SetTarget(MakeTarget(bot, atDecision?.Start ?? view, tree, start, rootState, $"{key}@{turn}", tree.Label, atDecision, key, offered));
+                // While we wait for the server (and their chains), the lines behind the move we send are searched on.
+                if (outcome.Root.Count > 0)
+                    OfferWaitingSearch($"{key}@{turn}", tree, start, Make);
                 return outcome;
             }
             catch (Exception ex)
@@ -1578,6 +1648,10 @@ namespace BotTest.Game.AI.Brains
             var field = await CurrentField.GetBotField();
             var own = field.OwnSide;
             var enemy = field.EnemySide;
+            // The view carries the hunches as they stand now: a turn's first snapshot can be built before the prompt that would have
+            // read them (2026-12-10: our turn's snapshot kept the hand seen during theirs, cards that had left it since).
+            if (!IsSearchTwin)
+                await RefreshHunchesAsync(bot, _currentHeader.CurrentTurn, TheirTurnNow, enemy);
             var occupied = await ReadEnemyZonesAsync(enemy);
             SearchView.BattleCard? Battler(CardInfo side) =>
                 side.HasBattlingMonster && side.BattlingMonster.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone
@@ -1599,6 +1673,12 @@ namespace BotTest.Game.AI.Brains
                 TheirWabokuThisTurn = TheirWabokuThisTurn,
                 NoAttackAfterWaboku = Rules.Probability(DeckRules.NoAttackAfterWaboku, StrategicState) > 0,
             };
+            if (attacker != null && IsBattlePhase((DuelPhase)_currentHeader.CurrentPhase) &&
+                !await CurrentField.IsBotUnderAttack(!ourAttack))
+            {
+                view.PastAttackDeclaration = true;
+                bot.LogNote("search: this window is past the attack's declaration (Omega's attack flag is down)");
+            }
             view.LifePoints[0] = own.LifePoints;
             view.LifePoints[1] = enemy.LifePoints;
 
@@ -1645,7 +1725,7 @@ namespace BotTest.Game.AI.Brains
                 if (faceUpMonsters.TryGetValue(z, out var up) && up.ID > 0)
                 {
                     view.EnemyMonsters.Add(ToView(up, up.ID) with { Improper = Summons.ImproperOnField(1, z), Battled = _battle.BattledThisTurn.Contains((_currentHeader.CurrentTurn, z, up.ID)),
-                        PositionLockEnds = PositionLockEnds(up), Negated = NegatedInRebuild(up, negatorUp), GladiatorSummoned = IsGladiatorSummoned(up, 1) });
+                        PositionLockEnds = PositionLockEnds(up), Negated = NegatedInRebuild(up, negatorUp), BanishOnLeave = IsBanishOnLeave(up), GladiatorSummoned = IsGladiatorSummoned(up, 1) });
                     continue;
                 }
                 var faceDown = new DynamicCard { CurrentCoordinates = new CardCoordinate { Controller = 1, Location = (byte)CardLocation.MonsterZone, Sequence = (byte)z } };
@@ -1676,6 +1756,7 @@ namespace BotTest.Game.AI.Brains
             }
 
             view.OwnHand.AddRange((own.Hand ?? Array.Empty<int>()).Where(id => id > 0));
+            view.OwnHandUnnamed = own.Hand?.Count(id => id <= 0) ?? 0;
             view.OwnGrave.AddRange((own.Grave ?? Array.Empty<int>()).Where(id => id > 0));
             view.OwnBanished.AddRange((own.Banish ?? Array.Empty<int>()).Where(id => id > 0));
             view.OwnExtra.AddRange((own.Extra ?? Array.Empty<int>()).Where(id => id > 0));
@@ -1715,6 +1796,10 @@ namespace BotTest.Game.AI.Brains
             FillArrivedThisTurn(view);
             FlagMissingCards(bot, view);
             view.History.AddRange(_effectHistory.Entries);
+            // The graveyard watch dates a Cold Wave from when we first saw it there, which can be a turn late (no prompt of ours after it
+            // resolved: their turn-15 Cold Wave still locked turn 17). The effect history has the turn it was played.
+            if (view.History.LastOrDefault(h => SearchHost.Is(h.Code, ColdWave)) is { } wave)
+                view.ColdWaveActive = _currentHeader.CurrentTurn == wave.Turn + 1;
             if (!IsSearchTwin)
                 foreach (var (player, zone, cards) in fieldCards)
                     foreach (var card in cards)

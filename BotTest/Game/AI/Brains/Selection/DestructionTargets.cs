@@ -37,9 +37,19 @@ namespace BotTest.Game.AI.Brains
             MinimumTargets(Canonical(source), monsters: true) > 0 ||
             MinimumTargets(Canonical(source), monsters: false) > 0;
 
-        internal static bool CanActivate(DuelHost host, int player, int source, bool futureFusion)
+        /// <summary>
+        /// A Gladiator Beast with a destroy effect (its effect 0) asked about its tag-out (effect 1) instead: nothing to
+        /// destroy is no reason to turn that down (Bestiari kept refusing it; user, 2026-12-11).
+        /// </summary>
+        // The yes/no form of the question names no effect (description 0): the destroy effect is only ever asked right after
+        // the card's own summon, so any other time it's the tag-out.
+        private static bool IsTagOut(DuelHost host, int player, int source, int description) =>
+            Canonical(source) is GladiatorBeastBestiari or GladiatorBeastMurmillo or GladiatorBeastGyzarus &&
+            (description > 0 ? (description & 0xF) == 1 : !host.IsSummonWindow(player, source));
+
+        internal static bool CanActivate(DuelHost host, int player, int source, bool futureFusion, int description = 0)
         {
-            if (!IsKnownEffect(source))
+            if (!IsKnownEffect(source) || IsTagOut(host, player, source, description))
                 return true;
             var opposing = host.Summary(1 - player);
             return HasTargets(source, opposing.Monsters.Count, opposing.SpellCodes.Count) ||

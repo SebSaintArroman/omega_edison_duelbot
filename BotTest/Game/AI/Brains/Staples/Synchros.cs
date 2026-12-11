@@ -17,7 +17,17 @@ namespace BotTest.Game.AI.Brains
     public abstract partial class DeckBotBrain
     {
         /// <summary>A synchro we could summon, read from our Extra Deck.</summary>
-        protected readonly record struct SynchroOption(int Id, int Level, int Attack, CardAttribute? DestroysAllBut, int Attribute = 0, bool Pierces = false);
+        protected readonly record struct SynchroOption(int Id, int Level, int Attack, CardAttribute? DestroysAllBut, int Attribute = 0, bool Pierces = false,
+            double Worth = 0);
+
+        /// <summary>
+        /// What a synchro is worth to bring out against this board: its ATK and its full effect score (on-summon effects too,
+        /// still unused in the Extra Deck), in the search's card units. User, 2026-12-11: "monsters in the extra deck should
+        /// have their full effect scores applied. not just their stats".
+        /// </summary>
+        protected static double SynchroRank(SynchroOption synchro, List<DynamicCard> enemyMonsters) =>
+            synchro.Worth + (Search.SearchHost.Is(synchro.Id, CardId.RedDragonArchfiend) && enemyMonsters.Count(card => !card.IsAttack()) < 2
+                ? BoardEvaluator.RedDragonDrawbackPenalty.Value : 0);
 
         /// <summary>The distinct synchros left in our Extra Deck, with their Catastor-type battle effect if any.</summary>
         protected async Task<List<SynchroOption>> ExtraDeckSynchrosAsync()
@@ -25,13 +35,17 @@ namespace BotTest.Game.AI.Brains
             var ids = (await CurrentField.GetCardsInLocation(CardLocation.Extra)).Select(card => card.ID).Where(id => id > 0).Distinct().ToList();
             await LearnBattleDestroyersAsync(ids);
             var options = new List<SynchroOption>();
+            var grave = (await CurrentField.GetCardsInLocation(CardLocation.Grave)).Select(card => card.ID).Where(id => id > 0).ToList();
             foreach (int id in ids)
             {
                 if (await CardDatabase.GetAsync(id) is not DBCardInfo info || (info.Type & (int)CardType.Synchro) == 0)
                     continue;
+                double body = BoardEvaluator.AtkValue(info.Attack);
+                double effects = Math.Max(0, (await EffectEvaluator.ScoreAsync(id, grave)).Score - body);
                 options.Add(new SynchroOption(id, info.Level, info.Attack,
                     BattleDestroyersExcept.TryGetValue(id, out var spared) ? spared : null, info.Attribute,
-                    Pierces: (info.CardText ?? "").Contains("piercing", StringComparison.OrdinalIgnoreCase)));
+                    Pierces: (info.CardText ?? "").Contains("piercing", StringComparison.OrdinalIgnoreCase),
+                    Worth: body + BoardEvaluator.MonsterFieldEffect(id, effects)));
             }
             return options;
         }
@@ -136,12 +150,12 @@ namespace BotTest.Game.AI.Brains
             var answering = candidates
                 .Select(s => (Synchro: s, Answer: SynchroAnswer(s, enemyMonsters, attack)))
                 .Where(x => x.Answer != null)
-                .OrderByDescending(x => x.Synchro.Attack)
+                .OrderByDescending(x => SynchroRank(x.Synchro, enemyMonsters))
                 .FirstOrDefault();
             if (answering.Answer != null)
                 return answering;
-            var biggest = candidates.OrderByDescending(s => s.Attack).First();
-            return (biggest, null);
+            var best = candidates.OrderByDescending(s => SynchroRank(s, enemyMonsters)).First();
+            return (best, null);
         }
     }
 }

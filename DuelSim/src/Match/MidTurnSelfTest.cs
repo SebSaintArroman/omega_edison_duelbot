@@ -21,6 +21,62 @@ internal static class MidTurnSelfTest
         Laquari = 78868776, Bestiari = 41470137, RushRecklessly = 70046172, BookOfMoon = 14087893;
     private const uint PhaseMain1 = Ocg.PhaseMain1, PhaseMain2 = Ocg.PhaseMain2;
 
+    /// <summary>OmegaDuelLog on a made-up log in Omega's format: the open chain with its targets, no draws, nothing once resolved.</summary>
+    private static void CheckOmegaDuelLog(Action<string, bool, string> check)
+    {
+        static string Name(int id) => $"<link=\"{id}\"><color=#EC8A1C><u>Card {id}</u></color></link>";
+        static string You(string text) => $"<color=#FF5733>Player</color>: {text}\r\n";
+        static string Bot(string text) => $"<color=#3341FF>Bot</color>: {text}\r\n";
+        const string Activated = " <color=#F55D4B>Activated</color> as Chain Link <color=#FFBD00>";
+        string open = You("Draws 1x " + Name(111)) + Bot("<color=#FFBD00>5</color> card(s) were drawn") + You("Main Phase I") +
+            // One card under two ids, and an effect text over several lines.
+            You(Name(21502796) + " <color=#F55D4B>Apply these effects.\n\u25cf Destroy 1 card.</color>" + Activated + "1</color>.") +
+            Bot(Name(222) + " got targeted by " + Name(21502816)) +
+            Bot(Name(333) + Activated + "2</color>.") +
+            You("Unknown got targeted by " + Name(333));
+        var entries = OmegaBotWrapper.OmegaDuelLog.Parse(open);
+        var chain = OmegaBotWrapper.OmegaDuelLog.OpenChain(entries);
+        string got = string.Join("; ", chain.Select(l => $"{(l.Bot ? "bot" : "player")} {l.Card} -> {string.Join(",", l.Targets.Select(t => $"{(t.Bot ? "bot" : "player")} {t.Card}"))}"));
+        check("duel log: open chain with each link's targets", got == "player 21502796 -> bot 222; bot 333 -> player 0", got);
+        check("duel log: draws are dropped", entries.All(e => e.Card != 111 && e.Other != 111), "");
+        var after = OmegaBotWrapper.OmegaDuelLog.Parse(open + Bot(Name(222) + " was Destroyed by a card effect"));
+        check("duel log: a resolved chain is not open", OmegaBotWrapper.OmegaDuelLog.OpenChain(after).Count == 0, "");
+    }
+
+    /// <summary>
+    /// A card's activation rule gives the same verdict on the Main Phase menu and the Battle Phase menu (2026-12-10: a Waboku
+    /// went off from the Battle Phase menu, which only checked two cards): held with nothing to save, allowed when doomed.
+    /// </summary>
+    private static void CheckActivationRulesEveryMenu(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        foreach (bool doomed in new[] { false, true })
+            foreach (uint phase in new uint[] { PhaseMain1, Ocg.PhaseBattleStep })
+            {
+                string what = $"Waboku on the {(phase == PhaseMain1 ? "Main" : "Battle")} Phase menu, {(doomed ? "doomed: allowed" : "nothing to save: held")}";
+                var position = new SearchPosition { StartTurn = 2, MidTurnPlayer = 0, MidTurnPhase = phase };
+                position.Add(Laquari, 0, Ocg.LocMZone, 2, Ocg.PosFaceUpAttack);
+                position.Add(Waboku, 0, Ocg.LocSZone, 0, Ocg.PosFaceDown);
+                using var host = engine.Load(position.ToLua(DuelHost.PuzzleFlags), out var error);
+                if (host == null)
+                {
+                    check(what, false, error ?? "");
+                    continue;
+                }
+                host.MidTurn = position.BuildMidTurnStart();
+                var rules = new SearchMoveRules(new SearchView(), TagRules.BotStrategicState.Base, 0, false, (_, _) => false, host.Turn,
+                    (_, _, _) => doomed);
+                var prompt = host.NextPrompt(6);
+                bool? allowed = null;
+                if (prompt?.Data is IdleCmdData idle && idle.ActivableCards?.Any(card => SearchHost.Is(card.ID, Waboku)) == true)
+                    allowed = rules.ForMain(prompt, idle, true, host, false, false, false).Allowed(Waboku, MainAction.Activate);
+                else if (prompt?.Data is BattleCmdData battle)
+                    foreach (var choice in SearchActions.Battle(battle).Where(c => c.Response.Action == BattleAction.Activate))
+                        allowed = rules.BattleActivationAllowed(prompt, battle, choice, host);
+                check(what, allowed == doomed, allowed is { } a ? $"allowed {a}" : $"not offered at {prompt?.Data?.GetType().Name}");
+            }
+    }
+
     public static int Run(SimPaths paths, Action<string> write)
     {
         var cards = CardStore.Load(paths.CardDbs);
@@ -254,7 +310,130 @@ internal static class MidTurnSelfTest
         CheckInferredExtraDeck(cards, scripts, Check);
         write(failures == 0 ? "all engine checks passed" : $"{failures} engine check(s) failed");
         EffectHistoryChecks(Check);
+        CheckOmegaDuelLog(Check);
+        CheckActivationRulesEveryMenu(cards, scripts, Check);
+        CheckGhostPicksRecordedTarget(cards, scripts, Check);
+        CheckUnnamedDrawStandIns(Check);
+        CheckSameCardCopies(Check);
+        CheckShieldWarriorRule(Check);
+        CheckDrawTrapsForGorz(Check);
+        CheckDarkArmedForcedOnlyWithATarget(Check);
+        ZoneNumberingSelfTest.Run(cards, scripts, Check);
+        RuleHoldsSelfTest.Run(cards, scripts, Check);
         return failures;
+    }
+
+    // A ghost's own pick matters when its target function acts on it: Sirocco's attack lock keeps the picked monster's field id
+    // (2026-12-10: the lock landed on Sirocco, the first offered, and no line could attack with Bora).
+    private static void CheckGhostPicksRecordedTarget(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
+    {
+        const int Sirocco = 75498415, Bora = 49003716;
+        using var engine = new PuzzleEngine(cards, scripts, 1);
+        var p = new SearchPosition { StartTurn = 4, MidTurnPhase = Ocg.PhaseMain1 };
+        p.Add(Sirocco, 0, Ocg.LocMZone, 2, Ocg.PosFaceUpAttack);
+        p.Add(Bora, 0, Ocg.LocMZone, 3, Ocg.PosFaceUpAttack);
+        p.Add(Laquari, 1, Ocg.LocMZone, 1, Ocg.PosFaceUpAttack);
+        p.Add(Laquari, 1, Ocg.LocDeck, 0, Ocg.PosFaceDown);
+        p.Ghosts.Add(new(Sirocco, 1207974641, new[] { Bora }, 0, "Sirocco the Dawn on Bora"));
+        using var host = engine.Load(p.ToLua(DuelHost.PuzzleFlags), out var error);
+        if (host == null)
+        {
+            check("Sirocco ghost board loads", false, error ?? "");
+            return;
+        }
+        host.MidTurn = p.BuildMidTurnStart();
+        for (int i = 0; i < 8 && host.NextPrompt(5) is { } prompt; i++)
+        {
+            if (prompt.Data is IdleCmdData idle && idle.CanBattlePhase)
+                host.Respond(prompt, prompt.Translate(SearchActions.Packet((int)MainAction.ToBattlePhase, 0))!);
+            else if (prompt.Data is BattleCmdData battle)
+            {
+                var attackers = (battle.AttackableCards ?? Array.Empty<DynamicCard>()).Select(c => c.ID).ToList();
+                check("a ghosted Sirocco leaves its recorded target (Bora) able to attack", attackers.SequenceEqual(new[] { Bora }),
+                    $"attackers [{string.Join(", ", attackers)}]");
+                return;
+            }
+            else
+                host.Respond(prompt, prompt.Fallbacks[0]);
+        }
+        check("a ghosted Sirocco leaves its recorded target (Bora) able to attack", false, "no battle prompt");
+    }
+
+    // Two Jinzos in our graveyard (2026-12-10): 10 s spent choosing between them.
+    private static void CheckSameCardCopies(Action<string, bool, string> check)
+    {
+        const int Jinzo = 77585513, Returner = 9418534, Stardust = 44508094;
+        bool Same(string a, string b) => DeckBotBrain.SameButTheCopy(a, b);
+        check("two copies of a card in a graveyard are one choice", Same($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@0.16.1"), "");
+        check("copies in different places are not", !Same($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@0.32.0") &&
+            !Same($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@1.16.0") && !Same($"card:{Jinzo}@0.4.0", $"card:{Jinzo}@0.4.1"), "");
+        check("different cards are not", !Same($"card:{Jinzo}@0.16.0", $"card:{Returner}@0.16.1"), "");
+        check("a copy the chain already targets is not the other one (a second Returner takes the other Jinzo)",
+            !DeckBotBrain.SameButTheCopy($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@0.16.1", new HashSet<string> { $"{Jinzo}@0.16.0" }), "");
+        check("two Synchro monsters are not (one may not be properly summoned)", !Same($"card:{Stardust}@0.16.0", $"card:{Stardust}@0.16.1"), "");
+    }
+
+    // A drawn card Omega hasn't named yet (2026-12-10, Allure of Darkness' second draw): the line's own draw stands in for it, but
+    // not as a choice of a card pick the real list didn't offer.
+    private static void CheckUnnamedDrawStandIns(Action<string, bool, string> check)
+    {
+        const int Bora = 49003716, Sirocco = 75498415, HeavyStorm = 19613556;
+        var start = new SearchView { RealTurn = 2 };
+        start.OwnHand.Add(Bora);
+        var at = new SearchView { RealTurn = 2, OwnHandUnnamed = 1 };
+        at.OwnHand.Add(Bora);
+        var replay = TurnReplay.Prepare(start, true, 2, new[] { new ReplayCheckpoint(BotState.SelectCard, (int)Ocg.PhaseMain1, at, null) });
+        string Key(string hand, string options) => $"SelectCard|8000|8000|{hand}|||#|+0|+0|#{options}";
+        string real = Key($"{Bora}", $"card:{Bora}@hand");
+        bool Same(string line) => replay.SameCheckpointBoard(line, real, (int)Ocg.PhaseMain1);
+        check("an unnamed draw: the line's stand-in card is allowed", Same(Key($"{HeavyStorm},{Bora}", $"card:{Bora}@hand")), "");
+        check("an unnamed draw: not a stand-in the real pick would have offered",
+            !Same(Key($"{Bora},{Sirocco}", $"card:{Bora}@hand;card:{Sirocco}@hand")), "");
+        check("an unnamed draw: not two stand-ins for one", !Same(Key($"{HeavyStorm},{Bora},{Sirocco}", $"card:{Bora}@hand")), "");
+    }
+
+    // Dark Armed Dragon (2026-12-10): its on-summon activation was forced with nothing of theirs on the field, or into a known
+    // War Chariot.
+    private static void CheckDarkArmedForcedOnlyWithATarget(Action<string, bool, string> check)
+    {
+        TagRules.Tag Tags(bool nothing, bool chariot) => CardRuleRegistry.TagsFor(DarkArmedDragon,
+            new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false,
+                NothingOfTheirsOnField: nothing, WarChariotReady: chariot)) & (TagRules.Tag.ActivateOnSummon | TagRules.Tag.DoNotActivate);
+        check("Dark Armed Dragon: activates on summon with a target", Tags(false, false) == TagRules.Tag.ActivateOnSummon, Tags(false, false).ToString());
+        check("Dark Armed Dragon: not forced with nothing of theirs", Tags(true, false) == 0, Tags(true, false).ToString());
+        check("Dark Armed Dragon: not forced into a known War Chariot", Tags(false, true) == 0, Tags(false, true).ToString());
+    }
+
+    // Jar of Greed / Legacy of Yata-Garasu with Gorz in hand (2026-12-10: only a single one counted, so two locked each other out).
+    private static void CheckDrawTrapsForGorz(Action<string, bool, string> check)
+    {
+        static bool Clear(int monsters, int[] spells, int[] hand) => SearchMoveRules.OnlyDrawTrapsKeepGorzOut(monsters, spells, hand);
+        var gorz = new[] { GorzTheEmissaryOfDarkness };
+        check("draw traps for Gorz: one", Clear(0, new[] { JarOfGreed }, gorz), "");
+        check("draw traps for Gorz: several", Clear(0, new[] { JarOfGreed, LegacyOfYataGarasu, JarOfGreed }, gorz), "");
+        check("draw traps for Gorz: not beside another card", !Clear(0, new[] { JarOfGreed, DimensionalPrison }, gorz) &&
+            !Clear(1, new[] { JarOfGreed }, gorz), "");
+        check("draw traps for Gorz: not without Gorz", !Clear(0, new[] { JarOfGreed }, Array.Empty<int>()), "");
+    }
+
+    // Shield Warrior (2026-12-10: the rule was backwards, lifting the ban for every monster but a Gladiator Beast).
+    private static void CheckShieldWarriorRule(Action<string, bool, string> check)
+    {
+        TagRules.Tag Tags(bool needed) => CardRuleRegistry.TagsFor(ShieldWarrior,
+            new CardRuleRegistry.Context(Array.Empty<int>(), Array.Empty<int>(), 0, 0, 0, false, ShieldWarriorNeeded: needed));
+        check("Shield Warrior: used when our Gladiator Beast would be destroyed",
+            (Tags(true) & (TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity)) == TagRules.Tag.ActivateAtFirstOpportunity, Tags(true).ToString());
+        check("Shield Warrior: never otherwise",
+            (Tags(false) & (TagRules.Tag.DoNotActivate | TagRules.Tag.ActivateAtFirstOpportunity)) == TagRules.Tag.DoNotActivate, Tags(false).ToString());
+        static DynamicCard InAttack(int attack) => new() { ID = 1, Attack = attack, Position = (byte)CardPosition.FaceUpAttack };
+        var none = Array.Empty<(int, int, bool)>();
+        // 2000 LP; our 1900 attacked by 2100 (200 damage), one more 1800 attacker to come: exactly lethal without our monster.
+        check("Shield Warrior: certain death without our monster",
+            CardRules.KeepingBattlerSurvivesTheTurn(2000, InAttack(1900), InAttack(2100), new[] { 1800 }, none), "");
+        check("Shield Warrior: not when we'd live anyway",
+            !CardRules.KeepingBattlerSurvivesTheTurn(2100, InAttack(1900), InAttack(2100), new[] { 1800 }, none), "");
+        check("Shield Warrior: not when keeping it wouldn't save us",
+            !CardRules.KeepingBattlerSurvivesTheTurn(2000, InAttack(1900), InAttack(2100), new[] { 2500, 2500 }, none), "");
     }
 
     private static void CheckAttackDeclarationCounts(CardStore cards, ScriptStore scripts, Action<string, bool, string> check)
@@ -461,6 +640,11 @@ internal static class MidTurnSelfTest
         check("the public Vayu cards imply Armed Wing in the opponent's Extra Deck", wings > 0, $"{wings} copies inferred");
         check("a spent Extra Deck copy is removed from the estimate", wings > 0 &&
             read.RemainingExtraDeck(grave.Append(BlackwingArmedWing)).Count(id => id == BlackwingArmedWing) == wings - 1, "");
+
+        // With only their Extra Deck monster able to reach the mark, the chance is its own ExtraDeckAttackerChance.
+        var big = read.AttackerChances(new[] { 2300 }, 1, id => id == BlackwingArmedWing ? (2300, 6) : (0, 4));
+        check("their Extra Deck attacker counts in the attacker odds", big is { Length: 1 } && big[0] > 0 && big[0] <= BoardEvaluator.ExtraDeckAttackerChance + 1e-9,
+            big is { Length: 1 } ? $"{big[0]:P0}" : "no list data");
 
         var view = new SearchView { MidTurnPhase = PhaseMain1, MidTurnPlayer = 1, SkipTurns = 3, RealTurn = 4 };
         view.EnemyGrave.AddRange(grave);

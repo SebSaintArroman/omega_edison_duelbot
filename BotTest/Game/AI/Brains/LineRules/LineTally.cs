@@ -524,8 +524,22 @@ namespace BotTest.Game.AI.Brains
         private int? _mistWurmsAtRoot;
 
         /// <summary>The line reached the decision being searched: what the line-end rules count from (our Trap Dustshoots gone so far).</summary>
-        public void AtRoot(SideSummary ours, int playEvents, int theirSets)
+        private int _returnsAtRoot;
+
+        /// <summary>Their Gladiator Beasts that tagged out since the decision (LineRules.TheirTagOutCost each).</summary>
+        public double OnTheirTagOuts(IReadOnlyList<int> returns, Action<string>? note)
         {
+            int tags = returns.Skip(_returnsAtRoot).Count(CardRules.IsGladiatorBeast);
+            if (tags == 0 || LineRules.TheirTagOutCost <= 0)
+                return 0;
+            double cost = LineRules.TheirTagOutCost * tags;
+            note?.Invoke($"  ({tags} Gladiator Beast tag-out(s) of theirs: -{cost:0.##})");
+            return Charge("Their Gladiator Beast tagged out", cost);
+        }
+
+        public void AtRoot(SideSummary ours, int playEvents, int theirSets, int theirReturns)
+        {
+            _returnsAtRoot = theirReturns;
             _dustshootsAtRoot = ours.GraveCodes.Count(code => Is(code, TrapDustshoot));
             _bestiariAtRoot = BestiariBottomless?.Invoke();
             _mistWurmsAtRoot = MistWurmsInExtra?.Invoke();

@@ -29,8 +29,15 @@ namespace OmegaBotWrapper
             _http = new HttpClient { Timeout = timeout ?? TimeSpan.FromSeconds(5) };
         }
 
+        // Requests sent, for the decision timings: Omega answers one at a time, a few frames apart.
+        private int _requests;
+
+        /// <summary>Requests this client has sent.</summary>
+        public int RequestCount => Volatile.Read(ref _requests);
+
         private async Task<string> GetStringAsync(string path, CancellationToken ct, bool retryOnTimeout)
         {
+            Interlocked.Increment(ref _requests);
             string url = $"{_baseUrl}{path}";
             for (int attempt = 0; ; attempt++)
             {
@@ -90,6 +97,15 @@ namespace OmegaBotWrapper
             var result = await GetAsync<ResponseReason>($"/set-bot-response/{botId}/{packetBase64Safe}", ct, retryOnTimeout: false);
             return result.Code == 200;
         }
+
+        private sealed class DuelLogReply
+        {
+            public string? Log = null;
+        }
+
+        /// <summary>Omega's record of the duel so far (see OmegaDuelLog), or null outside a duel.</summary>
+        public async Task<string?> GetDuelLog(CancellationToken ct = default) =>
+            (await GetAsync<DuelLogReply>("/get-duel-log", ct)).Log;
 
         public virtual Task<FieldInfo> GetBotFieldInfo(int botId, CancellationToken ct = default) =>
             GetAsync<FieldInfo>($"/bot-field-info/{botId}", ct);

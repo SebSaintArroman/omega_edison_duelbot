@@ -151,6 +151,8 @@ namespace BotTest.Game.AI.Brains
             _hiddenCards.Clear();
             _hunchScoredTurn = -1;
             _deckReadForTwins = null;
+            _waiting = null;
+            _session?.SetTarget(null);
         }
 
         /// <summary>
@@ -166,6 +168,7 @@ namespace BotTest.Game.AI.Brains
         {
             _rollChance = null; // a former roll's chance belongs to the decision that computed it
             ApplyTuningOnce(context.Bot);
+            HoldWaitingSearch(context.Bot);
             ForgetLastDuelIfNew(context.Bot);
             if (_trackedBot != context.Bot || _gameField == null)
                 AttachToBot(context.Bot);
@@ -173,6 +176,7 @@ namespace BotTest.Game.AI.Brains
             var header = context.Header;
             _currentHeader = header;
             _prepareCount++; // a new read of the board: the risk tolerance is recomputed when asked
+            _chainTargetedPicks = ChainTargetedPicks(context.StateData);
             // Main-phase and battle prompts only happen on our own turn: remember that turn's parity.
             if (context.StateData is IdleCmdData or BattleCmdData)
                 _ownTurnParity = header.CurrentTurn % 2;
@@ -319,7 +323,7 @@ namespace BotTest.Game.AI.Brains
             if (OpponentDeck.ObserveField(field.EnemySide) is string deckNote)
                 context.Bot.LogNote($"deck brain: {deckNote}");
             var knownNow = OpponentDeck.PublicKnownHand();
-            await RefreshHunchesAsync(context.Bot, context.Header.CurrentTurn, field.EnemySide);
+            await RefreshHunchesAsync(context.Bot, context.Header.CurrentTurn, context.Header.CurrentPlayer == 1, field.EnemySide);
             await ObserveUnseenSearchesAsync(context.Bot, field.EnemySide);
             await UpdateSpecialSummonLockAsync(field);
             // The brain's battle maths (BoardAssessment.Defenders) count a known Honest.
