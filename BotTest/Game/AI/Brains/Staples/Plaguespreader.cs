@@ -67,11 +67,10 @@ namespace BotTest.Game.AI.Brains
                 return null;
             if (await LylaClearsTheWayAsync(context, state, what) is IdleCmdResponse lylaFirst)
                 return lylaFirst;
-            // The revive and the synchro as one routine. Checked and scored on the engine, against every other
-            // move, before Plaguespreader leaves the graveyard.
+            // Only the revive is fixed: the search picks which synchro follows (user, 2026-12-11: the plan took the biggest ATK).
             if (!await ContinueRoutineAsync(context, "Plaguespreader synchro", $"{what}: {why}",
                     new RoutineStep(MainAction.Activate, PlaguespreaderZombie, "Plaguespreader from the graveyard"),
-                    new[] { new RoutineStep(MainAction.SpSummon, plan.Synchro.Id, $"synchro summon {CardNames.Get(plan.Synchro.Id)}") }) ||
+                    Array.Empty<RoutineStep>()) ||
                 !TryActivateStaple(context, state, PlaguespreaderZombie, why, out var response))
                 return null;
             PlagueTargetSynchro = plan.Synchro.Id;
@@ -98,7 +97,6 @@ namespace BotTest.Game.AI.Brains
             var response = await StartRoutineAsync(context, "Plaguespreader summon synchro", $"{what}: {why}", new[]
             {
                 new RoutineStep(MainAction.Summon, PlaguespreaderZombie, "normal summon Plaguespreader Zombie"),
-                new RoutineStep(MainAction.SpSummon, plan.Synchro.Id, $"synchro summon {CardNames.Get(plan.Synchro.Id)}"),
             });
             if (response == null)
                 return null;
@@ -153,7 +151,8 @@ namespace BotTest.Game.AI.Brains
                 var (synchro, answer) = option.Value;
                 bool better = best == null ||
                               (answer != null && best.Value.Answer == null) ||
-                              ((answer != null) == (best.Value.Answer != null) && synchro.Attack > best.Value.Synchro.Attack);
+                              ((answer != null) == (best.Value.Answer != null) &&
+                               SynchroRank(synchro, enemyMonsters) > SynchroRank(best.Value.Synchro, enemyMonsters));
                 if (better)
                     best = (material, synchro, answer);
             }
@@ -201,7 +200,8 @@ namespace BotTest.Game.AI.Brains
                         continue;
                     bool better = best == null || answer?.StartsWith("lethal") == true && best.Value.Answer?.StartsWith("lethal") != true ||
                                   (answer != null) && best.Value.Answer == null ||
-                                  (answer != null) == (best.Value.Answer != null) && s.Attack > best.Value.Synchro.Attack ||
+                                  (answer != null) == (best.Value.Answer != null) &&
+                                  SynchroRank(s, enemyMonsters) > SynchroRank(best.Value.Synchro, enemyMonsters) ||
                                   // The same synchro from a cheaper pair: give up the worse monsters, by ATK and effects (Vayu + Bora,
                                   // not Vayu + Shura).
                                   (answer != null) == (best.Value.Answer != null) && s.Id == best.Value.Synchro.Id &&

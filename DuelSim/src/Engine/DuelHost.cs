@@ -52,6 +52,7 @@ internal sealed partial class DuelHost : IDisposable
     // Chain link card -> what it targets; cleared when the chain ends.
     private readonly Dictionary<(byte, byte, uint), List<LocInfo>> _chainTargets = new();
     private LocInfo? _lastChainCard;
+    private readonly List<LocInfo> _openChainCards = new(); // where each link of OpenChain was activated
     private LocInfo? _previousChainCard;
     // The card each of those links was activated as: it can have left that place (Skill Successor banishes itself as its cost).
     private int _lastChainCode, _previousChainCode;
@@ -78,6 +79,8 @@ internal sealed partial class DuelHost : IDisposable
     /// <summary>Player 0's summons (flips too) and its effects that took one of player 1's spells/traps off the field, in order, with the
     /// turn, the summoned card or the effect's card, and the cleared card (0 for a summon).</summary>
     internal List<(int Turn, bool Summon, int Code, int Cleared)> SummonsAndBackrowClears { get; } = new();
+    /// <summary>Player 1's monsters that went back to the Deck or Extra Deck as a cost in a Battle Phase (a Gladiator Beast tagging out).</summary>
+    internal List<int> TheirCostReturns { get; } = new();
     /// <summary>Every card that changed place, with the card whose effect was resolving (0: none), for a line's breakdown.</summary>
     internal List<(int Code, int Player, string From, string To, int ByPlayer, int By)> CardMoves { get; } = new();
     internal bool InDamageStep { get; private set; }
@@ -350,6 +353,34 @@ internal sealed partial class DuelHost : IDisposable
         }
     }
 
+    /// <summary>/get-duel-log, as far as the bot reads it: the open chain and what it targets, in Omega's wording. The caller's draw
+    /// line is what tells the bot which name is its own.</summary>
+    public string DuelLog(int viewer)
+    {
+        lock (_core)
+        {
+            var log = new System.Text.StringBuilder();
+            void Line(int player, string text) => log.Append("<color=#000000>p").Append(player).Append("</color>: ").Append(text).Append('\n');
+            static string Card(int code) => $"<link=\"{code}\"><color=#000000><u>card</u></color></link>";
+            Line(viewer, "1 card(s) were drawn");
+            for (int i = 0; i < OpenChain.Count; i++)
+            {
+                var (player, code) = OpenChain[i];
+                Line(player, $"{Card(code)} Activated as Chain Link {i + 1}.");
+                if (i >= _openChainCards.Count || !_chainTargets.TryGetValue(_openChainCards[i].Key, out var targets))
+                    continue;
+                foreach (var t in targets)
+                {
+                    var target = QueryCard(t.Controller, t.Location, t.Sequence);
+                    // A face-down card is not named.
+                    bool seen = target != null && (t.Location == Ocg.LocGrave || target.IsPublic || (target.Position & Ocg.PosFaceUp) != 0);
+                    Line(t.Controller, $"{(seen ? Card(target!.Code) : "A card")} got targeted by {Card(code)}");
+                }
+            }
+            return log.ToString();
+        }
+    }
+
     /// <summary>While a chain is still being built: the graveyard cards its links already target (they leave when it resolves).</summary>
     internal List<(int Player, int Code)> GraveCardsAlreadyTargeted()
     {
@@ -576,6 +607,7 @@ internal sealed partial class DuelHost : IDisposable
                 _pendingChainEffects.Add((triggerController, code, triggerLocation));
                 _lastChainPlayer = triggerController;
                 OpenChain.Add((triggerController, code));
+                _openChainCards.Add(card);
                 if (triggerController < 2 && _cards.Get(code)?.Text is { } wipeText &&
                     System.Text.RegularExpressions.Regex.IsMatch(wipeText, @"destroy all (Spells?|Spell(/| and )Trap)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     _wipeInChain[triggerController] = true;
@@ -630,6 +662,7 @@ internal sealed partial class DuelHost : IDisposable
             case Msg.ChainEnd:
                 _resolvingChainIndex = -1;
                 OpenChain.Clear();
+                _openChainCards.Clear();
                 if (_summonEffectChained)
                     _summonWindow = false;
                 _summonEffectChained = false;
@@ -700,6 +733,9 @@ internal sealed partial class DuelHost : IDisposable
                 var from = r.Loc();
                 var to = r.Loc();
                 uint reason = r.U32();
+                if (from.Controller == 1 && from.Location == Ocg.LocMZone && (to.Location == Ocg.LocDeck || to.Location == Ocg.LocExtra) &&
+                    (reason & 0x80) != 0 && Phase is >= (int)DuelPhase.BattleStart and <= (int)DuelPhase.Battle)
+                    TheirCostReturns.Add(code);
                 if (from.Controller == 1 && from.Location == Ocg.LocSZone && to.Location != Ocg.LocSZone &&
                     ResolvingChainEffect is { Player: 0 } clearing)
                     SummonsAndBackrowClears.Add((Turn, false, clearing.Code, code));

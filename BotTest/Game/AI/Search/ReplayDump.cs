@@ -203,6 +203,7 @@ namespace BotTest.Game.AI.Search
             public TagRules.BotStrategicState StrategicState { get; set; }
             public int OpponentSummonedAndAttackedWithThreatTurn { get; set; } = -1;
             public bool InBattlePhase { get; set; }
+            public bool PastAttackDeclaration { get; set; }
             public int OnlyAttackerZone { get; set; } = -1;
             public List<int> Main2Summoned { get; set; } = new();
             public List<int> ActivatedThisTurn { get; set; } = new();
@@ -245,7 +246,7 @@ namespace BotTest.Game.AI.Search
                 EnemySetMonsterOdds = v.EnemySetMonsterOdds.ToDictionary(kv => kv.Key, kv => kv.Value.Select(o => new[] { o.Id, o.Chance }).ToList()),
                 NormalSummonUsed = v.NormalSummonUsed, EnemyNormalSummonUsed = v.EnemyNormalSummonUsed, BattlePhaseDone = v.BattlePhaseDone, FirstTurnOfDuel = v.FirstTurnOfDuel, RealTurn = v.RealTurn,
                 StrategicState = v.StrategicState, OpponentSummonedAndAttackedWithThreatTurn = v.OpponentSummonedAndAttackedWithThreatTurn,
-                InBattlePhase = v.InBattlePhase, OnlyAttackerZone = v.OnlyAttackerZone, Main2Summoned = v.Main2Summoned.ToList(),
+                InBattlePhase = v.InBattlePhase, PastAttackDeclaration = v.PastAttackDeclaration, OnlyAttackerZone = v.OnlyAttackerZone, Main2Summoned = v.Main2Summoned.ToList(),
                 ActivatedThisTurn = v.ActivatedThisTurn.ToList(), LylaEffectUsed = v.LylaEffectUsed, ColdWaveActive = v.ColdWaveActive, DrawsAtStart = v.DrawsAtStart,
                 KnownTop = v.KnownTop.ToList(), ForcedDraws = v.ForcedDraws.ToList(), ForcedMills = v.ForcedMills.ToList(), RandomPicks = v.RandomPicks.ToList(),
                 ArrivedThisTurn = new(v.ArrivedThisTurn), EnemyArrivedThisTurn = new(v.EnemyArrivedThisTurn),
@@ -270,6 +271,7 @@ namespace BotTest.Game.AI.Search
                     LylaEffectUsed = LylaEffectUsed, OwnHandUnnamed = OwnHandUnnamed, ColdWaveActive = ColdWaveActive, EnemyLikelySetDefense = EnemyLikelySetDefense,
                     EnemyHonestSuspected = EnemyHonestSuspected,
                     TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
+                    PastAttackDeclaration = PastAttackDeclaration,
                 };
                 v.LifePoints[0] = LifePoints.ElementAtOrDefault(0);
                 v.LifePoints[1] = LifePoints.ElementAtOrDefault(1);

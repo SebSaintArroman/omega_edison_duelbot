@@ -144,12 +144,13 @@ namespace BotTest.Game.AI.Search
             // Draw: a replay's draws go on top first (_st_draws); cards no longer in the deck (a search took them first) are dropped, so they
             // don't hold up the cards behind them; then our unseen draws are blanked (_st_blank_top, BlindRevealSetup).
             "if not _st_draw then _st_draw=Duel.Draw Duel.Draw=function(p,n,r) " +
-            "if p==0 and _st_draws and #_st_draws>0 and Duel.GetTurnCount()==_st_turn then " +
-            "local keep={} for _,id in ipairs(_st_draws) do if Duel.IsExistingMatchingCard(Card.IsCode,0,LOCATION_DECK,0,1,nil,id) then table.insert(keep,id) end end _st_draws=keep " +
+            "local draws=p==0 and _st_draws or p==1 and _st_their_draws " +
+            "if draws and #draws>0 and Duel.GetTurnCount()==_st_turn then " +
+            "for i=#draws,1,-1 do if not Duel.IsExistingMatchingCard(Card.IsCode,p,LOCATION_DECK,0,1,nil,draws[i]) then table.remove(draws,i) end end " +
             // Two copies of one card drawn together (Pot of Greed drawing 2 Bottomless): each draw takes a copy not yet moved on top.
-            "local k=math.min(n,#_st_draws) local moved=Group.CreateGroup() for i=k,1,-1 do " +
-            "local tc=Duel.GetMatchingGroup(function(c) return c:IsCode(_st_draws[i]) and not moved:IsContains(c) end,0,LOCATION_DECK,0,nil):GetFirst() " +
-            "if tc then Duel.MoveSequence(tc,0) moved:AddCard(tc) end end for i=1,k do table.remove(_st_draws,1) end end " +
+            "local k=math.min(n,#draws) local moved=Group.CreateGroup() for i=k,1,-1 do " +
+            "local tc=Duel.GetMatchingGroup(function(c) return c:IsCode(draws[i]) and not moved:IsContains(c) end,p,LOCATION_DECK,0,nil):GetFirst() " +
+            "if tc then Duel.MoveSequence(tc,0) moved:AddCard(tc) end end for i=1,k do table.remove(draws,1) end end " +
             "if _st_hide_new and p==0 and Duel.IsPlayerCanDraw(p,n) then _st_blank_top(p,n) end " +
             "return _st_draw(p,n,r) end end\n" +
             // DiscardDeck: a replay's mills go on top first (_st_mills, theirs _st_their_mills), as the draws do. (Theirs too: a search
@@ -167,7 +168,7 @@ namespace BotTest.Game.AI.Search
             "if n==0 and _st_battled and _st_battled[c] and Duel.GetTurnCount()==_st_turn then return 1 end return n end end\n";
 
         public int[] LifePoints { get; } = { 8000, 8000 };
-        public List<PlacedCard> Cards { get; } = new();
+        public List<PlacedCard> Cards { get; } = new(100); // two decks and extra decks
         public bool NormalSummonUsed { get; set; }
         /// <summary>The Battle Phase is behind us (deciding in Main Phase 2): no Battle Phase in the rebuilt turn.</summary>
         public bool BattlePhaseDone { get; set; }
@@ -181,6 +182,10 @@ namespace BotTest.Game.AI.Search
         public List<int> ForcedMills { get; } = new();
         /// <summary>The same for their mills.</summary>
         public List<int> EnemyForcedMills { get; } = new();
+
+        /// <summary>The same for their draw effects, where their whole hand is known (a return to the deck shuffles it between: Trap
+        /// Dustshoot, then their Pot of Greed).</summary>
+        public List<int> EnemyForcedDraws { get; } = new();
 
         /// <summary>Cards a random pick takes first when they're among its choices (a replay's real random outcomes: Thestalos's discard).</summary>
         public List<int> RandomPicks { get; } = new();
@@ -424,6 +429,7 @@ namespace BotTest.Game.AI.Search
             lua.Append("_st_draws={").Append(string.Join(",", ForcedDraws.Select(Official))).Append("}\n");
             lua.Append("_st_mills={").Append(string.Join(",", ForcedMills.Select(Official))).Append("}\n");
             lua.Append("_st_their_mills={").Append(string.Join(",", EnemyForcedMills.Select(Official))).Append("}\n");
+            lua.Append("_st_their_draws={").Append(string.Join(",", EnemyForcedDraws.Select(Official))).Append("}\n");
             // A replay's random picks: the cards that really went, first.
             lua.Append("_st_random={").Append(string.Join(",", RandomPicks.Select(Official))).Append("}\n");
             // Our monsters that attacked this turn battled: a Gladiator Beast's tag-out checks

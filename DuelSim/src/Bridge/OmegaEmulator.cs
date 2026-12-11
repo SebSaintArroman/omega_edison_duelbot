@@ -136,7 +136,10 @@ internal sealed class OmegaEmulator : HttpMessageHandler
                 return CardInfo(host, Arg(1), Arg(2), Arg(3), Arg(4));
 
             case "field-card-info":
-                return CardInfo(host, 1 - seat, Arg(1), Arg(2), Arg(3));
+                return CardInfo(host, 1 - seat, Arg(1), Arg(2), Arg(3), playerView: true);
+
+            case "get-duel-log":
+                return host == null ? Text(HttpStatusCode.NotFound, "No duel") : Json(new { Log = host.DuelLog(seat) });
 
             case "card-list":
             {
@@ -171,10 +174,20 @@ internal sealed class OmegaEmulator : HttpMessageHandler
         };
     }
 
-    private HttpResponseMessage CardInfo(DuelHost? host, int viewer, int controller, int location, int sequence)
+    private HttpResponseMessage CardInfo(DuelHost? host, int viewer, int controller, int location, int sequence, bool playerView = false)
     {
-        var card = host?.CardAt(viewer, controller, location, sequence);
-        return card == null ? Text(HttpStatusCode.NotFound, "No card found") : Json(card.Value);
+        if (host?.CardAt(viewer, controller, location, sequence, playerView) is not { } card)
+            return Text(HttpStatusCode.NotFound, "No card found");
+        // As Omega does, the targets on the other player's card are counted from that player's side: the wrapper turns them back
+        // (it can't tell this client from the live one).
+        if (!playerView && controller == 1 && card.CurrentChainTargets is { Length: > 0 } targets)
+            card.CurrentChainTargets = targets.Select(t => new CardCoordinate
+            {
+                Controller = t.Controller < 2 ? (byte)(1 - t.Controller) : t.Controller,
+                Location = t.Location,
+                Sequence = t.Sequence,
+            }).ToArray();
+        return Json(card);
     }
 
     private IEnumerable<CardRecord> CardsMatching(int[] filters)

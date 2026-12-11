@@ -35,6 +35,8 @@ namespace BotTest.Game.AI.Brains
         private static readonly Tuned<double> KristyaBonus = new(1.5); // user, 2026-12-03: 5 less the 3.5 of SpecialSummonLockValue
         [Tunable("General effect-score correction for Red Dragon Archfiend. User, 2026-12-04: its destruction is weak and its End Phase destroys our own monsters that didn't attack: -3.")]
         private static readonly Tuned<double> RedDragonArchfiendPenalty = new(-3);
+        [Tunable("General effect-score correction for Colossal Fighter. User, 2026-12-11: its comeback is brilliant, bump it up.")]
+        private static readonly Tuned<double> ColossalFighterBonus = new(2);
 
         /// <summary>
         /// Cards in our deck lists whose effects ask the brain nothing (mandatory or passive; the search plays them out in the
@@ -187,6 +189,7 @@ namespace BotTest.Game.AI.Brains
             // Red Dragon Archfiend Correction (user, 2026-12-04): its "destroy all Defense Position monsters" is unusual and weak (scored
             // 5.3 as a destroy-all), and its End Phase destroys our other monsters that didn't attack (the lines see that happen).
             new(new[] { RedDragonArchfiend }, TagRules.Tag.None, Correction: new(General: RedDragonArchfiendPenalty)),
+            new(new[] { ColossalFighter }, TagRules.Tag.None, Correction: new(General: ColossalFighterBonus)),
 
             // Jar of Greed and Legacy of Yata-Garasu About to be removed anyway: DoNotActivate lifts, and the
             // doomed-card logic uses it. AlwaysSet: every copy in hand is set in the set window.

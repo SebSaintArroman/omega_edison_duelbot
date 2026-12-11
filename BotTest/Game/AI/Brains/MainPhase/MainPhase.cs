@@ -48,7 +48,7 @@ namespace BotTest.Game.AI.Brains
             state.MonsterSetableCards = allowedSets.ToArray();
             context = context with { StateData = state };
 
-            var opponentMonsters = (await GetPlayerCardsInZoneAsync(CardLocation.MonsterZone))
+            var opponentMonsters = (await CurrentField.GetEnemyMonsterCards())
                 .Where(card => !card.IsDisabled())
                 .ToList();
             await RefreshRewardOnDestroyAsync(opponentMonsters);

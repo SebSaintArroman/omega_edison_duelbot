@@ -33,6 +33,9 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Additional card units for a face-up monster with an active battle recruitment effect.")]
         public static readonly Tuned<double> BattleRecruitmentFieldBonus = new(0.5);
 
+        [Tunable("Card units added for our face-up Red Dragon Archfiend (effects not negated) unless they have 2 or more Defense Position monsters for it to destroy. User, 2026-12-11: its effect is so bad that it counts as almost nothing net of it.")]
+        public static readonly Tuned<double> RedDragonDrawbackPenalty = new(-4.2);
+
         internal static double MonsterFieldEffect(int code, double points) =>
             FieldEffectWeight * Taper(points) + (SearchHost.Is(code, StardustDragon) ? StardustFieldBonus : 0) +
             (EffectEvaluator.IsBattleRecruiter(code) ? BattleRecruitmentFieldBonus : 0);
@@ -180,7 +183,7 @@ namespace BotTest.Game.AI.Brains
             int gravePairs = GraveSetup != null && ours.ExtraCodes.Count > 0
                 ? GraveSetup(ours)
                 : 0;
-            return new(ours.Hand, theirs.Hand, Monsters(ours), Monsters(theirs), ours.SpellCodes.Count, theirs.SpellCodes.Count,
+            return new(ours.Hand, theirs.Hand, Monsters(ours), Monsters(theirs), ours.SpellCodes.Count - ours.DeadCalls, theirs.SpellCodes.Count - theirs.DeadCalls,
                 gravePairs, HandAdjustment(ours, 0), HandAdjustment(theirs, 1),
                 SetTrapAdjustment(ours, 0), SetTrapAdjustment(theirs, 1),
                 ourGraveValue, theirGraveValue,
@@ -210,8 +213,10 @@ namespace BotTest.Game.AI.Brains
                 if ((monster.Type & 0x4000) == 0 && side.DariusRevives?.Contains(i) != true)
                     Card("Monsters", monster.Code, MonsterCardValue);
             }
+            int dead = side.DeadCalls;
             foreach (var spell in side.SpellCodes)
-                Card("Spells/traps", spell.Code, !spell.FaceUp && IsKnownTrap(spell.Code) ? HandCardValue(spell.Code, player) : 1);
+                if (!(spell.FaceUp && dead > 0 && SearchHost.Is(spell.Code, CallOfTheHaunted) && dead-- > 0))
+                    Card("Spells/traps", spell.Code, !spell.FaceUp && IsKnownTrap(spell.Code) ? HandCardValue(spell.Code, player) : 1);
             double graveWeight = player == 0 && pressuring ? 1 + Mcts.PressuringReserveWeight : 1;
             foreach (int code in side.GraveCodes.Where(code => code > 0))
                 Card("Graveyard", code, GraveValue(code, player) * graveWeight);
@@ -1807,6 +1812,8 @@ namespace BotTest.Game.AI.Brains
                 {
                     AddPair("Face-up monsters: base value", MonsterBase, "Face-up monsters: ATK/DEF value", AtkValue(Power(m)));
                     Add(SideMonsterEffects, m.Negated || idle ? 0 : MonsterFieldEffect(m.Code, card.Field));
+                    if (side == 0 && !m.Negated && SearchHost.Is(m.Code, RedDragonArchfiend) && (other == null || other.Monsters.Count(x => !x.AttackPosition) < 2))
+                        Add(SideMonsterEffects, RedDragonDrawbackPenalty);
                 }
                 else if (card.LikesSet)
                     AddPair("Set monsters with effects: base value", SetFlipBase,
@@ -1821,8 +1828,11 @@ namespace BotTest.Game.AI.Brains
             // Face-up spells/traps are valued for their lasting effects.
             var (protectNeed, lpNeed) = side == 0 && other != null ? ProtectionNeed(s, other) : (0, 0);
             var ourSets = side == 0 ? s.SpellCodes.Where(c => !c.FaceUp && !SearchView.IsStandIn(c.Code)).Select(c => c.Code).ToList() : new List<int>();
+            int deadCalls = s.DeadCalls;
             foreach (var (code, faceUp) in s.SpellCodes.Where(c => !SearchView.IsStandIn(c.Code))) // stand-ins count in Threat
             {
+                if (faceUp && deadCalls > 0 && SearchHost.Is(code, CallOfTheHaunted) && deadCalls-- > 0)
+                    continue;
                 double before = value;
                 var card = _values.Get(code, side);
                 bool setTrap = !faceUp && IsKnownTrap(code);

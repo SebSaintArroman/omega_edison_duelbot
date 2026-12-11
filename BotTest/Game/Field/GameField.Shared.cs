@@ -66,6 +66,15 @@ namespace BotTest.Game.Field
             return card;
         }
 
+        /// <summary>
+        /// A card as the bot may see it. From the opponent's view: its hidden facts removed, and its player numbers turned to ours, so every
+        /// card the brain holds counts 0 as the bot whichever view it came from. (<paramref name="controller"/> is the view's own number.)
+        /// </summary>
+        private static DynamicCard ForBrain(DynamicCard card, FieldPerspective perspective, int controller, CardLocation location) =>
+            perspective == FieldPerspective.Player
+                ? DuelBotWrapper.InOurNumbering(MaskHidden(card, perspective, controller, location))
+                : card;
+
         private static CardInfo GetSide(FieldInfo field, bool isOwnSide)
         {
             return isOwnSide ? field.OwnSide : field.EnemySide;
@@ -188,7 +197,7 @@ namespace BotTest.Game.Field
             static void Add(List<DynamicCard> cards, DynamicCard card, FieldPerspective perspective, int controller, CardLocation location)
             {
                 if (card.ID > 0)
-                    cards.Add(MaskHidden(card, perspective, controller, location));
+                    cards.Add(ForBrain(card, perspective, controller, location));
             }
 
             static async Task CollectAsync(List<Task<DynamicCard>> reads, List<DynamicCard> cards,

@@ -632,10 +632,11 @@ namespace BotTest.Game.AI.Search
                     if (others.Sum(kv => kv.Value - known.GetValueOrDefault(kv.Key)) == millSize)
                         millSet.UnionWith(others.Select(kv => kv.Key));
                 }
-                // Then a card whose text discards first: it's the one activated, so it claims a vanished set zone
-                // before the card it discarded.
+                // Then a Spell/Trap whose text discards first: it's the one activated, so it claims a vanished set zone
+                // before the card it discarded. (Not a monster whose text says "discard": 2026-12-11, a milled Machina Fortress
+                // was dealt as the set monster our attack flipped, which was Ryko.)
                 foreach (var (code, n) in seen.OrderBy(kv => onField.Contains(kv.Key) ? 0 : 1)
-                             .ThenBy(kv => SearchHost.Available && SearchHost.Cards.Get(kv.Key)?.Text is { } text &&
+                             .ThenBy(kv => SearchHost.Available && SearchHost.Cards.Get(kv.Key)?.Text is { } text && (SearchHost.Type(kv.Key) & 0x1) == 0 &&
                                            text.Contains("discard", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                              // ...and a Flip monster before other monsters: the set one destroyed face-down is the one whose flip milled
                              // the rest (2026-12-01: Ryko flipped by our attack, Vayu among its mills was dealt as the set card).
@@ -899,6 +900,10 @@ namespace BotTest.Game.AI.Search
             {
                 later.AddRange(v.EnemyKnownHand.Skip(v.EnemyHandCount));
                 v.EnemyKnownHand.RemoveRange(v.EnemyHandCount, over);
+                // (Built at a decision, their turn: those came by their draw effects or searches. Put back on top for a draw, should
+                // the deck be shuffled in between: 2026-12-11, Trap Dustshoot's return, then Pot of Greed into the Brain Control.)
+                if (!ours && atDecision)
+                    v.EnemyForcedDraws.AddRange(later);
             }
             if (milled.Count > 0)
             {
@@ -1264,10 +1269,28 @@ namespace BotTest.Game.AI.Search
                 : (restored.Position & 0x1) != 0 ? Math.Max(0, atk - (restored.Attack >= 0 ? restored.Attack : SearchHost.Cards.Get(Canon(restored.Code))?.Attack ?? 0)) : 0;
             int defender = attack.Player == 0 ? 1 : 0;
             board.LifePoints[defender] += damage;
-            if (restored == null && (damage == 0 || how == AttackUndo.RestoreTarget))
+            // A face-down Flip monster the attack flipped and left standing: face-down again, so the attack flips it and its effect asks
+            // (2026-12-11: Thestalos into our set Super-Nimble Mega Hamster).
+            int flipped = -1;
+            if (how == AttackUndo.RestoreTarget && restored == null && attack.Target is { } hit && turnStart != null &&
+                (SearchHost.Type(Canon(hit.Code)) & (int)CardType.Flip) != 0 &&
+                (attack.Player == 0 ? turnStart.EnemyMonsters : turnStart.OwnMonsters).Any(m => m.Sequence == hit.Zone && (m.Position & 0xA) != 0 &&
+                    (m.Code <= 0 || Canon(m.Code) == Canon(hit.Code))))
+                flipped = defenders.FindIndex(d => d.Sequence == hit.Zone && Canon(d.Code) == Canon(hit.Code) && d.Position == 0x4);
+            int recoil = 0;
+            if (flipped >= 0)
+            {
+                // ...and what the attacker's player took against its DEF goes back too (2026-12-11: Armageddon Knight into the Hamster).
+                recoil = Math.Max(0, (SearchHost.Cards.Get(Canon(defenders[flipped].Code))?.RealDefense ?? 0) - atk);
+                board.LifePoints[attack.Player] += recoil;
+                defenders[flipped] = defenders[flipped] with { Position = 0x8 }; // face-down Defense
+            }
+            else if (restored == null && (damage == 0 || how == AttackUndo.RestoreTarget))
                 return null;
             return $"attack of {OmegaBotWrapper.Logging.CardNames.Get(attack.Attacker.Code)} undone" +
                    (restored != null ? $", {OmegaBotWrapper.Logging.CardNames.Get(restored.Code)} back in zone {restored.Sequence}" : "") +
+                   (flipped >= 0 ? $", {OmegaBotWrapper.Logging.CardNames.Get(defenders[flipped].Code)} face-down again" : "") +
+                   (recoil > 0 ? $", {recoil} recoil back" : "") +
                    (damage > 0 ? $", {damage} damage back" : "");
         }
 
@@ -1823,6 +1846,14 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         _moves.Add($"(we declined a {prompt.State}{(prompt.Data is SelectYesNoData yesNo ? $" #{yesNo.Description}" : prompt.Data is SelectChainData declinedChain ? $" offering {string.Join('/', SearchActions.ChainOptionKeys(declinedChain))}, wanted {string.Join('/', checkpoints[_next].ChainOptions ?? new List<string>())} at {checkpoints[_next].State}" : "")}: the line has {Difference(Key(prompt.State, host), Key(prompt.State, checkpoints[_next].View))})");
                         return (skip, false, null);
                     }
+                    // Our attack under way, declared again by the line: the same monster of theirs, by its zone (it may be face-down). A
+                    // board built at the decision has no checkpoint for the pick (2026-12-11: the line attacked Shield Warrior, set, for
+                    // Bestiari, and every window of that battle was searched on the wrong fight).
+                    if (prompt.Data is SelectCardData mine && mine.SelectionHint == (int)DHint.ATTACKTARGET &&
+                        checkpoints[_next].View.AttackInProgress is { Player: 0, Target: { } aimed } &&
+                        Array.FindIndex(mine.SelectableCards ?? Array.Empty<DynamicCard>(), card => card.CurrentCoordinates.Sequence == aimed.Zone) is var at0 and >= 0 &&
+                        _extra++ < MaxExtraPerGap)
+                        return (new[] { (byte)1, (byte)at0 }, false, null);
                     // A pick the real game made for us (a lone tribute): what really moved.
                     if (Mcts.IsPick(prompt.State) && _extra++ < MaxExtraPerGap && _r.OutcomePick(prompt.Data, host, _next, 0) is { } picked)
                         return (picked, false, null);
@@ -2330,7 +2361,18 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                     return (BitConverter.GetBytes(0 | ((int)CardLocation.MonsterZone << 8) | (zone << 16)), null);
                 case IdleCmdData idle:
                 {
-                    var options = SearchActions.Idle(idle);
+                    // Their activations that wait for a later phase are off the list: a set card the real chain had on it only then
+                    // (Icarus Attack's End Phase), or a spell from hand on it only in Main Phase 2 with attacks still to come (Miracle Dig).
+                    bool KeptForLater(SearchActions.Choice<IdleCmdResponse> o) =>
+                        o.Response.Action == MainAction.SetSpell && host.Phase == (int)DuelPhase.Main1 &&
+                        InMainPhase2Only(SearchActions.KeyCardId(o.Key), next, host.Summary(0).LifePoints) ||
+                        o.Response.Action == MainAction.Activate &&
+                        (o.Key.IndexOf("@0.8.", StringComparison.Ordinal) is >= 0 and var zone &&
+                         int.TryParse(o.Key[(zone + 5)..].Split(':')[0], out int sequence) &&
+                         SetForALaterPhase(SearchActions.KeyCardId(o.Key), sequence, next, host.Phase) ||
+                         o.Key.Contains("@hand", StringComparison.Ordinal) && host.Phase == (int)DuelPhase.Main1 &&
+                         InMainPhase2Only(SearchActions.KeyCardId(o.Key), next, host.Summary(0).LifePoints));
+                    var options = SearchActions.Idle(idle).Where(o => !KeptForLater(o)).ToList();
                     // Their crash is lined up (the monster that makes it is out): no field monster's effect first, Sirocco's own ATK boost
                     // would spoil the sum.
                     bool crashReady = enemy.LifePoints > cp.View.LifePoints[1] && enemy.Monsters.Any(own => own.FaceUp && own.AttackPosition &&
@@ -2375,8 +2417,11 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         options.Any(o => o.Key.StartsWith($"{(int)MainAction.Summon}:") && Canon(SearchActions.KeyCardId(o.Key)) == c) &&
                         (SearchHost.Cards.Get(c)?.Text ?? "").Contains("by discarding", StringComparison.OrdinalIgnoreCase) &&
                         (SearchHost.Cards.Get(c)?.Text ?? "").Contains("discard 1", StringComparison.OrdinalIgnoreCase) &&
-                        Checkpoints.Skip(next + 1).TakeWhile(later => later.Phase == cp.Phase)
-                            .Any(later => later.View.EnemyGrave.Count > cp.View.EnemyGrave.Count && later.View.EnemyHandCount == cp.View.EnemyHandCount);
+                        // (...or the real game says their Normal Summon is used and this is the only monster still missing: 2026-12-11, the
+                        // line Special Summoned Grepher and then had paid one card more than they did.)
+                        (cp.View.EnemyNormalSummonUsed && needs.SetMonsters <= 0 && needs.UpMonsters.Count == 1 && needs.UpMonsters.ContainsKey(c) ||
+                         Checkpoints.Skip(next + 1).TakeWhile(later => later.Phase == cp.Phase)
+                             .Any(later => later.View.EnemyGrave.Count > cp.View.EnemyGrave.Count && later.View.EnemyHandCount == cp.View.EnemyHandCount));
                     // (A Normal Summon never leaves a monster face-up in Defense Position: one needed there came another way
                     // (2026-12-10: Treeborn summoned from the deck by an effect; the line Normal Summoned it and lost the tribute summon).)
                     bool NormalSummonShows(int c) => needs.Defense.GetValueOrDefault(c) <= 0 || TurnsItselfToDefence(c);
@@ -2428,7 +2473,26 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                             cp.View.OwnMonsters.All(left => Canon(left.Code) != Canon(m.Code))).Take(2).ToList() is [{ } victim] &&
                         host.Summary(0).LifePoints - cp.View.LifePoints[0] ==
                         cp.View.EnemyMonsters.Where(m => FaceUp(m.Position) && (m.Position & 0x3) != 0).Sum(m => m.Attack) - (victim.Attack + 1) / 2;
-                    var found = (halves ? Pick(MainAction.Activate, c => (SearchHost.Cards.Get(c)?.Text ?? "").Contains("become half", StringComparison.OrdinalIgnoreCase)) : null)
+                    // A face-up monster in the wrong position: only the copy that needs it.
+                    byte[]? WrongPosition()
+                    {
+                        foreach (var card in idle.ReposableCards ?? Array.Empty<DynamicCard>())
+                        {
+                            if (!FaceUp(card.Position))
+                                continue;
+                            int c = Canon(card.ID);
+                            if (!((card.Position & 0x3) != 0 ? needs.Defense.GetValueOrDefault(c) > 0 : needs.Attack.GetValueOrDefault(c) > 0))
+                                continue;
+                            string at = $"{(int)MainAction.Repos}:{SearchActions.CardKey(card)}";
+                            if (options.FirstOrDefault(o => o.Key == at) is { } o)
+                                return SearchActions.Packet(o.Response);
+                        }
+                        return null;
+                    }
+                    // A position change a coming chain window's board needs comes before their card on that chain: none can be made with a
+                    // chain open (2026-12-11: Mystical Space Typhoon first, then Dark Grepher stayed in attack and our window never matched).
+                    var found = (cp is { State: BotState.SelectChain, ChainCard: > 0 } && cp.Phase == host.Phase ? WrongPosition() : null)
+                                ?? (halves ? Pick(MainAction.Activate, c => (SearchHost.Cards.Get(c)?.Text ?? "").Contains("become half", StringComparison.OrdinalIgnoreCase)) : null)
                                 // A needed face-up spell that answers a Normal Summon goes down before the summon it answers: our window shows both on
                                 // the chain (2026-12-10: Black Whirlwind, then Blizzard; the line summoned first).
                                 ?? Pick(MainAction.Activate, c => needs.UpSpells.GetValueOrDefault(c) > 0 && needs.UpMonsters.Count > 0 && (SearchHost.Type(c) & 0x2) != 0 &&
@@ -2567,22 +2631,6 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                             BanishFromGraveCost.IsMatch(text));
                         return o == null ? null : SearchActions.Packet(o.Response);
                     }
-                    // A face-up monster in the wrong position: only the copy that needs it.
-                    byte[]? WrongPosition()
-                    {
-                        foreach (var card in idle.ReposableCards ?? Array.Empty<DynamicCard>())
-                        {
-                            if (!FaceUp(card.Position))
-                                continue;
-                            int c = Canon(card.ID);
-                            if (!((card.Position & 0x3) != 0 ? needs.Defense.GetValueOrDefault(c) > 0 : needs.Attack.GetValueOrDefault(c) > 0))
-                                continue;
-                            string at = $"{(int)MainAction.Repos}:{SearchActions.CardKey(card)}";
-                            if (options.FirstOrDefault(o => o.Key == at) is { } o)
-                                return SearchActions.Packet(o.Response);
-                        }
-                        return null;
-                    }
                     // Nothing visible left to do, but a known card of theirs left the hand by the checkpoint: it was played on the way (a material
                     // gone again by then). Set first: a summoned one would have shown face-up at a window.
                     bool Played(int c) => needs.Placed.GetValueOrDefault(c) > 0 && c != SearchView.InertCard && c != SearchView.UnknownSetMonster;
@@ -2641,8 +2689,17 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                     if (same && (afterTheirChain || quietSearched) && cp.Phase == host.Phase &&
                         host.OpenChain.Count == 0 && options.FirstOrDefault(o => o.Key == "end") is { } passPriority)
                         return (SearchActions.Packet(passPriority.Response), null);
+                    // Their graveyard card on the real chain, nothing of theirs still to appear: its cost took cards out of the graveyard,
+                    // so the boards can't match until it is activated (2026-12-11: Indomitable returned two Gladiator Beasts).
+                    if (!same && cp.State == BotState.SelectChain && cp.Phase == host.Phase && cp.ChainCard > 0 && needs.UpMonsters.Count == 0 &&
+                        needs.UpSpells.Count == 0 && needs.Grave.Count == 0 && needs.SetMonsters <= 0 && needs.SetSpells <= 0 &&
+                        options.FirstOrDefault(o => o.Response.Action == MainAction.Activate && o.Key.Contains("@0.16.") &&
+                            Canon(SearchActions.KeyCardId(o.Key)) == Canon(cp.ChainCard)) is { } fromGraveyard)
+                        return (SearchActions.Packet(fromGraveyard.Response), null);
                     if ((same || onlyMilled) && cp.State == BotState.SelectChain && (IsBattle(cp.Phase) ? IsBattle(host.Phase) : cp.Phase == host.Phase) &&
-                        (options.FirstOrDefault(o => cp.ChainCard > 0 && FieldEffect(o) && Canon(SearchActions.KeyCardId(o.Key)) == Canon(cp.ChainCard))
+                        // (...or in their graveyard: 2026-12-11, Indomitable Gladiator Beast's recycle.)
+                        (options.FirstOrDefault(o => cp.ChainCard > 0 && (FieldEffect(o) || o.Response.Action == MainAction.Activate && o.Key.Contains("@0.16.")) &&
+                             Canon(SearchActions.KeyCardId(o.Key)) == Canon(cp.ChainCard))
                          ?? (cp.ChainTargets is { Count: > 0 }
                              ? options.FirstOrDefault(o => o.Key.StartsWith($"{(int)MainAction.Activate}:") && o.Key.Contains("@0.16.")) : null)
                          // (Not one whose cost takes a monster of theirs off a board that already matches: Swap Frog's bounce.)
@@ -2673,6 +2730,16 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         attacked[Canon(undoneBy.Code)] = 1;
                         return (SearchActions.Packet(again.Response), null);
                     }
+                    // A monster of ours the checkpoint has on their side, and an attacker of theirs it has in the graveyard that revives
+                    // a monster when destroyed by battle: that attack goes first (2026-12-11: Colossal Fighter into Goyo Guardian, then
+                    // revived it; the other attackers went in and died for nothing).
+                    if (SearchHost.Available && cp.View.EnemyMonsters.Any(m => m.Code > 0 && Canon(m.Code) is var taken &&
+                            host.Summary(0).Monsters.Any(o => Canon(o.Code) == taken) && !enemy.Monsters.Any(o => Canon(o.Code) == taken)) &&
+                        options.FirstOrDefault(o => o.Key.StartsWith("attack:") && Canon(SearchActions.KeyCardId(o.Key)) is var reviver &&
+                            needs.Grave.ContainsKey(reviver) && SearchHost.Cards.Get(reviver)?.Text is { } revives &&
+                            revives.Contains("destroyed by battle", StringComparison.OrdinalIgnoreCase) &&
+                            revives.Contains("Special Summon", StringComparison.OrdinalIgnoreCase)) is { } first)
+                        return (SearchActions.Packet(first.Response), null);
                     bool matched = Key(BotState.SelectChain, host) == Key(BotState.SelectChain, cp.View);
                     // (Not a header naming a face-down attacker: Book of Moon turned it face-down mid-attack, and Omega's header still names it.)
                     if ((matched || cp.State is BotState.SelectEffectYn or BotState.SelectCard && TheirSideAwaitsBattle(needs, enemy)) &&
@@ -2896,6 +2963,11 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                 case SelectChainData chain:
                 {
                     var cards = chain.SelectableCards ?? Array.Empty<DynamicCard>();
+                    // Mandatory triggers of theirs together, one of them the card the window has on the real chain: that is the last
+                    // link, so another goes on first (2026-12-11: Absolute Zero then Raiza; the line chained Raiza first).
+                    if (chain.Forced && cards.Length > 1 && cp.ChainCard > 0 && cards.Any(card => Canon(card.ID) == Canon(cp.ChainCard)) &&
+                        Array.FindIndex(cards, card => Canon(card.ID) != Canon(cp.ChainCard)) is >= 0 and var under)
+                        return (BitConverter.GetBytes(under), null);
                     // Only a monster's effect that returns one of their own monsters to the hand (Swap Frog's, offered as summon
                     // priority), and the checkpoint still has that monster out: not used (2026-12-10: summoned and returned over and over).
                     if (!chain.Forced && cards.Length > 0 && cards.All(card => card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&
@@ -2946,7 +3018,7 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                             host.Summary(0).GraveCodes.Any(g => Canon(g) == taken) && !enemy.Monsters.Any(own => Canon(own.Code) == taken) &&
                             !enemy.HandCodes.Concat(enemy.GraveCodes).Any(own => Canon(own) == taken)))
                         for (int i = 0; i < cards.Length; i++)
-                            if (cards[i].CurrentCoordinates.Location == (byte)CardLocation.MonsterZone &&
+                            if (cards[i].CurrentCoordinates.Location is (byte)CardLocation.MonsterZone or (byte)CardLocation.Grave &&
                                 SearchHost.Cards.Get(Canon(cards[i].ID))?.Text is { } steals && steals.Contains("by battle", StringComparison.OrdinalIgnoreCase) &&
                                 steals.Contains("Special Summon that", StringComparison.OrdinalIgnoreCase))
                                 return (BitConverter.GetBytes(i), null);
@@ -2967,7 +3039,17 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         while (at < Checkpoints.Count && !ReferenceEquals(Checkpoints[at], window))
                             at++;
                         return at > 0 && at < Checkpoints.Count && Checkpoints[at - 1] is { State: BotState.SelectChain, ChainCard: <= 0, Answer.Key: "pass" } before &&
-                            before.Phase == host.Phase && before.View.EnemyMonsters.Any(m => Canon(m.Code) == Canon(card.ID));
+                            before.Phase == host.Phase && before.View.EnemyMonsters.Any(m => Canon(m.Code) == Canon(card.ID)) &&
+                            !ArrivedSince(before.View, window.View);
+                    }
+                    // ...unless another monster of theirs arrived between the two windows, and is out in the line: then it is that
+                    // summon's priority (2026-12-11: Sirocco's effect as the second Armed Wing arrived, our Bottomless chained to it).
+                    bool ArrivedSince(SearchView before, SearchView window)
+                    {
+                        var had = Count(before.EnemyMonsters.Where(m => m.Code > 0 && FaceUp(m.Position)).Select(m => m.Code));
+                        var arrived = Count(window.EnemyMonsters.Where(m => m.Code > 0 && FaceUp(m.Position)).Select(m => m.Code))
+                            .Where(kv => kv.Value > had.GetValueOrDefault(kv.Key)).ToList();
+                        return arrived.Count > 0 && arrived.All(kv => lineUp.GetValueOrDefault(kv.Key) >= kv.Value);
                     }
                     var realUp = Count(cp.View.EnemyMonsters.Where(m => m.Code > 0 && FaceUp(m.Position)).Select(m => m.Code));
                     var realSeen = Count(cp.View.EnemyGrave.Concat(cp.View.EnemyBanished));
@@ -3015,12 +3097,18 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                             if (cards[i].CurrentCoordinates.Location != (byte)CardLocation.Hand &&
                                 SearchHost.Cards.Get(Canon(cards[i].ID))?.Text is { } discardText && DiscardCostText.IsMatch(discardText))
                                 return (BitConverter.GetBytes(i), null);
+                    // Our window before that one had nothing of theirs on its chain and we activated there: their card answered ours, so it
+                    // waits for our link (2026-12-11: Mystical Space Typhoon chained to our Trap Dustshoot in their Draw Phase was played
+                    // first, and the Dustshoot window never came).
+                    bool AnswersOurs(ReplayCheckpoint window) => host.OpenChain.Count == 0 &&
+                        Checkpoints.Skip(next).TakeWhile(c => !ReferenceEquals(c, window))
+                            .Any(c => c is { State: BotState.SelectChain, ChainCard: <= 0, Answer: not null } && !Declined(c));
                     // The card a coming chain window of this phase has on the real chain (ChainCard): its activation (2026-12-01: Retiari's
                     // banish trigger beside Bestiari's, summoned together by Secutor's tag-out; the line passed it).
                     for (int i = 0; i < cards.Length; i++)
                         if (!StillDown(cards[i]) && Checkpoints.Skip(next).TakeWhile(c => c.Phase == host.Phase || IsBattle(c.Phase) && IsBattle(host.Phase))
                                 .FirstOrDefault(c => c.ChainCard > 0 && Canon(c.ChainCard) == Canon(cards[i].ID)) is { } window &&
-                            !AnotherArrivesFirst(cards[i], window) && !UsedAfterOurPass(cards[i], window) && !ChainOverBy(window) &&
+                            !AnotherArrivesFirst(cards[i], window) && !UsedAfterOurPass(cards[i], window) && !AnswersOurs(window) && !ChainOverBy(window) &&
                             !BeforeItsAttack(cards[i], window))
                             return (BitConverter.GetBytes(i), null);
                     // Their trigger that changes only our side (Raiza's bounce): a face-up card of theirs on the
@@ -3074,7 +3162,11 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                         Checkpoints.Skip(next).Any(later => later.View.EnemyGrave.Select(Canon).GroupBy(code => code).Any(copies =>
                             (SearchHost.Type(copies.Key) & 0x1) != 0 && copies.Count() > enemy.HandCodes.Concat(enemy.Monsters.Select(m => m.Code))
                                 .Concat(enemy.GraveCodes).Concat(host.BanishedCodes(1)).Count(have => Canon(have) == copies.Key)));
+                    // (Not when a coming window of this phase has this card on the real chain: nothing is sent yet while it waits there
+                    // (2026-12-11: Armageddon Knight's effect declined, and our window on it never came).)
                     if (DeckToGrave(Canon(yn.EffectCard.ID)) && !sendsLater &&
+                        !Checkpoints.Skip(next).TakeWhile(c => c.Phase == host.Phase)
+                            .Any(c => c.ChainCard > 0 && Canon(c.ChainCard) == Canon(yn.EffectCard.ID)) &&
                         !needs.Grave.Keys.Any(code => !enemy.Monsters.Any(m => Canon(m.Code) == code) && !enemy.SpellCodes.Any(s => Canon(s.Code) == code)))
                         return (new byte[] { 0 }, null);
                     // A trigger that wipes the whole field (Black Rose Dragon), while the checkpoint still has cards of theirs that are out now:
@@ -3204,6 +3296,35 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
             var cards = pick.SelectableCards ?? Array.Empty<DynamicCard>();
             return Array.FindIndex(cards, card => card.CurrentCoordinates is { Controller: 0, Location: (byte)CardLocation.Grave } &&
                 targets.Any(t => Canon(t) == Canon(card.ID)));
+        }
+
+        /// <summary>Their set card that the real chain had on it only in a later phase, face-down at every window until then: not yet
+        /// (2026-12-11: Icarus Attack of their End Phase fired in the Main Phase, onto other targets).</summary>
+        private bool SetForALaterPhase(int code, int sequence, int next, int phase)
+        {
+            foreach (var window in Checkpoints.Skip(next))
+            {
+                if (window.ChainCard > 0 && Canon(window.ChainCard) == Canon(code))
+                    return window.Phase > phase && !(IsBattle(window.Phase) && IsBattle(phase));
+                if (!window.View.EnemySpells.Any(s => s.Sequence == sequence && !FaceUp(s.Position)))
+                    return false;
+            }
+            return false;
+        }
+
+        /// <summary>Their card the real chain first had on it in Main Phase 2, face-up in no window until then, while damage to us is
+        /// still to come by that window: played after the attacks.</summary>
+        private bool InMainPhase2Only(int code, int next, int ourLife)
+        {
+            int canon = Canon(code);
+            foreach (var window in Checkpoints.Skip(next))
+            {
+                if (window.ChainCard > 0 && Canon(window.ChainCard) == canon)
+                    return window.Phase == (int)DuelPhase.Main2 && window.View.LifePoints[0] < ourLife;
+                if (window.View.EnemySpells.Any(s => s.Code > 0 && FaceUp(s.Position) && Canon(s.Code) == canon))
+                    return false;
+            }
+            return false;
         }
 
         internal static byte[]? SelectChainFieldTargets(SelectCardData pick, IReadOnlyList<ChainFieldTarget> targets)
@@ -3494,6 +3615,10 @@ if (samePasses && SameChainLink(rootWindow, host) && IsRoot(prompt, host))
                     }
                     bool moved = at.Location switch
                     {
+                        // Their own hand card back to the deck (Plaguespreader's cost): one the checkpoint doesn't have them play
+                        // (2026-12-11: Miracle Dig went back, then never came).
+                        (byte)CardLocation.Hand when player == 1 && side == 1 && data is SelectCardData { SelectionHint: (int)DHint.TODECK } =>
+                            tPlaced[1].GetValueOrDefault(code) <= lPlaced[1].GetValueOrDefault(code),
                         (byte)CardLocation.Hand => side == 0 ? tOurHand.GetValueOrDefault(code) < lOurHand.GetValueOrDefault(code)
                                                              : tPlaced[1].GetValueOrDefault(code) > lPlaced[1].GetValueOrDefault(code),
                         // ...or turned face-down / face-up by the checkpoint (Book of Moon on their own monster, dodging our banish:

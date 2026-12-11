@@ -689,12 +689,17 @@ internal sealed partial class DuelHost
     private SideSummary ReadSummary(int player)
     {
         var monsters = ReadSearchMonsters(player, excludeForeign: false, out int foreign, out var dariusRevives);
-        int setSpells = 0, faceUpSpells = 0;
+        int setSpells = 0, faceUpSpells = 0, deadCalls = 0, zone = -1;
         var spells = new List<(int Code, bool FaceUp)>();
         foreach (var card in BoardList(player, Ocg.LocSZone))
         {
+            zone++;
             if (card == null)
                 continue;
+            // A face-up Call of the Haunted whose monster left some other way stays on the field doing nothing.
+            if ((card.Position & Ocg.PosFaceDown) == 0 && BotTest.Game.AI.Search.SearchHost.Is(card.Code, BotTest.Game.AI.CardId.CallOfTheHaunted) &&
+                QueryCard(player, Ocg.LocSZone, (uint)zone) is { } call && !call.Targets.Any(t => t.Location == Ocg.LocMZone))
+                deadCalls++;
             bool faceUp = (card.Position & Ocg.PosFaceDown) == 0;
             if (faceUp) faceUpSpells++; else setSpells++;
             spells.Add((card.Code, faceUp));
@@ -710,6 +715,7 @@ internal sealed partial class DuelHost
         return new SideSummary(_lp[player], monsters, setSpells, faceUpSpells, hand.Length, deck.Length, deck,
             grave.Length, Count(Ocg.LocExtra), spells, hand, grave, foreign)
         {
+            DeadCalls = deadCalls,
             DariusRevives = dariusRevives,
             ExtraCodes = player == 0 && grave.Contains(BlackwingVayuTheEmblemOfHonor) ? ExtraDeckCodes(player) : Array.Empty<int>(),
             // Their Normal Summon is spent only in their own turn after they used it; on the other turn, their next one comes first.
@@ -736,6 +742,8 @@ internal sealed record SideSummary(
     /// <summary>Monsters on this side the other player owns (taken), counted in Monsters unless left out.</summary>
     int Foreign = 0)
 {
+    /// <summary>Face-up Call of the Haunted with no monster left: in SpellCodes (it can still be targeted), but worth nothing.</summary>
+    public int DeadCalls { get; init; }
     // Indices in Monsters of cards still linked to the Darius that revived them.
     public IReadOnlySet<int>? DariusRevives { get; init; }
     public IReadOnlyList<int> ExtraCodes { get; init; } = Array.Empty<int>();

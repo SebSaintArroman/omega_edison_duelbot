@@ -19,6 +19,9 @@ namespace OmegaBotWrapper
         private readonly object _keptLock = new();
         private int _keptSerial = -1;
         private int _reused, _differed, _deadChecks, _deadDiffered;
+        // Graveyard / banished cards read afresh from the bot's view: at our Main / Battle Phase menus (where a kept copy could have
+        // answered) and at every other prompt. Last night's live games reused none and the log couldn't say why (2026-12-11).
+        private int _menuReads, _otherReads;
 
         private static readonly System.Reflection.FieldInfo[] CardFields = typeof(DynamicCard).GetFields();
         private static readonly JsonSerializerOptions FactJson = new() { IncludeFields = true };
@@ -90,21 +93,78 @@ namespace OmegaBotWrapper
         /// <summary>A graveyard or banished card was just read for this prompt: compared with the kept copy, then kept.</summary>
         private void CheckPileRead(bool theirs, int controller, int location, int sequence, in DynamicCard card)
         {
-            if (!LiveApi || !IsPile(location) || _fieldCache is not { } cached || cached.Generation != FieldGeneration ||
+            bool ownHand = !theirs && controller == 0 && location == (int)CardLocation.Hand;
+            if (!LiveApi || !(IsPile(location) || ownHand) || _fieldCache is not { } cached || cached.Generation != FieldGeneration ||
                 !cached.Info.IsCompletedSuccessfully)
                 return;
+            if (ownHand)
+            {
+                CheckHandRead(cached.Info.Result.OwnSide.Hand, sequence, card);
+                return;
+            }
+            if (!theirs)
+            {
+                bool menu = (BotState)CurrentStateHeader.CurrentStateCode is BotState.SelectIdleCmd or BotState.SelectBattleCmd;
+                Interlocked.Increment(ref menu ? ref _menuReads : ref _otherReads);
+            }
             // (Their view numbers the players the other way round; the pile list is the bot's, so keys are the bot's numbering.)
             Keep((theirs, controller, location, sequence), PileOf(cached.Info.Result, controller, location), card, deadTime: false);
+        }
+
+        private static Dictionary<string, string> FactsOf(in DynamicCard card)
+        {
+            var facts = new Dictionary<string, string>(CardFields.Length);
+            object boxed = card;
+            foreach (var field in CardFields)
+                facts[field.Name] = JsonSerializer.Serialize(field.GetValue(boxed), field.FieldType, FactJson);
+            return facts;
+        }
+
+        // Our hand is read again at every prompt, the largest request cost left. Before any read is ever reused, live evidence:
+        // each read made anyway is compared with the last one of that slot while the hand's list is the same. No request is added
+        // and nothing is answered from these copies (2026-12-11).
+        private readonly Dictionary<int, (int[] Hand, Dictionary<string, string> Facts)> _handSeen = new();
+        private int _handSerial = -1, _handSame, _handDiffered, _handNotes;
+
+        private void CheckHandRead(int[]? hand, int sequence, in DynamicCard card)
+        {
+            if (hand == null || sequence < 0 || sequence >= hand.Length || card.ID != hand[sequence])
+                return;
+            var facts = FactsOf(card);
+            string? note = null;
+            lock (_keptLock)
+            {
+                if (_handSerial != DuelSerial)
+                {
+                    _handSeen.Clear();
+                    _handSerial = DuelSerial;
+                    _handNotes = 0;
+                }
+                if (_handSeen.TryGetValue(sequence, out var last) && last.Hand.AsSpan().SequenceEqual(hand))
+                {
+                    var changed = facts.Where(f => last.Facts.GetValueOrDefault(f.Key) != f.Value)
+                        .Select(f => $"{f.Key} {last.Facts.GetValueOrDefault(f.Key)} -> {f.Value}").ToList();
+                    if (changed.Count == 0)
+                        _handSame++;
+                    else
+                    {
+                        _handDiffered++;
+                        if (_handNotes++ < 20)
+                            note = $"hand reuse check: DIFFERENT {Logging.CardNames.Get(card.ID)} (hand #{sequence}, " +
+                                   $"{(BotState)CurrentStateHeader.CurrentStateCode}): {string.Join("; ", changed)}";
+                    }
+                }
+                _handSeen[sequence] = ((int[])hand.Clone(), facts);
+            }
+            if (note != null)
+                LogNote(note);
         }
 
         private void Keep((bool Theirs, int Controller, int Location, int Sequence) key, int[]? pile, in DynamicCard card, bool deadTime)
         {
             if (pile == null || key.Sequence < 0 || key.Sequence >= pile.Length)
                 return;
-            var facts = new Dictionary<string, string>(CardFields.Length);
-            object boxed = card;
-            foreach (var field in CardFields)
-                facts[field.Name] = JsonSerializer.Serialize(field.GetValue(boxed), field.FieldType, FactJson);
+            var facts = FactsOf(card);
             string? note = null;
             lock (_keptLock)
             {
@@ -135,16 +195,26 @@ namespace OmegaBotWrapper
         /// <summary>After an answer: this prompt's reads answered from kept copies, and the re-checks since the last report.</summary>
         private void ReportPileCheck()
         {
-            string note;
+            string? note = null, hand = null;
             lock (_keptLock)
             {
-                if (_reused + _differed + _deadChecks == 0)
-                    return;
-                note = $"pile reuse: {_reused} read(s) answered from kept copies; {_differed} fresh read(s) differed from theirs; " +
-                       $"{_deadChecks} re-check(s) while waiting, {_deadDiffered} differed";
-                _reused = _differed = _deadChecks = _deadDiffered = 0;
+                if (_reused + _differed + _deadChecks + _menuReads + _otherReads > 0)
+                {
+                    note = $"pile reuse: {_reused} read(s) answered from kept copies; {_differed} fresh read(s) differed from theirs; " +
+                           $"{_deadChecks} re-check(s) while waiting, {_deadDiffered} differed; read afresh: {_menuReads} at a Main/Battle Phase " +
+                           $"menu, {_otherReads} at other prompts";
+                    _reused = _differed = _deadChecks = _deadDiffered = _menuReads = _otherReads = 0;
+                }
+                if (_handSame + _handDiffered > 0)
+                {
+                    hand = $"hand reuse check: {_handSame} read(s) as before, {_handDiffered} differed";
+                    _handSame = _handDiffered = 0;
+                }
             }
-            LogNote(note);
+            if (note != null)
+                LogNote(note);
+            if (hand != null)
+                LogNote(hand);
         }
 
         private Task _deadRead = Task.CompletedTask;

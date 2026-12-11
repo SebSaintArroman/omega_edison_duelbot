@@ -314,9 +314,12 @@ internal static class MidTurnSelfTest
         CheckActivationRulesEveryMenu(cards, scripts, Check);
         CheckGhostPicksRecordedTarget(cards, scripts, Check);
         CheckUnnamedDrawStandIns(Check);
+        CheckSameCardCopies(Check);
         CheckShieldWarriorRule(Check);
         CheckDrawTrapsForGorz(Check);
         CheckDarkArmedForcedOnlyWithATarget(Check);
+        ZoneNumberingSelfTest.Run(cards, scripts, Check);
+        RuleHoldsSelfTest.Run(cards, scripts, Check);
         return failures;
     }
 
@@ -354,6 +357,20 @@ internal static class MidTurnSelfTest
                 host.Respond(prompt, prompt.Fallbacks[0]);
         }
         check("a ghosted Sirocco leaves its recorded target (Bora) able to attack", false, "no battle prompt");
+    }
+
+    // Two Jinzos in our graveyard (2026-12-10): 10 s spent choosing between them.
+    private static void CheckSameCardCopies(Action<string, bool, string> check)
+    {
+        const int Jinzo = 77585513, Returner = 9418534, Stardust = 44508094;
+        bool Same(string a, string b) => DeckBotBrain.SameButTheCopy(a, b);
+        check("two copies of a card in a graveyard are one choice", Same($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@0.16.1"), "");
+        check("copies in different places are not", !Same($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@0.32.0") &&
+            !Same($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@1.16.0") && !Same($"card:{Jinzo}@0.4.0", $"card:{Jinzo}@0.4.1"), "");
+        check("different cards are not", !Same($"card:{Jinzo}@0.16.0", $"card:{Returner}@0.16.1"), "");
+        check("a copy the chain already targets is not the other one (a second Returner takes the other Jinzo)",
+            !DeckBotBrain.SameButTheCopy($"card:{Jinzo}@0.16.0", $"card:{Jinzo}@0.16.1", new HashSet<string> { $"{Jinzo}@0.16.0" }), "");
+        check("two Synchro monsters are not (one may not be properly summoned)", !Same($"card:{Stardust}@0.16.0", $"card:{Stardust}@0.16.1"), "");
     }
 
     // A drawn card Omega hasn't named yet (2026-12-10, Allure of Darkness' second draw): the line's own draw stands in for it, but

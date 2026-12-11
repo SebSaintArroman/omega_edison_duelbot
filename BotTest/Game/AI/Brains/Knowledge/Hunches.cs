@@ -49,7 +49,8 @@ namespace BotTest.Game.AI.Brains
             try
             {
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
-                var theirs = await OmegaApiClient.Current.GetPlayerFieldInfo(limit.Token);
+                // (The prompt's own read of their view, when it has one: the field reads ask for the same.)
+                var theirs = await bot.GetPlayerFieldForDecision().WaitAsync(limit.Token);
                 lock (OpponentDeck)
                     read = _hiddenCards.Read(theirs.OwnSide, seen, signature, _hunchRandom, HunchOverride ?? SetCardHunch, HunchOverride ?? HandCardHunch);
             }

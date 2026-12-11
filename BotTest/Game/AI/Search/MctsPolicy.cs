@@ -79,17 +79,19 @@ namespace BotTest.Game.AI.Search
             player == 1 && host.TheirSetCardsStayDown && card.CurrentCoordinates.Location == (byte)CardLocation.SpellZone &&
             (card.Position & 0xA) != 0 && (card.Type & 0x10004) != 0;
 
-        private static bool CanUseRemoval(DuelHost host, int player, DynamicCard card, bool futureFusion) =>
+        private static bool CanUseRemoval(DuelHost host, int player, DynamicCard card, bool futureFusion, int description = 0) =>
             !StaysDown(host, player, card) &&
-            DestructionTargets.CanActivate(host, player, card.ID, futureFusion) &&
+            DestructionTargets.CanActivate(host, player, card.ID, futureFusion, description) &&
             (player == 0 || CanActivateRemoval(host, player, card));
 
-        internal static List<int> ChainChoices(DuelHost? host, int player, DynamicCard[] offered, bool forced, bool futureFusion = false)
+        internal static List<int> ChainChoices(DuelHost? host, int player, DynamicCard[] offered, bool forced, bool futureFusion = false,
+            int[]? descriptions = null)
         {
             var indices = Enumerable.Range(0, offered.Length);
             if (host == null)
                 return indices.ToList();
-            var choices = indices.Where(i => CanUseRemoval(host, player, offered[i], futureFusion)).ToList();
+            var choices = indices.Where(i => CanUseRemoval(host, player, offered[i], futureFusion,
+                descriptions != null && i < descriptions.Length ? descriptions[i] : 0)).ToList();
             if (player == 1 && host.InDamageStep && host.BattlingCards(player) is { Own: { } battler, Opponent: var other })
             {
                 var boosts = choices.Where(i => IsHandBattleBoost(offered[i])).ToList();
@@ -238,8 +240,38 @@ namespace BotTest.Game.AI.Search
                 case SelectEffectYnData effect when SearchHost.Is(effect.EffectCard.ID, GorzTheEmissaryOfDarkness) &&
                     GorzThreatensLethal(host, host.BattlingCards(player).Opponent, opponentLp):
                     return (new byte[] { 1 }, "summon Gorz for a lethal counterattack");
+                // Holding back doesn't protect us from a face-down Ryko: they Flip Summon it themselves and take a card
+                // (user, 2026-12-11). Their idle moves are too many for the tree to find this reliably.
+                case SelectYesNoData when host.ResolvingChainEffect is { Player: 1 } resolving &&
+                    DeckBotBrain.FlipHitsACard(resolving.Code) && WeHaveACard():
+                    return (new byte[] { 1 }, "use the flip effect on our card");
             }
+            // Their Gladiator Beasts' Battle Phase effects (the tag-out, and what the tag-in brings) are always used
+            // (user, 2026-12-11: "I will 100% always tag out"). Left to chance they fired a quarter of the time. Not
+            // responses to a card: only with nothing on the chain.
+            if (host.Phase is >= (int)DuelPhase.BattleStart and <= (int)DuelPhase.Battle && host.PendingChainEffects.Count == 0)
+            {
+                if (prompt.Data is SelectChainData { SelectableCards: { } ready } &&
+                    Array.FindIndex(ready, TheirGladiatorOnField) is var tag and >= 0)
+                    return (BitConverter.GetBytes(tag), "use the Gladiator Beast's effect");
+                if (prompt.Data is SelectEffectYnData asked && TheirGladiatorOnField(asked.EffectCard))
+                    return (new byte[] { 1 }, "use the Gladiator Beast's effect");
+
+                static bool TheirGladiatorOnField(DynamicCard card) =>
+                    card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone && CardRules.IsGladiatorBeast(card.ID);
+            }
+            if (prompt.Data is IdleCmdData flips && WeHaveACard())
+                foreach (var card in flips.ReposableCards ?? Array.Empty<DynamicCard>())
+                    if (card.ID > 0 && (card.Position & 0xA) != 0 && card.ActionIndex is { Length: > (int)MainAction.Repos } at &&
+                        DeckBotBrain.FlipHitsACard(card.ID))
+                        return (SearchActions.Packet((int)MainAction.Repos, at[(int)MainAction.Repos]), "Flip Summon to hit our card");
             return null;
+
+            bool WeHaveACard()
+            {
+                var us = host.Summary(0);
+                return us.Monsters.Count > 0 || us.SetSpells + us.FaceUpSpells > 0;
+            }
         }
 
         private static bool GorzThreatensLethal(DuelHost host, DynamicCard? attacker, int lp) =>
@@ -370,7 +402,7 @@ namespace BotTest.Game.AI.Search
                 case SelectChainData chain:
                 {
                     var offered = chain.SelectableCards ?? Array.Empty<DynamicCard>();
-                    var choices = ChainChoices(host, prompt.Player, offered, chain.Forced, futureFusion);
+                    var choices = ChainChoices(host, prompt.Player, offered, chain.Forced, futureFusion, chain.Descriptions);
                     // A hand effect during an attack (Honest, Kalut): the reason they hold it, so nearly always.
                     if (host.AttackPending && !chain.Forced)
                     {
@@ -383,7 +415,8 @@ namespace BotTest.Game.AI.Search
                         return BitConverter.GetBytes(choices[rng.Next(choices.Count)]);
                     return BitConverter.GetBytes(chain.Forced ? 0 : -1);
                 }
-                case SelectEffectYnData effect when !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, futureFusion):
+                case SelectEffectYnData effect when !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, futureFusion,
+                    effect.Description):
                     return new byte[] { 0 };
                 case SelectEffectYnData:
                     return new byte[] { (byte)(rng.NextDouble() < 0.8 ? 1 : 0) };

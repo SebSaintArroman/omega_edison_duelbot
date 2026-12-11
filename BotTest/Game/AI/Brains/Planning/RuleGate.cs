@@ -22,6 +22,10 @@ namespace BotTest.Game.AI.Brains
         [Tunable("The rule gate's check at every prompt (ms): one short run of the search from the turn's start to the real prompt, to read which answers the rules allow there.", Group = TableGroups.Search)]
         public int RuleGateCheckMs { get; set; } = 1000;
 
+        // The check ends before RuleGateCheckMs once this many lines went through the prompt and all had the answer on offer. The fixed second
+        // was a fifth of the bot's live time (2026-12-10 games: 435 checks, 464 s, the answer on offer in every line of all 435).
+        private const int RuleGateLines = 100;
+
         /// <summary>Gate checks made, and answers it replaced (for the bench and the log).</summary>
         public static long RuleGateChecks, RuleGateReplaced, RuleGateUnchecked;
         private int _destructionSource;

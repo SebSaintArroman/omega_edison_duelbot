@@ -591,6 +591,9 @@ namespace BotTest.Game.AI.Brains
             return (await GraveyardTargetsAsync(text, graveIds)).Count > 0;
         }
 
+        private static readonly Regex NamedMonsters = R("\"([^\"]+)\" monster");
+        private static readonly Regex ExceptedNames = R("except (?:a |an |1 )?\"([^\"]+)\"");
+
         /// <summary>Graveyard monsters meeting a "... in/from your Graveyard" clause's Level/Type requirement.</summary>
         private static async Task<List<int>> GraveyardTargetsAsync(string text, IReadOnlyCollection<int> graveIds)
         {
@@ -611,9 +614,17 @@ namespace BotTest.Game.AI.Brains
                 }
             }
 
+            // Names the clause asks for or rules out ("1 \"Red-Eyes\" monster from your Graveyard, except \"Red-Eyes Wyvern\"").
+            var named = NamedMonsters.Matches(clause.Value).Select(m => m.Groups[1].Value).ToList();
+            var excepted = ExceptedNames.Matches(clause.Value).Select(m => m.Groups[1].Value).ToList();
+
             foreach (int id in graveIds)
             {
                 if (await CardDatabase.GetAsync(id) is not DBCardInfo grave || (grave.Type & (int)CardType.Monster) == 0)
+                    continue;
+                string name = grave.Name ?? "";
+                if (excepted.Any(x => name.Equals(x, StringComparison.OrdinalIgnoreCase)) ||
+                    named.Count > 0 && !named.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase)))
                     continue;
 
                 if (level.Success)

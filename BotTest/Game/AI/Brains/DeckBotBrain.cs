@@ -176,6 +176,7 @@ namespace BotTest.Game.AI.Brains
             var header = context.Header;
             _currentHeader = header;
             _prepareCount++; // a new read of the board: the risk tolerance is recomputed when asked
+            _chainTargetedPicks = ChainTargetedPicks(context.StateData);
             // Main-phase and battle prompts only happen on our own turn: remember that turn's parity.
             if (context.StateData is IdleCmdData or BattleCmdData)
                 _ownTurnParity = header.CurrentTurn % 2;

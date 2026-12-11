@@ -271,6 +271,10 @@ namespace BotTest.Game.AI.Brains
                     (DuelPhase)context.Header.CurrentPhase == DuelPhase.Main1 &&
                     (idle.CanBattlePhase || (idle.SummonableCards?.Length ?? 0) > 0 || (idle.SpecialSummonableCards?.Length ?? 0) > 0));
                 HoldHandTrapSets(context);
+                await HoldSetsBeforeBattleAsync(context);
+                await HoldSummonsBeforeRemovalAsync(context);
+                await HoldPlagueBeforeBigSummonAsync(context);
+                await HoldGottomsTributingItselfAsync(context);
                 await HoldTrapDustshootUnsetAsync(context);
                 await DeckHoldsAsync(context);
                 return await SearchIdleAsync(context, brainChoice, ct);
@@ -302,11 +306,11 @@ namespace BotTest.Game.AI.Brains
                 return brainChoice;
             // Options the deck rules out entirely (e.g. Blackwing's Blizzard without a revive target) are left out of what the search may pick.
             var choices = SearchActions.Idle(WithoutRuledOut(data)).Where(Allowed).ToList();
-            // In the set window (we set a card this Main Phase) only sets, position changes and the end of the
-            // turn; no more spell/trap sets once its set plan is played out.
+            // In the set window (we set a card this Main Phase) only sets, position changes, the Battle Phase and the end
+            // of the turn; no more spell/trap sets once its set plan is played out.
             bool inSetWindow = !IsSearchTwin && InSetWindow(context.Header), setPlanDone = inSetWindow && SetPlanDone(context.Header);
             if (inSetWindow)
-                choices = choices.Where(c => c.Response.Action is MainAction.SetMonster or MainAction.ToEndPhase ||
+                choices = choices.Where(c => c.Response.Action is MainAction.SetMonster or MainAction.ToEndPhase or MainAction.ToBattlePhase ||
                                              c.Response.Action == MainAction.Repos && !SearchActions.IsFlipSummon(data, c.Response) ||
                                              c.Response.Action == MainAction.SetSpell && !setPlanDone).ToList();
             var brainKey = choices.FirstOrDefault(c => c.Response.Action == brainChoice.Action && c.Response.Index == brainChoice.Index)?.Key;
@@ -320,7 +324,7 @@ namespace BotTest.Game.AI.Brains
                 ? SearchActions.SetWindowKey : brainKey;
             if (searchBrainKey == null && inSetWindow && keys.Contains("end"))
             {
-                context.Bot.LogNote("search: in the set window: the brain's move isn't a set, a position change or the end of the turn; ending the turn stands in for it");
+                context.Bot.LogNote("search: in the set window: the brain's move isn't a set, a position change, the Battle Phase or the end of the turn; ending the turn stands in for it");
                 searchBrainKey = "end";
             }
             // The brain's move is forbidden (a blocked or ruled-out one): every allowed move is still searched, with the Battle Phase or the end
@@ -761,6 +765,36 @@ namespace BotTest.Game.AI.Brains
                 FlagForReview(bot, "stale-boards.jsonl", $"search: STALE BOARD in {stale} sampled check(s) of the lines (first: {first})");
         }
 
+        // The cards the prompt now up offers that a link on the open chain already targets (SearchActions.CardKey).
+        private HashSet<string>? _chainTargetedPicks;
+
+        private static HashSet<string>? ChainTargetedPicks(object? data)
+        {
+            var offered = data switch
+            {
+                SelectCardData pick => pick.SelectableCards,
+                SelectUnselectCardData pick => pick.SelectableCards,
+                _ => null
+            };
+            return offered?.Where(card => card.ChainOnlyOwnTargets is { Length: > 0 }).Select(card => Search.SearchActions.CardKey(card)).ToHashSet();
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex PileCopy = new(@"(\d+)@([01])\.(16|32)\.\d+",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// Two answers that differ only in which copy of a card in a graveyard or banished pile they take. Copies of an Extra Deck,
+        /// Ritual or Special-Summon-only monster don't count: one may have been properly summoned and the other not. Nor does a copy
+        /// a link on the open chain already targets (<paramref name="targeted"/>): a second Jinzo - Returner takes the other Jinzo.
+        /// </summary>
+        internal static bool SameButTheCopy(string a, string b, IReadOnlySet<string>? targeted = null)
+        {
+            const int Restricted = (int)(CardType.Fusion | CardType.Synchro | CardType.Ritual | CardType.SpSummon);
+            string Bare(string key) => PileCopy.Replace(key, m =>
+                (Search.SearchHost.Type(int.Parse(m.Groups[1].Value)) & Restricted) != 0 || targeted?.Contains(m.Value) == true ? m.Value : $"{m.Groups[1].Value}@{m.Groups[2].Value}.{m.Groups[3].Value}");
+            return a != b && a.Contains('@') && Bare(a) == Bare(b);
+        }
+
         /// <summary> The search, then more of it until its best-scoring move has enough lines behind it. Before
         /// TaperAfterMs the best move also has to be significantly ahead (not Unsure); after it, the tapering line
         /// count alone decides, so even a true tie ends (by about TaperAfterMs + 10 s at 200 lines). Each extra run
@@ -823,7 +857,10 @@ namespace BotTest.Game.AI.Brains
                 // Moves within error of the best (the close-call margin: 2 x sqrt(se1^2 + se2^2)) need their lines
                 // too, and get a share of the focus until they have them. Two orders of the same play aren't a
                 // doubt.
-                var transposed = outcome.Transposed ?? Array.Empty<(string A, string B)>();
+                // Nor are two copies of one card in a graveyard or banished pile (2026-12-10: 10 s choosing between two Jinzos).
+                var transposed = (outcome.Transposed ?? Array.Empty<(string A, string B)>())
+                    .Concat(outcome.Root.Where(s => s.Key != top.Key && SameButTheCopy(s.Key, top.Key, _chainTargetedPicks)).Select(s => (A: top.Key, B: s.Key)))
+                    .ToList();
                 var challengers = outcome.Root.Where(s => legal.Contains(s.Key) && s.Key != top.Key &&
                         (top.Mean - s.Mean <= 2 * Math.Sqrt(top.StdErr * top.StdErr + s.StdErr * s.StdErr) ||
                          // Still scored on the average of all its follow-ups, while one of them already looks as
@@ -1021,11 +1058,16 @@ namespace BotTest.Game.AI.Brains
         /// ScreenLines, so an answer only some lines allow still shows up.</summary>
         private const int ForcedRootLines = 400;
 
+        /// <summary>Lines before a lone answer (only "pass", one yes/no) ends the run and is sent; the waiting search carries on from it
+        /// (user, 2026-12-10: forced passes answered straight away). A second legal answer shows by the second line (163 saved windows,
+        /// two seeds, 2026-12-10: never later).</summary>
+        private const int ForcedAnswerLines = 64;
+
         /// <summary>The settings that end a run early once its lines show the stopping loop's verdict is already fixed (a forced answer, or a root no line reaches).</summary>
         private SearchSettings WithForcedStops(SearchSettings settings, BotState rootState, int legalMoves) =>
             IsSearchTwin ? settings : settings with
             {
-                ForcedRootLines = ForcedRootLines, StopWhenNoRoot = true,
+                ForcedRootLines = ForcedRootLines, StopWhenNoRoot = true, ForcedAnswerLines = ForcedAnswerLines,
                 ForcedAnswers = legalMoves > 1 && rootState is BotState.SelectChain or BotState.SelectEffectYn or BotState.SelectYesNo,
             };
 
@@ -1631,6 +1673,12 @@ namespace BotTest.Game.AI.Brains
                 TheirWabokuThisTurn = TheirWabokuThisTurn,
                 NoAttackAfterWaboku = Rules.Probability(DeckRules.NoAttackAfterWaboku, StrategicState) > 0,
             };
+            if (attacker != null && IsBattlePhase((DuelPhase)_currentHeader.CurrentPhase) &&
+                !await CurrentField.IsBotUnderAttack(!ourAttack))
+            {
+                view.PastAttackDeclaration = true;
+                bot.LogNote("search: this window is past the attack's declaration (Omega's attack flag is down)");
+            }
             view.LifePoints[0] = own.LifePoints;
             view.LifePoints[1] = enemy.LifePoints;
 

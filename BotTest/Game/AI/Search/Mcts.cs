@@ -41,7 +41,14 @@ namespace BotTest.Game.AI.Search
         /// reaches the decision: the stopping loop gives up on a run like that anyway, and the brain answers).</summary>
         bool StopWhenNoRoot = false,
         /// <summary>With ForcedRootLines: end the run when the rules leave one answer (only "pass" in a chain window, one answer to a yes/no).</summary>
-        bool ForcedAnswers = false);
+        bool ForcedAnswers = false,
+        /// <summary>With ForcedAnswers: the lines after which a lone answer ends the run (0 = ForcedRootLines).</summary>
+        int ForcedAnswerLines = 0,
+        /// <summary>The rule gate's check: end the run once GateLines lines have been through the root (the tree's earlier ones count, with a
+        /// few new ones among them) and every one had this answer on offer after the rules (null = off). A line without it keeps the run
+        /// going to its budget, as before.</summary>
+        string? GateKey = null,
+        int GateLines = 0);
 
     /// <param name="Mean">The move's score in card units (MctsNode.LineValue).</param>
     /// <param name="Average">The plain average of every line through it, for the log.</param>
@@ -1128,7 +1135,13 @@ namespace BotTest.Game.AI.Search
                     iterations[t]++;
                     long finished = Interlocked.Increment(ref done);
                     // The rules leave the root one answer: the stopping loop decides on that as soon as the lines have shown it.
-                    if (_settings.ForcedRootLines > 0 && finished >= _settings.ForcedRootLines && (iterations[t] & 15) == 0 && RootForced())
+                    if (_settings.ForcedRootLines > 0 && finished >= ForcedCheckFrom && (iterations[t] & 7) == 0 && RootForced(finished))
+                    {
+                        stop.Cancel();
+                        break;
+                    }
+                    if (_settings.GateKey != null && finished >= Math.Min(GateNewLines, _settings.GateLines) && (iterations[t] & 7) == 0 &&
+                        AlwaysAllowed(_settings.GateKey))
                     {
                         stop.Cancel();
                         break;
@@ -1194,13 +1207,26 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Whether the lines so far left the root one answer: only "pass" in a chain window, one answer to a yes/no. The same test as
         /// the stopping loop's (SearchAtDecisions.ThinkUntilSureAsync), which only runs when a search run ends.</summary>
-        private bool RootForced()
+        private int ForcedCheckFrom => _settings is { ForcedAnswers: true, ForcedAnswerLines: > 0 }
+            ? Math.Min(_settings.ForcedAnswerLines, _settings.ForcedRootLines) : _settings.ForcedRootLines;
+
+        // A check on a node the tree already knows still plays this many lines, so a rule that turned against the answer shows.
+        private const int GateNewLines = 24;
+
+        private bool AlwaysAllowed(string key)
+        {
+            lock (_start.Lock)
+                return _start.RuleArrivals >= _settings.GateLines && _start.RuleAllowed?.GetValueOrDefault(key) == _start.RuleArrivals;
+        }
+
+        private bool RootForced(long finished)
         {
             lock (_start.Lock)
             {
                 string? only = null;
                 // No answer the real decision offers at the root (no line reaches it, or they meet another prompt first).
-                if (_settings.StopWhenNoRoot && !_start.Children.Keys.Any(key => IsMove(key) && (LiveRootKeys == null || LiveRootKeys.Contains(key))))
+                if (_settings.StopWhenNoRoot && finished >= _settings.ForcedRootLines &&
+                    !_start.Children.Keys.Any(key => IsMove(key) && (LiveRootKeys == null || LiveRootKeys.Contains(key))))
                     return true;
                 if (!_settings.ForcedAnswers)
                     return false;
@@ -2097,7 +2123,7 @@ namespace BotTest.Game.AI.Search
                         drawsAtRoot = host.OurCardsDrawn;
                         host.HideUnseenDeckReveals();
                         ourCardsAtRoot = OurCards();
-                        tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
+                        tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)), host.TheirCostReturns.Count);
                         (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                         CaptureLineStart(host);
                         long at = Stopwatch.GetTimestamp();
@@ -2193,7 +2219,7 @@ namespace BotTest.Game.AI.Search
                                 drawsAtRoot = host.OurCardsDrawn;
                                 host.HideUnseenDeckReveals();
                                 ourCardsAtRoot = OurCards();
-                                tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
+                                tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)), host.TheirCostReturns.Count);
                                 (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                                 CaptureLineStart(host);
                                 long reachedAt = Stopwatch.GetTimestamp();
@@ -2209,7 +2235,7 @@ namespace BotTest.Game.AI.Search
                             drawsAtRoot = host.OurCardsDrawn;
                             host.HideUnseenDeckReveals();
                             ourCardsAtRoot = OurCards();
-                            tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)));
+                            tally.AtRoot(host.Summary(0), host.SummonsAndBackrowClears.Count, BoardEvaluator.UnknownSetsIn(host.Summary(1)), host.TheirCostReturns.Count);
                             (setWindowChosen, setPlanChosen) = (StartInSetWindow, StartSetPlanDone);
                             CaptureLineStart(host);
                             CheckPosition(host);
@@ -2808,6 +2834,7 @@ namespace BotTest.Game.AI.Search
             double nextTurn = BoardEvaluator.NextTurnThreatWeight * (_evaluator.NextTurnThreats(endOurs, endTheirs) - start.NextTurn);
             if (host.Turn > SearchTurn)
                 penalty += tally.OnSkippedNormalSummon(turnEnd?.Theirs ?? endTheirs, note);
+            penalty += tally.OnTheirTagOuts(host.TheirCostReturns, note);
             // Compare both positions at the decision's reserve prices so changing state doesn't revalue untouched cards.
             var endCounts = _evaluator.CountAdvantage(endOurs, endTheirs, start.Pressuring);
             var startCounts = start.Advantage;
@@ -3380,6 +3407,9 @@ namespace BotTest.Game.AI.Search
 
         private bool IsRootPrompt(Prompt p, DuelHost h, string? key, Random rng)
         {
+            if (h.Attacking && !h.InDamageStep &&
+                FromTurnStart?.Checkpoints[^1] is { State: BotState.SelectChain, View.PastAttackDeclaration: true })
+                return false;
             // Omega's chain window after a chain resolved in our turn, the engine's Main Phase prompt in its place: the same board.
             // (Only when that prompt can activate every card the window offers: a trigger, Blizzard's or Black Whirlwind's, never is there.)
             if (key != null && p.State == BotState.SelectIdleCmd && _rootState == BotState.SelectChain && h.TurnPlayer == 0 && !h.Attacking &&
@@ -4060,7 +4090,7 @@ namespace BotTest.Game.AI.Search
                     if (!chain.Forced)
                         list.Add(new MoveOption("pass", "don't chain", BitConverter.GetBytes(-1)));
                     foreach (int i in MctsPolicy.ChainChoices(host, prompt.Player, cards, chain.Forced,
-                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion))
+                        prompt.Player == 0 && _evaluator.MstOwnFutureFusion, descs))
                     {
                         // A once-per-turn effect of ours already used this turn (the rebuilt card forgot): as at main decisions.
                         if (ourTurn && prompt.Player == 0 && !chain.Forced &&
@@ -4080,7 +4110,7 @@ namespace BotTest.Game.AI.Search
                 case SelectYesNoData { Description: 31 }:
                     return new List<Option> { new("yes", "yes", new byte[] { 1 }) };
                 case SelectEffectYnData effect:
-                    if (host != null && !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, false))
+                    if (host != null && !DestructionTargets.CanActivate(host, prompt.Player, effect.EffectCard.ID, false, effect.Description))
                         return new List<Option> { new("no", "decline the effect", new byte[] { 0 }, "no opposing destruction target") };
                     if (MoveRules.EffectAnswer(prompt, effect, host) is { } forcedAnswer)
                         return new List<Option> { ToOption(forcedAnswer) };
@@ -4125,7 +4155,9 @@ namespace BotTest.Game.AI.Search
         // Built in one go (this runs at every decision of every line); the text is what string.Join over the sorted parts gave.
         private static void AppendIds(System.Text.StringBuilder sb, IEnumerable<int> ids)
         {
-            var list = new List<int>(ids);
+            // (Sized for a graveyard when the source has no count: growing from empty showed in profiles.)
+            var list = new List<int>(ids.TryGetNonEnumeratedCount(out int count) ? count : 32);
+            list.AddRange(ids);
             for (int i = 0; i < list.Count; i++)
                 list[i] = Canon(list[i]);
             list.Sort();
@@ -4135,7 +4167,8 @@ namespace BotTest.Game.AI.Search
 
         private static void AppendSorted(System.Text.StringBuilder sb, IEnumerable<string> parts, char separator)
         {
-            var list = new List<string>(parts);
+            var list = new List<string>(parts.TryGetNonEnumeratedCount(out int count) ? count : 16);
+            list.AddRange(parts);
             list.Sort(StringComparer.Ordinal);
             for (int i = 0; i < list.Count; i++)
                 (i > 0 ? sb.Append(separator) : sb).Append(list[i]);

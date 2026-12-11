@@ -39,8 +39,18 @@ namespace BotTest.Game.AI.Brains
         /// <summary>Our spell/trap removal (MST, Dust Tornado, Heavy Storm) only in our Main Phase 1 before a
         /// summon or an attack, to clear the way for our monsters; not when doomed or at a face-up card of theirs
         /// that matters.</summary>
-        [BreakCost(HoldCosts.Standard)]
+        [BreakCost(HoldCosts.Strong)]
         public const string BackrowRemovalProtects = "deck.backrow-removal-protects";
+        /// <summary>Our spell/trap removal is used before other monster summons (MainPhase/Rules/RemovalBeforeSummon.cs).</summary>
+        [BreakCost(HoldCosts.Standard)]
+        public const string RemovalBeforeSummon = "deck.removal-before-summon";
+        /// <summary>Their spell/trap is set: our big monster comes out before Plaguespreader (MainPhase/Rules/BigSummonBeforePlague.cs).</summary>
+        // (Strong: after the big monster is out, the same Plaguespreader summon pays deck.hold-spend, which would cancel a standard cost.)
+        [BreakCost(HoldCosts.Strong)]
+        public const string BigSummonBeforePlague = "deck.big-summon-before-plague";
+        /// <summary>XX-Saber Gottoms doesn't tribute itself for a random discard (MainPhase/Rules/GottomsKeepsItself.cs).</summary>
+        [BreakCost(HoldCosts.Strong)]
+        public const string GottomsKeepsItself = "deck.gottoms-keeps-itself";
         [BrainPick]
         public const string ChargeOfTheLightBrigade = "deck.charge-of-the-light-brigade";
         [BreakCost(HoldCosts.Standard)]
@@ -238,7 +248,7 @@ namespace BotTest.Game.AI.Brains
         public const string SetRykoFirstTurn = "deck.set-ryko-first-turn";
         [BrainPick]
         public const string SetTraps = "deck.set-traps";
-        [BrainPick]
+        [BreakCost(HoldCosts.Standard)]
         public const string SetsAfterBattle = "deck.sets-after-battle";
         [BrainPick]
         public const string SkipEmptyBattlePhase = "deck.skip-empty-battle-phase";

@@ -178,7 +178,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             if (ours.Attack > theirPower)
                 return null; // it wins already
             // Our own card on the chain already removes their battling monster: no battle left to win.
-            foreach (var link in await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
+            foreach (var link in await CurrentField.GetCardsInSpellZone())
                 if (link.IsFaceup() && (link.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Any(t =>
                         t.Controller == 1 && t.Location == (byte)CardLocation.MonsterZone && t.Sequence == theirs.CurrentCoordinates.Sequence))
                 {

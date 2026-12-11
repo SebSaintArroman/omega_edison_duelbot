@@ -982,7 +982,8 @@ namespace BotTest.Game.AI.Brains
                 }
                 if (checkBudgetMs is int checkMs)
                 {
-                    var settings = new SearchSettings(BudgetMs: checkMs, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon);
+                    var settings = new SearchSettings(BudgetMs: checkMs, Threads: DefaultSearchThreads, Horizon: DefaultSearchHorizon,
+                        GateKey: brainKey, GateLines: RuleGateLines);
                     var check = new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), settings, evaluator, SearchBrains(bot), holds)
                     {
                         MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey,
@@ -992,6 +993,14 @@ namespace BotTest.Game.AI.Brains
                     outcome = await Task.Run(() => check.Run(checkSeed, ct), ct);
                     misses += check.ReplayMisses;
                     firstMiss ??= check.FirstReplayMiss;
+                    // A check that ended early gives up lines later decisions of this turn would have found in the tree: they're
+                    // played once the answer is on its way instead (unless this prompt's own search already waits to go on).
+                    if (outcome is { Root.Count: > 0 } && _waiting == null)
+                        OfferWaitingSearch($"{rootKey}@{start.Turn}", tree, root, searchSettings =>
+                            new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), searchSettings, evaluator, SearchBrains(bot), holds)
+                            {
+                                MayChoose = PlanMayChoose, Suggestions = PlanSuggestions, FromTurnStart = replay, RootKey = rootKey, LiveRootKeys = options,
+                            });
                 }
                 else
                     outcome = await ThinkUntilSureAsync(bot, RunOnce, brainKey, options.ToHashSet(), rootState);

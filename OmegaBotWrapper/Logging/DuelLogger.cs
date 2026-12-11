@@ -123,10 +123,23 @@ namespace OmegaBotWrapper.Logging
         /// Records one decision: the options offered, the response chosen (and the validated response
         /// actually sent if it differs), the brain notes collected since the last decision and the board.
         /// </summary>
+        // The recorded decision still to be written: the text (score tables above all) is built after the answer has gone to Omega.
+        private Action? _unwritten;
+
+        /// <summary>Writes the last recorded decision, if it is still waiting.</summary>
+        public void WritePending()
+        {
+            var write = _unwritten;
+            _unwritten = null;
+            write?.Invoke();
+        }
+
+        /// <summary>Reads what the entry needs from Omega now (the board as the decision was made); WritePending writes it.</summary>
         public async Task RecordDecisionAsync(BotState state, object? stateData, object? response, object? sentResponse = null)
         {
             if (!DuelLogOptions.Enabled)
                 return;
+            WritePending();
 
             try
             {
@@ -151,7 +164,19 @@ namespace OmegaBotWrapper.Logging
                     _pendingNoteTimes.Clear();
                 }
                 var now = DateTime.Now;
+                _unwritten = () => WriteDecision(header, state, stateData, response, sentResponse, board, changes, notes, noteTimes, now);
+            }
+            catch (Exception ex)
+            {
+                BotLogger.Warn(_bot.BotID, $"[DuelLog] Failed to record decision: {ex.Message}");
+            }
+        }
 
+        private void WriteDecision(BotStateHeader header, BotState state, object? stateData, object? response, object? sentResponse,
+            BoardSnapshot? board, List<string> changes, List<string> notes, List<DateTime> noteTimes, DateTime now)
+        {
+            try
+            {
                 _decisionCount++;
                 string options = SafeDescribe(() => DecisionDescriber.DescribeOptions(stateData));
                 string chosen = SafeDescribe(() => DecisionDescriber.DescribeResponse(stateData, response));
@@ -377,7 +402,11 @@ namespace OmegaBotWrapper.Logging
         }
 
         /// <summary>Writes the duel summary (if a duel is open) and closes the files.</summary>
-        public void Dispose() => EndDuel(null, "bot stopped");
+        public void Dispose()
+        {
+            WritePending();
+            EndDuel(null, "bot stopped");
+        }
 
         private void EndDuel(string? result, string reason)
         {

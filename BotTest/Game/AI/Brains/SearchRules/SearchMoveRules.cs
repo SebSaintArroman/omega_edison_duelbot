@@ -128,6 +128,18 @@ namespace BotTest.Game.AI.Brains
             return BoardAssessment.TurnsToWin(attackers, defenders, enemy.LifePoints) == 1;
         }
 
+        private static bool CrowToAsk(SideSummary? ours, IReadOnlyList<DynamicCard> offered)
+        {
+            for (int i = 0; i < offered.Count; i++)
+                if (SearchHost.Is(offered[i].ID, DDCrow))
+                    return true;
+            if (ours != null)
+                foreach (int code in ours.HandCodes)
+                    if (SearchHost.Is(code, DDCrow))
+                        return true;
+            return false;
+        }
+
         private static int[] TargetedEnemyGraveCards(DuelHost host, int viewer)
         {
             var field = host.FieldView(viewer);
@@ -225,8 +237,7 @@ namespace BotTest.Game.AI.Brains
                 _strategicState = rules._state == TagRules.BotStrategicState.Desperate ? rules._state : _threatAssessment?.State ?? rules._state;
                 _phase = rules.RealPhase(host);
                 _repositionable = idle.ReposableCards ?? Array.Empty<DynamicCard>();
-                _summons = checkRules ? (idle.SummonableCards ?? Array.Empty<DynamicCard>())
-                    .Concat(idle.SpecialSummonableCards ?? Array.Empty<DynamicCard>()).ToArray() : Array.Empty<DynamicCard>();
+                _summons = checkRules ? Both(idle.SummonableCards, idle.SpecialSummonableCards) : Array.Empty<DynamicCard>();
                 _ownMonsterIds = _own?.Monsters.Select(monster => monster.Code).ToArray();
                 _opponentLp = _theirs?.LifePoints ?? rules._view.LifePoints[1];
                 int ownLp = host?.LifePoints(0) ?? rules._view.LifePoints[0];
@@ -234,6 +245,11 @@ namespace BotTest.Game.AI.Brains
             }
 
             private CardRuleRegistry.Context? _situation;
+
+            // One list after the other, only read: no copy when one is empty (a card is a large struct).
+            private static DynamicCard[] Both(DynamicCard[]? first, DynamicCard[]? second) =>
+                first is not { Length: > 0 } ? second ?? Array.Empty<DynamicCard>() :
+                second is not { Length: > 0 } ? first : first.Concat(second).ToArray();
 
             // The card rules on the Main Phase menu: the shared situation, plus what only this menu knows.
             private bool MayActivateHere(int id, CardRuleRegistry.Context menu)
@@ -286,8 +302,9 @@ namespace BotTest.Game.AI.Brains
                 // These are mandatory search windows: reposition face-up monsters in MP1; set cards
                 // after battle in MP2, or in MP1 when no Battle Phase is available this turn.
                 // The set window: sets, face-up position changes (the end of the turn's positions) and the end of the turn.
+                // The Battle Phase stays open: a set made early is no reason to give up the attack (user, 2026-11-13 and 12-11).
                 if (!_rules.ClearingHandForAllure && _setWindowChosen &&
-                    action is not (MainAction.SetMonster or MainAction.SetSpell or MainAction.Repos or MainAction.ToEndPhase))
+                    action is not (MainAction.SetMonster or MainAction.SetSpell or MainAction.Repos or MainAction.ToEndPhase or MainAction.ToBattlePhase))
                     return false;
                 // The position window: once the line changed a face-up monster's position it has committed to what
                 // comes next: in Main Phase 1 the battle (more position changes, the Battle Phase or the end of the
@@ -468,7 +485,7 @@ namespace BotTest.Game.AI.Brains
                 action == MainAction.SetMonster && _rules._plannedSetCardId > 0 && SearchHost.Is(id, _rules._plannedSetCardId);
 
             /// <summary>
-            /// The allowed moves, finished: no Battle Phase once the line is in the set window, no more spell/trap sets once its
+            /// The allowed moves, finished: no Battle Phase with nothing in attack position, no more spell/trap sets once its
             /// set plan is played out, a must-activate tag limits play to eligible activations, and mandatory moves are marked with
             /// their rule.
             /// </summary>
@@ -476,7 +493,7 @@ namespace BotTest.Game.AI.Brains
             {
                 var host = _host;
                 var strategicState = _strategicState;
-                if (_setWindowChosen || _own != null &&
+                if (_own != null &&
                     !_own.Monsters.Any(monster => monster.FaceUp && monster.AttackPosition) &&
                     choices.Any(c => c.Response.Action is MainAction.SetSpell or MainAction.ToEndPhase))
                     choices.RemoveAll(c => c.Response.Action == MainAction.ToBattlePhase);
@@ -594,7 +611,10 @@ namespace BotTest.Game.AI.Brains
             // A D.D. Crow of ours already in this chain answers their graveyard target: the target still reads as
             // targeted until the chain resolves, but it isn't a reason for a second Crow.
             bool ourCrowInChain = host?.PendingChainEffects.Any(effect => effect.Player == 0 && SearchHost.Is(effect.Code, DDCrow)) == true;
-            var activeTargets = host != null && !ourCrowInChain ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>();
+            // (Only D.D. Crow's rules read these, and finding them rebuilds the field view: skipped without a Crow of ours to ask about,
+            // which was most of this method's time.)
+            var activeTargets = host != null && !ourCrowInChain && CrowToAsk(ourSide, offered)
+                ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>();
             bool inDamageStep = host?.InDamageStep == true;
             bool inAttackDeclaration = host is { Attacking: true, InDamageStep: false };
             var battlers = host != null ? host.BattlingCards(0) : default;
@@ -761,7 +781,7 @@ namespace BotTest.Game.AI.Brains
                 ownSide.LifePoints, enemySide.LifePoints, false,
                 ActiveChainPlayer: previous.Player, ActiveChainCardId: previous.CardId,
                 ActiveChainTargetIds: previous.TargetCardIds,
-                TargetedOpponentGraveCards: TargetedEnemyGraveCards(host, 0),
+                TargetedOpponentGraveCards: SearchHost.Is(currentId, DDCrow) ? TargetedEnemyGraveCards(host, 0) : Array.Empty<int>(),
                 OwnGrave: ownSide.GraveCodes, OpponentGrave: enemySide.GraveCodes,
                 OpponentMonsterIds: enemySide.Monsters.Select(monster => monster.Code).ToArray(),
                 OpponentHand: enemySide.HandCodes,

@@ -10,6 +10,12 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
+    <!--
+      The web SDK runs the server garbage collector; .NET 9 then also resizes its heaps as it goes (DATAS). Left on, the search lost
+      4-11% of its lines per second and the first search of a position was 7-22% slower (2026-12-11, three positions, DuelSim
+      search-bench, 6 threads). Off, the bot uses about 600 MB more memory (peak ~890 MB instead of ~270 MB).
+    -->
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
   </PropertyGroup>
 
   <ItemGroup>

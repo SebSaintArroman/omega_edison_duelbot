@@ -35,7 +35,7 @@ namespace BotTest.Game.AI.Brains
             if (bot == null || !SearchHost.Available)
                 return Array.Empty<int>();
             var fieldCards = (await GetBotMonsterCardsAsync())
-                .Concat(await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
+                .Concat(await CurrentField.GetCardsInSpellZone())
                 .Where(card => card.Owner == 0).Select(card => card.ID);
             var seen = (own.Hand ?? Array.Empty<int>()).Concat(own.Grave ?? Array.Empty<int>())
                 .Concat(own.Banish ?? Array.Empty<int>()).Concat(fieldCards);
@@ -144,8 +144,6 @@ namespace BotTest.Game.AI.Brains
         private async Task<bool> SharedIdleMoveAllowedAsync(DecisionContext<IdleCmdData> context, IdleCmdResponse move,
             IdleCmdData? allowed = null)
         {
-            if (!IsSearchTwin && move.Action == MainAction.ToBattlePhase && InSetWindow(context.Header))
-                return false;
             var state = context.StateData;
             if (move.Action == MainAction.Activate &&
                 (state.ActivableCards ?? Array.Empty<DynamicCard>()).Any(card =>
@@ -483,7 +481,7 @@ namespace BotTest.Game.AI.Brains
             var sent = _sentBattleBoosts is { } previous && previous.Battle == battleKey
                 ? previous : new BattleBoosts(battleKey, battler.Attack, 0);
             int trackedPending = Math.Clamp(sent.BaseAttack + sent.Total - battler.Attack, 0, sent.Total);
-            int pending = (await GetPlayerCardsInZoneAsync(CardLocation.SpellZone))
+            int pending = (await CurrentField.GetCardsInSpellZone())
                 .Where(card => card.IsFaceup() && (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Any(target =>
                     target.Controller == 0 && target.Location == (byte)CardLocation.MonsterZone &&
                     target.Sequence == battler.CurrentCoordinates.Sequence))

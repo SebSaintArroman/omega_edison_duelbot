@@ -148,7 +148,7 @@ namespace BotTest.Game.AI.Brains
             if (NoAttackAfterWaboku(context, offered) is { } afterWaboku)
                 return afterWaboku;
 
-            var targets = await AttackableTargetsAsync((await GetPlayerCardsInZoneAsync(CardLocation.MonsterZone))
+            var targets = await AttackableTargetsAsync((await CurrentField.GetEnemyMonsterCards())
                 .Where(card => !card.IsDisabled())
                 .ToList());
             await RefreshRewardOnDestroyAsync(targets);

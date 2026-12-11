@@ -27,11 +27,7 @@ namespace BotTest.Game.AI.Brains
             var enemyCards = enemySpells.Concat(await GetEnemyMonsterCardsAsync()).Where(card => card.IsFaceup()).ToList();
             var ourSpellZone = await CurrentField.GetCardsInSpellZone();
             var at = ours.CurrentCoordinates;
-            var theirSpellZones = enemySpells.Select(card => (int)card.CurrentCoordinates.Sequence).ToHashSet();
-            // A target marked theirs still counts as ours in a spell/trap zone where they have no card.
-            bool HitsOurs(CardCoordinate t) =>
-                t.Location == at.Location && t.Sequence == at.Sequence &&
-                (t.Controller == at.Controller || t.Location == (byte)CardLocation.SpellZone && !theirSpellZones.Contains(t.Sequence));
+            bool HitsOurs(CardCoordinate t) => t.Controller == at.Controller && t.Location == at.Location && t.Sequence == at.Sequence;
             if (enemyCards.Any(card => (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Concat(card.TargetCards ?? Array.Empty<CardCoordinate>()).Any(HitsOurs)))
                 return true;
             static IEnumerable<CardCoordinate> TargetedBy(DynamicCard card) =>
@@ -235,7 +231,7 @@ namespace BotTest.Game.AI.Brains
             var theirCards = (await GetEnemyMonsterCardsAsync()).Concat(await GetEnemySpellCardsAsync()).ToList();
             foreach (var card in theirCards)
                 foreach (var t in (card.CurrentChainTargets ?? Array.Empty<CardCoordinate>()).Concat(card.TargetCards ?? Array.Empty<CardCoordinate>()))
-                    if (t.Location == (byte)CardLocation.MonsterZone && ours.FirstOrDefault(m => m.CurrentCoordinates.Sequence == t.Sequence && t.Controller != 1 - m.CurrentCoordinates.Controller) is { ID: > 0 } hit &&
+                    if (t.Location == (byte)CardLocation.MonsterZone && ours.FirstOrDefault(m => m.CurrentCoordinates.Sequence == t.Sequence && t.Controller == m.CurrentCoordinates.Controller) is { ID: > 0 } hit &&
                         !result.Any(r => SameZone(r.Item1, hit)))
                         result.Add((hit, 1.0, $"{CardNames.Get(card.ID)} targets it"));
             if (result.Count > 0)

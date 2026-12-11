@@ -15,13 +15,13 @@ namespace BotTest.Game.Field
         /// <summary>
         /// Gets information about a specific card in the Player field (using cheating perspective).
         /// </summary>
-        /// <param name="controller">Card controller (0 = Player, 1 = Bot).</param>
+        /// <param name="controller">Card controller as that view counts (0 = Player, 1 = Bot). The card returned counts 0 = Bot.</param>
         /// <param name="location">Location of the card (e.g. MonsterZone, SpellZone).</param>
         /// <param name="sequence">Sequence of the card in the specified zone.</param>
         /// <returns>DynamicCard structure with the card data.</returns>
         public async Task<DynamicCard> GetPlayerFieldCard(int controller, int location, int sequence)
         {
-            return MaskHidden(await GetFieldCardAsync(FieldPerspective.Player, controller, (CardLocation)location, sequence), FieldPerspective.Player, controller, (CardLocation)location);
+            return ForBrain(await GetFieldCardAsync(FieldPerspective.Player, controller, (CardLocation)location, sequence), FieldPerspective.Player, controller, (CardLocation)location);
         }
 
         /// <summary>
@@ -108,7 +108,7 @@ namespace BotTest.Game.Field
         /// <returns>DynamicCard containing the card's information.</returns>
         public async Task<DynamicCard> GetPlayerFieldCardInfo(int controller, CardLocation location, int sequence)
         {
-            return MaskHidden(await GetFieldCardAsync(FieldPerspective.Player, controller, location, sequence), FieldPerspective.Player, controller, location);
+            return ForBrain(await GetFieldCardAsync(FieldPerspective.Player, controller, location, sequence), FieldPerspective.Player, controller, location);
         }
 
         public async Task<int> GetPlayerSpellsCount()
