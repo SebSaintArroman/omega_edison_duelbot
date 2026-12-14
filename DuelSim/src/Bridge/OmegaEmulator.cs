@@ -126,11 +126,11 @@ internal sealed class OmegaEmulator : HttpMessageHandler
             }
 
             case "bot-field-info":
-                return host == null ? Text(HttpStatusCode.NotFound, "No duel") : Json(host.FieldView(Arg(1)));
+                return host == null ? Text(HttpStatusCode.NotFound, "No duel") : Json(host.FieldView(Arg(1), asOmega: true));
 
             case "field-info":
                 // The human player's view on Omega; here, the opponent of the calling bot.
-                return host == null ? Text(HttpStatusCode.NotFound, "No duel") : Json(host.FieldView(1 - seat));
+                return host == null ? Text(HttpStatusCode.NotFound, "No duel") : Json(host.FieldView(1 - seat, asOmega: true));
 
             case "bot-field-card-info":
                 return CardInfo(host, Arg(1), Arg(2), Arg(3), Arg(4));

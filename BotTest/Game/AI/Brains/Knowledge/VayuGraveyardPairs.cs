@@ -13,36 +13,50 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        private readonly record struct CardBits(string Name, int Type, int Level, int Attack);
-
         internal Func<DuelSim.Engine.SideSummary, int>? SearchGraveSetup =>
             VayuPartnerIds.Length > 0 ? CountVayuPairs : null;
 
         /// <summary>Count live pairs with a compatible Synchro still in the Extra Deck.</summary>
+        // Run for each graveyard Vayu at every line's scoring: no lists or sorting (they were 2% of a Vayu line).
         private static int CountVayuPairs(DuelSim.Engine.SideSummary own)
         {
             if (!Search.SearchHost.Available)
                 return default;
-            static CardBits? Card(int code) => Search.SearchHost.Cards.Get(code) is { } r ? new CardBits(r.Name ?? "", r.Type, r.Level, r.Attack) : null;
-            int vayus = own.GraveCodes.Count(code => Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor));
+            var grave = own.GraveCodes;
+            var extra = own.ExtraCodes;
+            int vayus = 0;
+            foreach (int code in grave)
+                if (Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor))
+                    vayus++;
             if (vayus == 0)
                 return default;
-            var partners = own.GraveCodes.Where(code => !Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor))
-                .Select(Card).Where(c => c is { } p && p.Name.StartsWith("Blackwing ", StringComparison.Ordinal) &&
-                    (p.Type & 0x1) != 0 && (p.Type & 0x1000) == 0).Select(c => c!.Value).ToList();
-            var synchros = own.ExtraCodes.Select(Card).Where(c => c is { } s && s.Name.StartsWith("Blackwing ", StringComparison.Ordinal) && (s.Type & 0x2000) != 0)
-                .Select(c => c!.Value).ToList();
+            Span<int> partnerLevels = stackalloc int[64];
+            int partners = 0;
+            foreach (int code in grave)
+                if (partners < partnerLevels.Length && !Search.SearchHost.Is(code, BlackwingVayuTheEmblemOfHonor) &&
+                    Search.SearchHost.Cards.Get(code) is { } p && p.Name?.StartsWith("Blackwing ", StringComparison.Ordinal) == true &&
+                    (p.Type & 0x1) != 0 && (p.Type & 0x1000) == 0)
+                    partnerLevels[partners++] = p.Level;
+            Span<(int Level, int Attack)> synchros = stackalloc (int, int)[32];
+            int count = 0;
+            foreach (int code in extra)
+                if (count < synchros.Length && Search.SearchHost.Cards.Get(code) is { } s &&
+                    s.Name?.StartsWith("Blackwing ", StringComparison.Ordinal) == true && (s.Type & 0x2000) != 0)
+                    synchros[count++] = (s.Level, s.Attack);
             int pairs = 0;
             while (pairs < vayus)
             {
-                // The best synchro any remaining partner makes with this Vayu (Level 1 + the partner's Level).
-                var best = partners
-                    .SelectMany(partner => synchros.Where(s => s.Level == 1 + partner.Level).Select(s => (Partner: partner, Synchro: s)))
-                    .OrderByDescending(x => x.Synchro.Attack).FirstOrDefault();
-                if (best.Synchro.Name == null)
+                // The best synchro any remaining partner makes with this Vayu (Level 1 + the partner's Level). A used one is level -1.
+                int partner = -1, synchro = -1;
+                for (int i = 0; i < partners; i++)
+                    for (int j = 0; j < count; j++)
+                        if (partnerLevels[i] >= 0 && synchros[j].Level == 1 + partnerLevels[i] &&
+                            (synchro < 0 || synchros[j].Attack > synchros[synchro].Attack))
+                            (partner, synchro) = (i, j);
+                if (synchro < 0)
                     break;
-                partners.Remove(best.Partner);
-                synchros.Remove(best.Synchro);
+                partnerLevels[partner] = -1;
+                synchros[synchro].Level = -1;
                 pairs++;
             }
             return pairs;

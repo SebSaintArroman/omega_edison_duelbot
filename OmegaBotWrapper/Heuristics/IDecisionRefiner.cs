@@ -53,6 +53,9 @@ namespace OmegaBotWrapper.Heuristics
         /// <summary>Any answer we sent (the prompt's state, its data, the bytes): the search replays our turn from these.</summary>
         void ResponseSent(BotState state, object? data, byte[] response) { }
 
+        /// <summary>The answer has been posted and logged.</summary>
+        void AnswerWritten() { }
+
         /// <summary>A new turn seen (the first poll that shows it, before anything in it is answered): the brain's turn-start snapshot.</summary>
         Task TurnStartedAsync(DuelBotWrapper bot, BotStateHeader header) => Task.CompletedTask;
 

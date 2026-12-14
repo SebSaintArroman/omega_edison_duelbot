@@ -152,7 +152,10 @@ namespace BotTest.Game.AI.Brains
             _hunchScoredTurn = -1;
             _deckReadForTwins = null;
             _waiting = null;
-            _session?.SetTarget(null);
+            // (Not for the search's own copies of the brain: they come through here too, on the background search's threads, and cancelled it
+            // as it started.)
+            if (!IsSearchTwin)
+                _session?.SetTarget(null);
         }
 
         /// <summary>

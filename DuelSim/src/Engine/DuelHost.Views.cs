@@ -212,19 +212,21 @@ internal sealed partial class DuelHost
     }
 
     /// <summary>/field-info and /bot-field-info: both sides from the viewer's point of view.</summary>
-    public FieldInfo FieldView(int viewer)
+    /// <param name="asOmega">For the stand-in for Omega's own routes: the other player's empty zones listed as live Omega lists
+    /// them. The search's imagined boards don't ask for that.</param>
+    public FieldInfo FieldView(int viewer, bool asOmega = false)
     {
         lock (_core)
         {
             return new FieldInfo
             {
-                OwnSide = SideView(viewer, viewer),
-                EnemySide = SideView(viewer, 1 - viewer),
+                OwnSide = SideView(viewer, viewer, asOmega),
+                EnemySide = SideView(viewer, 1 - viewer, asOmega),
             };
         }
     }
 
-    private CardInfo SideView(int viewer, int side)
+    private CardInfo SideView(int viewer, int side, bool asOmega)
     {
         int[] Ids(uint location)
         {
@@ -237,8 +239,10 @@ internal sealed partial class DuelHost
         CardArray[] Zones(uint location) =>
             BoardList(side, location).Select(card =>
             {
+                // Live Omega lists an empty zone of the other player like a face-down card (id 0); only the card query's 404 tells
+                // them apart (2026-12-11 live request counts).
                 if (card == null)
-                    return new CardArray { Cards = Array.Empty<int>() };
+                    return new CardArray { Cards = asOmega && side != viewer ? new int[1] : Array.Empty<int>() };
                 var ids = new int[1 + card.Overlays.Length];
                 ids[0] = IsHidden(viewer, side, location, card, offered: false) ? 0 : card.Code;
                 card.Overlays.CopyTo(ids, 1);

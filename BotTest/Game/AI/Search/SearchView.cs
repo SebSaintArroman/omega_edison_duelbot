@@ -198,6 +198,12 @@ namespace BotTest.Game.AI.Search
 
         /// <summary>Cards our draw effects drew since the replay's start, in order (SearchPosition.ForcedDraws).</summary>
         public List<int> ForcedDraws { get; } = new();
+        /// <summary>Draws still unnamed at a pick that didn't offer them (Allure of Darkness' banish): how many, and the attributes they
+        /// therefore can't be. Each line draws other cards for them.</summary>
+        public (int Count, int NotAttribute) UnofferedDraws { get; set; }
+        /// <summary>Cards of ours summoned together from the deck, in the order the real game placed them (Gladiator Beast Gyzarus' tag
+        /// out). The engine takes them in the order it created the cards, which a dealt deck leaves to chance.</summary>
+        public List<int> DeckSummonOrder { get; } = new();
         /// <summary>Cards our mills took since the replay's start, in order (SearchPosition.ForcedMills).</summary>
         public List<int> ForcedMills { get; } = new();
         /// <summary>Cards their mills took since the replay's start (SearchPosition.EnemyForcedMills).</summary>
@@ -318,6 +324,8 @@ namespace BotTest.Game.AI.Search
             v.EnemyDeckRest.AddRange(EnemyDeckRest);
             v.KnownTop.AddRange(KnownTop);
             v.ForcedDraws.AddRange(ForcedDraws);
+            v.UnofferedDraws = UnofferedDraws;
+            v.DeckSummonOrder.AddRange(DeckSummonOrder);
             v.ForcedMills.AddRange(ForcedMills);
             v.EnemyForcedMills.AddRange(EnemyForcedMills);
             v.EnemyForcedDraws.AddRange(EnemyForcedDraws);
@@ -629,7 +637,31 @@ namespace BotTest.Game.AI.Search
                 deck.Add(InertCard);
             rng.Shuffle(CollectionsMarshal.AsSpan(rest));
             deck.AddRange(rest);
+            if (UnofferedDraws.Count > 0)
+            {
+                var spoken = new List<int>(ForcedDraws);
+                position.ForcedDraws.AddRange(rest.Where(id => Known(id) && !spoken.Remove(id) &&
+                    (SearchHost.Attribute(id) & UnofferedDraws.NotAttribute) == 0).Take(UnofferedDraws.Count));
+            }
             int draws = Math.Min(DrawsAtStart, deck.Count);
+            if (DeckSummonOrder.Count > 1)
+            {
+                // Cards are created bottom first below: the first summoned goes deepest of the places these cards hold.
+                var places = new List<int>();
+                foreach (int id in DeckSummonOrder)
+                    for (int i = knownTopCount; i < deck.Count; i++)
+                        if (deck[i] == id && !places.Contains(i))
+                        {
+                            places.Add(i);
+                            break;
+                        }
+                if (places.Count == DeckSummonOrder.Count)
+                {
+                    var deepest = places.OrderByDescending(i => i).ToList();
+                    for (int n = 0; n < deepest.Count; n++)
+                        deck[deepest[n]] = DeckSummonOrder[n];
+                }
+            }
             Pile(OwnHand.Concat(deck.Take(draws).Select((code, index) => index < knownTopCount ? code : InertCard)),
                 0, SearchPosition.LocHand, SearchPosition.PosFaceDown);
             Pile(OwnGrave, 0, SearchPosition.LocGrave, SearchPosition.PosFaceUp, OwnGraveImproper, ArrivedThisTurn);

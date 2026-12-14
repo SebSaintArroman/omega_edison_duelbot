@@ -31,6 +31,7 @@ namespace OmegaBotWrapper.Heuristics
                     _botWrapper.ResponseSent -= OnResponseSent;
                     _botWrapper.TurnStarted = null;
                     _botWrapper.PromptArrived = null;
+                    _botWrapper.AnswerWritten = null;
                 }
                 _botWrapper = value;
                 if (value != null)
@@ -41,6 +42,7 @@ namespace OmegaBotWrapper.Heuristics
                     {
                         value.TurnStarted = header => refiner.TurnStartedAsync(value, header);
                         value.PromptArrived = (header, state) => refiner.PromptArrivedAsync(value, header, state);
+                        value.AnswerWritten = refiner.AnswerWritten;
                     }
                 }
             }
