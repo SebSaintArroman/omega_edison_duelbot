@@ -7270,7 +7270,7 @@
     "Description": "While no follow-up of ours has LineValueVisits, a move is read through its best follow-up with UnexploredMinVisits, this many standard errors down (its luck), never below its plain average. User, 2026-11-19: decisions not penalised for the lines' bad play deep down. Since 2026-11-24 also taken off explored follow-ups before their best is taken (the best of many thin ones is the luckiest)."
   },
   {
-    "Key": "Mcts.OpponentExplorationShare",
+    "Key": "Search.OpponentExplorationShare",
     "Kind": "Static",
     "Type": "double",
     "Value": 0.3,
