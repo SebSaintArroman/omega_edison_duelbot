@@ -314,6 +314,8 @@ namespace BotTest.Game.AI.Brains
         {
             if (!IsSearchTwin)
             {
+                // Before the board is read: the background search would slow the reads.
+                HoldWaitingSearch(bot);
                 if (_trackedBot != bot || _gameField == null)
                     AttachToBot(bot);
                 (int Threats, int Answers)? coverage = null;
@@ -915,6 +917,7 @@ namespace BotTest.Game.AI.Brains
                 return null;
             }
             bool ours = start.Turn % 2 == _ownTurnParity;
+            var prompt = _checkpoints[^1];
             var checkpoints = _checkpoints.Select(c => c.ToReplay()).ToList();
             // Taken over mid-turn: the turn's start is unknown, so there's nothing to replay from it (and its tree is never kept).
             var replay = start.Rejoined ? null : TurnReplay.Prepare(start.View, ours, start.Turn, checkpoints, options);
@@ -1019,6 +1022,8 @@ namespace BotTest.Game.AI.Brains
             if (checkBudgetMs == null && outcome is { Root.Count: > 0 })
                 SaveDecision(bot, rootState, options, brainKey, evaluator, holds, replay.Start.Record, "from the turn's start", outcome);
             _lastTurnStartSearch = outcome is { Root.Count: > 0 } ? (start.Turn, dealt, root) : null;
+            if (checkBudgetMs == null)
+                _searchedHere = outcome is { Root.Count: > 0 } ? (prompt, rootState, options.ToHashSet(), outcome) : null;
             if (checkBudgetMs == null && outcome is { Root.Count: > 0 })
                 OfferWaitingSearch($"{rootKey}@{start.Turn}", tree, root, searchSettings =>
                     new Mcts(replay.Start, tree, root, rootState, brainKey, Array.Empty<int>(), searchSettings, evaluator, SearchBrains(bot), holds)
@@ -1030,6 +1035,16 @@ namespace BotTest.Game.AI.Brains
 
         // The last search from the turn's start: its turn, what the replay dealt, and its root node.
         private (int Turn, string Dealt, MctsNode Root)? _lastTurnStartSearch;
+
+        // The last full search from the turn's start and the prompt it searched: the rule gate reads it back when it checks that same prompt.
+        private (TurnCheckpoint Prompt, BotState State, HashSet<string> Options, SearchOutcome Outcome)? _searchedHere;
+
+        /// <summary>This prompt's own search, when it already answers the rule gate's check: the same recorded prompt and answers on offer,
+        /// enough lines, and <paramref name="key"/> on offer after the rules in every one of them (what ends the check's own run).</summary>
+        private SearchOutcome? SearchedHere(BotState state, List<string> options, string key) =>
+            _searchedHere is { } had && had.State == state && _checkpoints.Count > 0 && ReferenceEquals(_checkpoints[^1], had.Prompt) &&
+            had.Prompt.Answer == null && had.Options.SetEquals(options) && had.Outcome.RootRuleArrivals >= RuleGateLines &&
+            had.Outcome.RootRuleAllowed?.GetValueOrDefault(key) == had.Outcome.RootRuleArrivals ? had.Outcome : null;
 
         // ------------------------------------------------------------------ the line behind a chain answer, followed (their turn)
 

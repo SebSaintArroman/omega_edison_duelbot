@@ -35,9 +35,33 @@ namespace OmegaBotWrapper
         /// <summary>Requests this client has sent.</summary>
         public int RequestCount => Volatile.Read(ref _requests);
 
+        private static readonly string[] Kinds = { "hand", "field", "pile", "extra", "their", "view", "list", "other" };
+        // (A fixed size: a client is built by an earlier static field, before Kinds is set.)
+        private readonly int[] _byKind = new int[8];
+
+        private static int KindOf(string path)
+        {
+            if (path.StartsWith("/bot-field-card-info/", StringComparison.Ordinal))
+            {
+                var part = path.Split('/'); // /name/bot/controller/location/sequence
+                if (part.Length < 6)
+                    return 7;
+                return part[3] == "1" ? 4 : part[4] switch { "2" => 0, "4" or "8" => 1, "64" => 3, _ => 2 };
+            }
+            if (path.StartsWith("/field-card-info/", StringComparison.Ordinal))
+                return 5;
+            return path.StartsWith("/bot-field-info/", StringComparison.Ordinal) || path.StartsWith("/field-info", StringComparison.Ordinal) ? 6 : 7;
+        }
+
+        /// <summary>Requests since the last call, by kind (the decision timings): our hand, field, piles and Extra Deck, their cards,
+        /// the player's view of cards, the two field lists, the rest.</summary>
+        public string TakeRequestKinds() =>
+            string.Join(',', Kinds.Select((kind, i) => (kind, n: Interlocked.Exchange(ref _byKind[i], 0))).Where(k => k.n > 0).Select(k => $"{k.kind}:{k.n}"));
+
         private async Task<string> GetStringAsync(string path, CancellationToken ct, bool retryOnTimeout)
         {
             Interlocked.Increment(ref _requests);
+            Interlocked.Increment(ref _byKind[KindOf(path)]);
             string url = $"{_baseUrl}{path}";
             for (int attempt = 0; ; attempt++)
             {

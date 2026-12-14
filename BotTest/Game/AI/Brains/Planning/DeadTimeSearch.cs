@@ -16,7 +16,9 @@ namespace BotTest.Game.AI.Brains
     /// </summary>
     public abstract partial class DeckBotBrain
     {
-        // Between prompts, the lines behind the move just sent are searched on (InTurnSearch; DUELBOT_INTURN_SEARCH=0 turns it off).
+        // Between prompts, the lines behind the move just sent are searched on (InTurnSearch). On from 2026-12-14 (off with DUELBOT_INTURN_SEARCH=0); it was off because from
+        // v1.12.2 it cancelled itself as it started (AttachToBot), so it never ran live; switching it on gives later decisions lines they
+        // haven't had before, which is the user's call (2026-12-11).
         // DUELBOT_DEADTIME_PLAN=1 also plans our next turn during the opponent's.
         public static bool InTurnSearch { get; set; } = Environment.GetEnvironmentVariable("DUELBOT_INTURN_SEARCH") != "0";
 
@@ -67,7 +69,14 @@ namespace BotTest.Game.AI.Brains
                 bot.LogNote($"search: {lines} more line(s) played while waiting");
         }
 
-        /// <summary>The answer is sent: the lines behind it are searched on until the next prompt.</summary>
+        /// <summary>The answer has gone to Omega and is in the log: the background search may run (it would slow both otherwise).</summary>
+        public void AnswerWritten()
+        {
+            if (!IsSearchTwin)
+                Session?.Release();
+        }
+
+        /// <summary>The answer is going out: the lines behind it are what's searched on until the next prompt.</summary>
         private void StartWaitingSearch(ReplayStep? step)
         {
             if (IsSearchTwin)
@@ -87,7 +96,6 @@ namespace BotTest.Game.AI.Brains
                     _trackedBot?.LogNote($"search: {outcome.Iterations} more line(s) played while waiting (simulated, {SimulatedWaitMs} ms)");
                 }
             }
-            session?.Release();
         }
 
         /// <summary>

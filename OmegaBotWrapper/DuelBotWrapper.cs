@@ -48,6 +48,8 @@ namespace OmegaBotWrapper
         public Func<BotStateHeader, Task>? TurnStarted { get; set; }
         /// <summary>Called at every prompt, before it is answered (whatever then answers it). Null: nobody listening.</summary>
         public Func<BotStateHeader, BotState, Task>? PromptArrived { get; set; }
+        /// <summary>Called once an answer has been posted and logged.</summary>
+        public Action? AnswerWritten { get; set; }
         private int _lastTurnSeen;
         /// <summary> Counts the duels this bot has seen: goes up when the turn counter goes backwards (a rematch on
         /// the same bot). Per-duel memory keyed by turn number compares this too.
@@ -312,6 +314,7 @@ namespace OmegaBotWrapper
         private async Task<bool> Heartbeat(CancellationToken ct = default)
         {
             int requestsBefore = _api.RequestCount;
+            _api.TakeRequestKinds(); // this heartbeat's own from here
             long start = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             // New heartbeat, new decision: field data cached during the last one is stale now.
             lock (_fieldCacheLock)
@@ -348,8 +351,10 @@ namespace OmegaBotWrapper
                 try { await PromptArrived!(CurrentStateHeader, state); }
                 catch (Exception ex) { BotLogger.Error(BotID, "prompt record failed", ex); }
             }
+            CheckOneSkippedZone(state);
             long promptRecorded = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             int requestsRecorded = _api.RequestCount;
+            string recordKinds = _api.TakeRequestKinds();
             _promptReadTicks = 0;
             byte[]? payload;
             try { payload = await _dispatcher.DispatchAsync(state, ct); }
@@ -363,8 +368,6 @@ namespace OmegaBotWrapper
             }
             if (payload == null)
             {
-                if (state == BotState.None)
-                    PileDeadTimeStep(ct);
                 if (DuelLog != null && state is BotState.None or BotState.WaitingForDeck)
                     await DuelLog.OnIdleAsync();
                 return true;
@@ -377,17 +380,22 @@ namespace OmegaBotWrapper
                 accepted = await SendResponse(payload, ct);
                 sent = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             }
-            finally { DuelLog?.WritePending(); }
+            finally
+            {
+                DuelLog?.WritePending();
+                AnswerWritten?.Invoke();
+            }
             long written = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             KeepAnsweredBoard(state, _dispatcher.LastData, payload, accepted);
             ReportPileCheck();
+            ReportEmptyZones();
             if (MeasureDecisionTime)
             {
                 static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
                 long logTicks = _dispatcher.DecisionLogTicks;
                 // Into the duel's log (kept with it; the console keeps only the last two sessions).
                 LogNote(FormattableString.Invariant(
-                    $"decision-timing|prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|write_ms={Ms(written - sent):0.0}|total_ms={Ms(sent - start):0.0}|requests={_api.RequestCount - requestsBefore}|record_requests={requestsRecorded - requestsBefore}|accepted={accepted}"));
+                    $"decision-timing|prompt={state}|header_ms={Ms(headerRead - start):0.0}|turn_ms={Ms(turnRecorded - headerRead):0.0}|record_ms={Ms(promptRecorded - turnRecorded):0.0}|prompt_read_ms={Ms(_promptReadTicks):0.0}|decide_ms={Ms(dispatched - promptRecorded - _promptReadTicks - logTicks):0.0}|log_ms={Ms(logTicks):0.0}|answer_record_ms={Ms(answerRecorded - dispatched):0.0}|send_ms={Ms(sent - answerRecorded):0.0}|write_ms={Ms(written - sent):0.0}|total_ms={Ms(sent - start):0.0}|requests={_api.RequestCount - requestsBefore}|record_requests={requestsRecorded - requestsBefore}|record_kinds={recordKinds}|later_kinds={_api.TakeRequestKinds()}|accepted={accepted}"));
             }
             return accepted;
         }
@@ -448,7 +456,9 @@ namespace OmegaBotWrapper
             try
             {
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
-                var seen = (await _api.GetPlayerFieldInfo(limit.Token)).EnemySide.Hand ?? Array.Empty<int>();
+                // (Shared with the hunches, which read the same view for this prompt: one request.)
+                var first = HasHeldPrompt && OmegaApiClient.Current == _api ? GetPlayerFieldForDecision() : _api.GetPlayerFieldInfo(limit.Token);
+                var seen = (await first.WaitAsync(limit.Token)).EnemySide.Hand ?? Array.Empty<int>();
                 // The view can lag behind a draw (2026-12-08: 5 cards against our 6): read it again.
                 // It can also list the new card without its name yet (2026-12-09 #33: "doesn't name it either"): read again for that too.
                 bool Named(int[] view) => view.All(id => id > 0);
@@ -458,6 +468,8 @@ namespace OmegaBotWrapper
                 for (int again = 0; again < 3 && !Hidden(seen) && (seen.Length != hand.Length || (!Named(seen) && again < 2)); again++)
                 {
                     await Task.Delay(250, limit.Token);
+                    lock (_fieldCacheLock)
+                        _playerFieldCache = null; // that view lagged: nobody else is to use it
                     seen = (await _api.GetPlayerFieldInfo(limit.Token)).EnemySide.Hand ?? Array.Empty<int>();
                 }
                 // The view may order the hand differently (2026-12-09: same count, positions disagreed), so compare contents:
@@ -545,7 +557,7 @@ namespace OmegaBotWrapper
                     return cached;
                 var fetch = OwnExtraId(controller, location, sequence) is > 0 and var id && _ownExtraCards.TryGetValue(id, out var kept)
                     ? Task.FromResult(At(kept, sequence))
-                    : FetchCardAsync();
+                    : KnownEmptyZone(controller, location, sequence) ?? FetchCardAsync();
                 _cardCache[key] = fetch;
                 return fetch;
             }
@@ -577,10 +589,15 @@ namespace OmegaBotWrapper
                     CardDatabase.RegisterAlias(seen.ID, seen.Alias);
                     return FromTheirView(seen);
                 }
-                var keptCopy = await KeptPileCardAsync(controller, location, sequence);
-                var card = keptCopy ?? await _api.GetBotFieldCardInfo(BotID, controller, location, sequence);
-                if (keptCopy == null)
-                    CheckPileRead(theirs: false, controller, location, sequence, card);
+                int generation = FieldGeneration;
+                DynamicCard card;
+                try { card = await _api.GetBotFieldCardInfo(BotID, controller, location, sequence); }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                {
+                    SawEmptyZone(controller, location, sequence, generation);
+                    throw;
+                }
+                CheckPileRead(theirs: false, controller, location, sequence, card);
                 // Omega counts the targets on their card from their side (0 = them, 1 = us). Everything here, DuelSim included,
                 // counts from ours.
                 bool theirCard = controller == 1 && LiveApi;
@@ -591,6 +608,7 @@ namespace OmegaBotWrapper
                 if (liveField && card.ID > 0 && card.IsFaceup() &&
                     await PublicViewAsync(controller, location, sequence) is { } theirs)
                 {
+                    CheckViewRead(controller, location, sequence, card, theirs);
                     AddPublicFacts(ref card, theirs);
                     // Their own view often holds the chain targets ours leaves out (seen live 2026-12-10).
                     if (theirCard && theirs.ID == card.ID && card.CurrentChainTargets is not { Length: > 0 })
@@ -647,9 +665,42 @@ namespace OmegaBotWrapper
                 return _properCache.TryGetValue(key, out var cached) ? cached : _properCache[key] = Read();
             }
 
-            async Task<bool?> Read() =>
-                await PublicViewAsync(controller, location, sequence) is { } seen && seen.ID == id && seen.IsFaceup() && (seen.Reason != 0 || seen.Status != 0)
+            async Task<bool?> Read()
+            {
+                var key = (controller, location, sequence);
+                // A card in a graveyard or banished stays as properly summoned (or not) as it arrived: the answer is kept while
+                // both players' graveyards, banished cards and Extra Decks list as they did, instead of one request every prompt.
+                string? piles = IsPile(location) && HasHeldPrompt ? await PileListsAsync() : null;
+                if (piles != null)
+                    lock (_properKept)
+                        if (_properKeptPiles == piles && _properKept.TryGetValue(key, out var known) && known.Id == id)
+                            return known.Proper;
+                bool? proper = await PublicViewAsync(controller, location, sequence) is { } seen && seen.ID == id && seen.IsFaceup() &&
+                               (seen.Reason != 0 || seen.Status != 0)
                     ? (seen.Status & (int)Status.ProcComplete) != 0 : null;
+                if (piles != null && proper is { } answer)
+                    lock (_properKept)
+                    {
+                        if (_properKeptPiles != piles)
+                        {
+                            _properKept.Clear();
+                            _properKeptPiles = piles;
+                        }
+                        _properKept[key] = (id, answer);
+                    }
+                return proper;
+            }
+        }
+
+        private readonly Dictionary<(int, int, int), (int Id, bool Proper)> _properKept = new();
+        private string? _properKeptPiles;
+
+        private async Task<string> PileListsAsync()
+        {
+            var field = await GetBotFieldInfo();
+            static string Ids(int[]? ids) => ids == null ? "" : string.Join(',', ids);
+            var (own, theirs) = (field.OwnSide, field.EnemySide);
+            return $"{DuelSerial}|{Ids(own.Grave)}|{Ids(own.Banish)}|{Ids(own.Extra)}|{Ids(theirs.Grave)}|{Ids(theirs.Banish)}|{Ids(theirs.Extra)}";
         }
 
         // Their card there as the bot's own board list names it (0: empty or hidden): their view is only used for that card.

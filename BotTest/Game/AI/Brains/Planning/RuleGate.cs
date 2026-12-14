@@ -25,6 +25,7 @@ namespace BotTest.Game.AI.Brains
         // The check ends before RuleGateCheckMs once this many lines went through the prompt and all had the answer on offer. The fixed second
         // was a fifth of the bot's live time (2026-12-10 games: 435 checks, 464 s, the answer on offer in every line of all 435).
         private const int RuleGateLines = 100;
+        private static readonly bool GateReuseVerify = Environment.GetEnvironmentVariable("DUELBOT_GATE_CHECK") == "1";
 
         /// <summary>Gate checks made, and answers it replaced (for the bench and the log).</summary>
         public static long RuleGateChecks, RuleGateReplaced, RuleGateUnchecked;
@@ -94,6 +95,11 @@ namespace BotTest.Game.AI.Brains
             bool main = state is BotState.SelectIdleCmd or BotState.SelectBattleCmd;
             async Task<SearchOutcome?> Check(string prior, bool full)
             {
+                // This prompt was searched already and every one of its lines offered the answer: no second run to learn it.
+                // DUELBOT_GATE_CHECK=1 runs it anyway and logs whether it would have rejected what the search let through.
+                var searched = full ? null : SearchedHere(state, options, prior);
+                if (searched != null && !GateReuseVerify)
+                    return searched;
                 SearchOutcome? found = null;
                 try { found = await TurnStartSearchAsync(bot, state, options, prior, ct, full ? null : RuleGateCheckMs); }
                 catch (Exception ex) { bot.LogNote($"search: rule gate: the check from the turn's start failed ({ex.Message})"); }
@@ -122,6 +128,8 @@ namespace BotTest.Game.AI.Brains
                 finally { _extraBudgetMs = null; }
             }
             var check = await Check(key, full: false);
+            if (GateReuseVerify && SearchedHere(state, options, key) != null)
+                bot.LogNote($"gate reuse check: {(check is { RootRuleArrivals: > 0 } && check.RuleAllows(key) ? "same" : "DIFFERENT")} for {Label(answers, key)}");
             if (check == null || check.RootRuleArrivals == 0)
             {
                 Interlocked.Increment(ref RuleGateUnchecked);
