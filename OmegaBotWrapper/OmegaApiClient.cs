@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Newtonsoft.Json;
 using OmegaBotWrapper.Struct;
 using OmegaBotWrapper.States;
@@ -58,6 +59,24 @@ namespace OmegaBotWrapper
         public string TakeRequestKinds() =>
             string.Join(',', Kinds.Select((kind, i) => (kind, n: Interlocked.Exchange(ref _byKind[i], 0))).Where(k => k.n > 0).Select(k => $"{k.kind}:{k.n}"));
 
+        // Evidence only (2026-12-14): how long a request takes with 1, 2, 3, 4+ others in flight, to see whether Omega answers
+        // overlapping requests faster than the same number one after another. Nothing depends on it.
+        private int _inFlight;
+        private readonly long[] _flightTicks = new long[4], _flightCount = new long[4];
+
+        /// <summary>Request time by requests in flight when each was sent, since the last call ("1 in flight: n=12 avg 31 ms; ...").</summary>
+        public string TakeLatencyByInFlight()
+        {
+            var parts = new List<string>();
+            for (int i = 0; i < 4; i++)
+            {
+                long n = Interlocked.Exchange(ref _flightCount[i], 0), ticks = Interlocked.Exchange(ref _flightTicks[i], 0);
+                if (n > 0)
+                    parts.Add($"{(i < 3 ? (i + 1).ToString() : "4+")} in flight: n={n} avg {Stopwatch.GetElapsedTime(0, ticks).TotalMilliseconds / n:0.0} ms");
+            }
+            return string.Join("; ", parts);
+        }
+
         private async Task<string> GetStringAsync(string path, CancellationToken ct, bool retryOnTimeout)
         {
             Interlocked.Increment(ref _requests);
@@ -65,9 +84,15 @@ namespace OmegaBotWrapper
             string url = $"{_baseUrl}{path}";
             for (int attempt = 0; ; attempt++)
             {
+                int flying = Interlocked.Increment(ref _inFlight);
+                long began = Stopwatch.GetTimestamp();
                 try
                 {
-                    return await _http.GetStringAsync(url, ct);
+                    string body = await _http.GetStringAsync(url, ct);
+                    int bucket = Math.Min(flying, 4) - 1;
+                    Interlocked.Add(ref _flightTicks[bucket], Stopwatch.GetTimestamp() - began);
+                    Interlocked.Increment(ref _flightCount[bucket]);
+                    return body;
                 }
                 catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && ex.InnerException is TimeoutException)
                 {
@@ -77,6 +102,7 @@ namespace OmegaBotWrapper
                     string endpoint = path.Split('/', 3)[1];
                     throw new TimeoutException($"YGO Omega did not respond to /{endpoint} within {_http.Timeout.TotalSeconds:g} seconds.", ex);
                 }
+                finally { Interlocked.Decrement(ref _inFlight); }
             }
         }
 

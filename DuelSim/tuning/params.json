@@ -2000,6 +2000,16 @@
     "Description": "Next turn: what our threats left past their answers count for (card units per card unit of threat). User, 2026-12-04: bait their answers with spare cards before the best ones come down."
   },
   {
+    "Key": "BoardEvaluator.NoFodderEffectShare",
+    "Kind": "Static",
+    "Type": "double",
+    "Value": 0.1,
+    "Min": 0.0,
+    "Max": 1.0,
+    "Step": 0.01,
+    "Description": "A face-up monster whose effect costs a Tribute (Substitoad) keeps this share of its field-effect worth once nothing cheap of ours is left to pay it: the effect is spent by the end of the turn, so tributing it for the last frog costs little. With a cheap monster on our side (worth at most ExpendableTributeCost) it keeps all of it, so the cheap ones go first. User, 2026-12-14."
+  },
+  {
     "Key": "BoardEvaluator.NoListNormalAttack",
     "Kind": "Static",
     "Type": "int",
@@ -2098,6 +2108,16 @@
     "Max": 1.0,
     "Step": 0.05,
     "Description": "A set card that protects (CardValue.Protects) gains this times what our most-at-risk monster needs (ProtectionNeed). Card units; adjust slowly."
+  },
+  {
+    "Key": "BoardEvaluator.RedDragonDrawbackPenalty",
+    "Kind": "Static",
+    "Type": "double",
+    "Value": -4.2,
+    "Min": -8.4,
+    "Max": 0.0,
+    "Step": 0.42,
+    "Description": "Card units added for our face-up Red Dragon Archfiend (effects not negated) unless they have 2 or more Defense Position monsters for it to destroy. User, 2026-12-11: its effect is so bad that it counts as almost nothing net of it."
   },
   {
     "Key": "BoardEvaluator.RelativeValueMax",
@@ -2438,6 +2458,16 @@
     "Max": 2.0,
     "Step": 0.1,
     "Description": "What a wipe trap (Mirror Force, Torrential Tribute) still threatens if it isn't used now, on top of the card itself (card units), in the exposures' trap cost. User, 2026-11-24: 1.0 to start."
+  },
+  {
+    "Key": "CardRules.ColossalFighterBonus",
+    "Kind": "Static",
+    "Type": "double",
+    "Value": 2.0,
+    "Min": 0.0,
+    "Max": 4.0,
+    "Step": 0.2,
+    "Description": "General effect-score correction for Colossal Fighter. User, 2026-12-11: its comeback is brilliant, bump it up."
   },
   {
     "Key": "CardRules.GorzHandBonus",
@@ -4463,10 +4493,20 @@
     "Key": "DeckBotBrain.deck.backrow-removal-protects.BreakCost",
     "Kind": "RuleWeight",
     "Type": "double",
-    "Value": 1.5,
+    "Value": 3.0,
     "Min": 0.0,
-    "Max": 3.0,
-    "Step": 0.15,
+    "Max": 6.0,
+    "Step": 0.3,
+    "Description": ""
+  },
+  {
+    "Key": "DeckBotBrain.deck.big-summon-before-plague.BreakCost",
+    "Kind": "RuleWeight",
+    "Type": "double",
+    "Value": 3.0,
+    "Min": 0.0,
+    "Max": 6.0,
+    "Step": 0.3,
     "Description": ""
   },
   {
@@ -4517,6 +4557,16 @@
     "Min": 0.0,
     "Max": 3.0,
     "Step": 0.15,
+    "Description": ""
+  },
+  {
+    "Key": "DeckBotBrain.deck.gottoms-keeps-itself.BreakCost",
+    "Kind": "RuleWeight",
+    "Type": "double",
+    "Value": 3.0,
+    "Min": 0.0,
+    "Max": 6.0,
+    "Step": 0.3,
     "Description": ""
   },
   {
@@ -4800,6 +4850,16 @@
     "Description": ""
   },
   {
+    "Key": "DeckBotBrain.deck.removal-before-summon.BreakCost",
+    "Kind": "RuleWeight",
+    "Type": "double",
+    "Value": 1.5,
+    "Min": 0.0,
+    "Max": 3.0,
+    "Step": 0.15,
+    "Description": ""
+  },
+  {
     "Key": "DeckBotBrain.deck.ryko-holds-big-summon.BreakCost",
     "Kind": "RuleWeight",
     "Type": "double",
@@ -4817,6 +4877,16 @@
     "Min": 0.0,
     "Max": 6.0,
     "Step": 0.3,
+    "Description": ""
+  },
+  {
+    "Key": "DeckBotBrain.deck.sets-after-battle.BreakCost",
+    "Kind": "RuleWeight",
+    "Type": "double",
+    "Value": 1.5,
+    "Min": 0.0,
+    "Max": 3.0,
+    "Step": 0.15,
     "Description": ""
   },
   {
@@ -6748,6 +6818,16 @@
     "Max": 6.0,
     "Step": 0.3,
     "Description": "Swap Frog special summoned from the hand and tributed for neither a Monarch nor Substitoad: this cost each (card units). User, 2026-12-09 (comment 51: heavily)."
+  },
+  {
+    "Key": "LineRules.TheirTagOutCost",
+    "Kind": "Static",
+    "Type": "double",
+    "Value": 0.75,
+    "Min": 0.0,
+    "Max": 1.5,
+    "Step": 0.075,
+    "Description": "Cost (card units) for each Gladiator Beast of theirs that a line lets tag out."
   },
   {
     "Key": "MachinaBotBrain.BetterThanKillerMargin",

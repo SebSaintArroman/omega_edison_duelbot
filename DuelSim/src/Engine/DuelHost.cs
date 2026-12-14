@@ -114,6 +114,17 @@ internal sealed partial class DuelHost : IDisposable
     /// Phase, an open priority pass). A trap fired here could have waited.</summary>
     public bool Attacking { get { lock (_core) return _attack != null; } }
 
+    /// <summary>Whether the face-up card in this zone has its effects negated, as the engine has it (STATUS_DISABLED).</summary>
+    internal bool EffectsNegated(int controller, int location, int sequence)
+    {
+        lock (_core)
+        {
+            var list = QueryList(controller, (uint)location, Ocg.QueryPosition | Ocg.QueryStatus);
+            return sequence >= 0 && sequence < list.Count && list[sequence] is { } card &&
+                   (card.Position & Ocg.PosFaceUp) != 0 && (card.Status & Ocg.StatusDisabled) != 0;
+        }
+    }
+
     internal bool IsOpponentAttacking(int viewer)
     {
         lock (_core)

@@ -28,6 +28,14 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         public override async Task<IList<byte>?> OnSelectCardAsync(DecisionContext<SelectCardData> context, CancellationToken ct = default)
         {
+            _holds.ClearCardPrompts();
+            _inCardPrompt = true;
+            try { return await SelectCardCoreAsync(context, ct); }
+            finally { _inCardPrompt = false; }
+        }
+
+        private async Task<IList<byte>?> SelectCardCoreAsync(DecisionContext<SelectCardData> context, CancellationToken ct)
+        {
             await PrepareContextAsync(context, ct);
             ConsoleUtils.PrintColored($"[DECK BOT BRAIN] [OnSelectCard] => {(DHint)context.StateData.SelectionHint}");
 

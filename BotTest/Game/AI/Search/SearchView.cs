@@ -540,7 +540,7 @@ namespace BotTest.Game.AI.Search
                 (p.Attack, p.Defense) = (card.Attack, card.Defense);
                 p.Battled = card.Battled && controller == 1;
                 p.DestroyAtOwnersEnd = card.DestroyAtOwnersEnd && controller == 0;
-                p.Negated = card.Negated && location == SearchPosition.LocMZone;
+                p.Negated = card.Negated && location is SearchPosition.LocMZone or SearchPosition.LocSZone;
                 p.BanishOnLeave = card.BanishOnLeave && location == SearchPosition.LocMZone;
                 p.GladiatorSummoned = card.GladiatorSummoned && location == SearchPosition.LocMZone;
                 p.UsedEffectMask = controller == 0 ? card.UsedEffectMask : 0;

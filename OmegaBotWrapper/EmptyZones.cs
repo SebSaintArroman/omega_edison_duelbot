@@ -75,6 +75,73 @@ namespace OmegaBotWrapper
             }
         }
 
+        /// <summary>
+        /// Omega's field list shows an empty zone of theirs as [0], the same as a face-down card, and the brains read that list (their
+        /// set cards, their monster count). Each of their zones listed that way is settled here before the list is handed on: a zone
+        /// known empty, or whose card query answers 404, is made [] in the list; one that holds a card stays [0] (face-down).
+        /// </summary>
+        private async Task<Struct.FieldInfo> ResolveTheirEmptyZonesAsync(Task<Struct.FieldInfo> read, int generation)
+        {
+            var info = await read;
+            if (!LiveApi || !HasHeldPrompt)
+                return info;
+            var unnamed = new List<(int Location, int Sequence)>();
+            var empty = new List<(int Location, int Sequence)>();
+            lock (_fieldCacheLock)
+            {
+                if (generation != _fieldGeneration)
+                    return info; // a newer decision's: nobody reads this one
+                CheckEmptiesStand(info);
+                foreach (int location in new[] { (int)CardLocation.MonsterZone, (int)CardLocation.SpellZone })
+                {
+                    var zones = location == (int)CardLocation.MonsterZone ? info.EnemySide.MonsterZones : info.EnemySide.SpellZones;
+                    for (int i = 0; zones != null && i < zones.Length; i++)
+                    {
+                        if (zones[i].Cards is not { Length: > 0 } ids || Array.Exists(ids, static id => id > 0))
+                            continue;
+                        if (!_emptySkipWrong && (NoSuchZone(location, i) || _theirEmpty.Contains((location, i))))
+                        {
+                            _emptySkips++;
+                            _emptySkipped.Add((location, i));
+                            if (CheckEverySkip)
+                                _ = CheckSkippedZoneAsync(location, i, generation);
+                            empty.Add((location, i));
+                        }
+                        else
+                            unnamed.Add((location, i));
+                    }
+                }
+            }
+            for (int from = 0; from < unnamed.Count; from += 4)
+            {
+                var batch = unnamed.Skip(from).Take(4).ToList();
+                var answers = await Task.WhenAll(batch.Select(async zone =>
+                {
+                    try
+                    {
+                        await _api.GetBotFieldCardInfo(BotID, 1, zone.Location, zone.Sequence).WaitAsync(TimeSpan.FromSeconds(1.5));
+                        return false;
+                    }
+                    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { return true; }
+                    catch { return false; } // unsure: left as listed
+                }));
+                lock (_fieldCacheLock)
+                    for (int i = 0; i < batch.Count; i++)
+                        if (answers[i])
+                        {
+                            empty.Add(batch[i]);
+                            if (generation == _fieldGeneration)
+                                _theirEmpty.Add(batch[i]);
+                        }
+            }
+            foreach (var (location, sequence) in empty)
+            {
+                var zones = location == (int)CardLocation.MonsterZone ? info.EnemySide.MonsterZones : info.EnemySide.SpellZones;
+                zones![sequence] = new CardArray { Cards = Array.Empty<int>() };
+            }
+            return info;
+        }
+
         /// <summary>The 404 the card query would give, when it can be known without asking; null: ask. Call with _fieldCacheLock held.</summary>
         private Task<DynamicCard>? KnownEmptyZone(int controller, int location, int sequence)
         {

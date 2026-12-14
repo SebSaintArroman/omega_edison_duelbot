@@ -12,9 +12,12 @@ namespace BotTest.Game.AI.Brains
         /// making it anyway. Prefix: the option-key prefix it applies to ("{action}:" for one main action, "attack:" for the
         /// attack, null for any main action with the card).
         /// </summary>
-        internal readonly record struct HeldMove(int CardId, string? Prefix, string Rule, double Cost);
+        internal readonly record struct HeldMove(int CardId, string? Prefix, string Rule, double Cost, bool FromCardPrompt = false);
 
         private readonly DecisionHolds _holds = new();
+        // A card prompt's own holds are for that prompt: they stay out of the next one (a Swap Frog held at its "send to the graveyard" pick
+        // was charged again when a line returned that Swap Frog to the hand, 2026-12-14).
+        private bool _inCardPrompt;
 
         /// <summary>The moves held back at the current decision (see Hold), for the search.</summary>
         internal IReadOnlyList<HeldMove> Holds => _holds.Moves;
@@ -61,7 +64,7 @@ namespace BotTest.Game.AI.Brains
         {
             if (cardId <= 0)
                 return;
-            _holds.Add(new HeldMove(cardId, "card:", rule, HoldCost(rule)));
+            _holds.Add(new HeldMove(cardId, "card:", rule, HoldCost(rule), _inCardPrompt));
             Interlocked.Increment(ref HoldsRecorded);
             HoldsByRule.AddOrUpdate(rule, 1, (_, n) => n + 1);
         }
@@ -143,6 +146,7 @@ namespace BotTest.Game.AI.Brains
 
             internal IReadOnlyList<HeldMove> Moves => _holds;
             internal void Clear() => _holds.Clear();
+            internal void ClearCardPrompts() => _holds.RemoveAll(hold => hold.FromCardPrompt);
             internal void ClearChain() => _holds.RemoveAll(hold => hold.Prefix is "chain:" or AnyActivation);
             internal void Add(HeldMove move) => _holds.Add(move);
 

@@ -1568,8 +1568,11 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>What we know right now, for the search: the board as Omega shows it, our deck list, and the deck read.</summary>
+        // Only a negation that lasts while the card is up. "Negate its effects" on a revived monster (Junk Synchron, Vayu, Shura) is
+        // done once: the monster stays negated after the card leaves, and the rebuilt board has to carry it (2026-12-14: Junk Synchron
+        // up hid that its Substitoad was negated, and the bot paid two monsters for activations that did nothing).
         private static readonly System.Text.RegularExpressions.Regex ContinuousNegationText = new(
-            @"effects of [^.]*monsters?[^.]*are negated|negate the effects of|its effects (are )?negated|negate(s)? its effects",
+            @"effects of [^.]*monsters?[^.]*are negated|negate the effects of",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         /// <summary>Its effects stay negated on the rebuilt board: as the field says, or (not answered) as we remember its summon.</summary>
@@ -1713,7 +1716,7 @@ namespace BotTest.Game.AI.Brains
                     DestroyAtOwnersEnd = IsReturnerJinzo(card), PositionLockEnds = PositionLockEnds(card), Negated = NegatedInRebuild(card, negatorUp), BanishOnLeave = IsBanishOnLeave(card), GladiatorSummoned = IsGladiatorSummoned(card, 0),
                     UsedEffectMask = UsedEffectMask(card) });
             foreach (var card in ownSpells)
-                view.OwnSpells.Add(WithFutureFusion(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card),
+                view.OwnSpells.Add(WithFutureFusion(ToView(card, card.ID) with { ThisTurn = OwnCardThisTurn(false, card), Negated = NegatedInRebuild(card, negatorUp),
                     UsedEffectMask = (card.Position & 0x5) != 0 ? UsedEffectMask(card) : 0 }, 0));
 
             // Their side: face-up cards in full; face-down ones by zone, named only when we remember them.
@@ -1750,7 +1753,7 @@ namespace BotTest.Game.AI.Brains
                 if (!occupied.Spells[z] && !faceUpSpells.ContainsKey(z))
                     continue;
                 if (faceUpSpells.TryGetValue(z, out var up) && up.ID > 0)
-                    view.EnemySpells.Add(WithFutureFusion(ToView(up, up.ID), 1));
+                    view.EnemySpells.Add(WithFutureFusion(ToView(up, up.ID) with { Negated = NegatedInRebuild(up, negatorUp) }, 1));
                 else
                     view.EnemySpells.Add(new ViewCard(OpponentDeck.SetIdentity(false, z) ?? 0, z, SearchPosition.PosFaceDown, 1, false, null, new(), new()));
             }

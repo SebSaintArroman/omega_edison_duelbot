@@ -374,8 +374,8 @@ namespace BotTest.Game.AI.Search
                         .Append("for _,e in ipairs({tc:GetOwnEffects()}) do local d=e:GetDescription() ")
                         .Append($"if d>=16 and (({Cards[i].UsedEffectMask}>>(d&15))&1)==1 and e:GetCountLimit()>0 then e:UseCountLimit({Cards[i].Controller}) end end end) ")
                         .Append("Duel.RegisterEffect(g,0) end\n");
-                // Vayu's synchro keeps its effects negated in the rebuild.
-                if (Cards[i].Negated && Cards[i].Location == LocMZone)
+                // A negated card keeps its effects negated in the rebuild (Vayu's synchro, a Junk Synchron's revive, a negated face-up spell/trap).
+                if (Cards[i].Negated && Cards[i].Location is LocMZone or LocSZone)
                     lua.Append($"if {c} then {c}:NegateEffects({c}) end\n");
                 // A Gladiator Beast a Gladiator Beast effect summoned: that summon type (aux.gbspcon: SUMMON_TYPE_SPECIAL+100..149; a tag-out
                 // summons with 106), which its tag-out / Secutor's two / Laquari's ATK need. A rebuilt card has none.

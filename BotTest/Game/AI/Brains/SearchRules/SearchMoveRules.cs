@@ -1,4 +1,5 @@
 using BotTest.Game.AI.Search;
+using OmegaBotWrapper;
 using DuelSim.Engine;
 using OmegaBotWrapper.Enum;
 using OmegaBotWrapper.States;
@@ -707,7 +708,23 @@ namespace BotTest.Game.AI.Brains
 
         /// <summary>The one card-rule answer to "may we use this card now?" (DoNotActivate and everything that lifts it).</summary>
         private bool MayActivate(in DynamicCard card, CardRuleRegistry.Context situation, DuelHost? host) =>
+            !ActivatesNegated(card, host) &&
             (CardRuleRegistry.TagsFor(card.ID, situation with { IsDoomed = IsDoomed(host, card) }) & TagRules.Tag.DoNotActivate) == 0;
+
+        /// <summary>
+        /// A face-up card on the field whose effects are negated: using it pays the cost and does nothing (a Junk Synchron's Substitoad,
+        /// 2026-12-14: two monsters tributed for nothing). Never activated, but for Card Trooper: its mill is the point, negated or not.
+        /// The engine's position says (our rebuilt board negates it as the field showed); the card's own read when there's no position.
+        /// </summary>
+        private static bool ActivatesNegated(in DynamicCard card, DuelHost? host)
+        {
+            var at = card.CurrentCoordinates;
+            if (at.Location is not ((byte)CardLocation.MonsterZone or (byte)CardLocation.SpellZone) || SearchHost.Is(card.ID, CardTrooper))
+                return false;
+            if (host?.EffectsNegated(at.Controller, at.Location, at.Sequence) == true)
+                return true;
+            return card.IsFaceup() && (card.PublicKnown ? (card.PublicStatus & (int)Status.Disabled) != 0 : card.IsDisabled());
+        }
 
         // ------------------------------------------------------------------ card picks
 

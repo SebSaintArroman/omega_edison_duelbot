@@ -1081,6 +1081,11 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         {
             if (!TryGetActivable(state, CardId.Substitoad, out var toad) || ActivationsThisTurn(context, CardId.Substitoad) >= 8)
                 return null;
+            // A negated Substitoad (revived by Junk Synchron) can still be activated: its cost is paid and nothing comes out. Read from the
+            // field copy, which carries the opponent's view of its status (the menu's copy doesn't).
+            if (botMonsters.Any(card => IsId(card, CardId.Substitoad) && card.CurrentCoordinates.Sequence == toad.CurrentCoordinates.Sequence &&
+                                        IsEffectNegated(card)))
+                return null;
             int dupesInDeck = await InDeckAsync(CardId.DupeFrog);
             int swapsInDeck = await InDeckAsync(CardId.SwapFrog);
             int treebornInDeck = await InDeckAsync(CardId.TreebornFrog);
@@ -1117,7 +1122,9 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
                 (tribute, summon, why) = (others[0], CardId.DupeFrog, "the Dupe lock first (we're losing on board): Dupe Frog");
             else if (lockFirst && toads.Count > 0 && _dupesOnField >= 1)
                 (tribute, summon, why) = (toads[0], CardId.DupeFrog, "the Dupe lock first: Substitoad itself for the second Dupe Frog (they can't attack at all)");
-            else if (!treebornSetUp && dumpReady && (others.Count > 0 || alone))
+            // (With nothing else cheap to tribute, Substitoad itself goes: Swap Frog's trigger still sends Treeborn and Swap Frog bounces back to
+            // the hand, which is the deck goal; 2026-12-14 game 3 turn 8 had Thestalos out and no other fodder.)
+            else if (!treebornSetUp && dumpReady && (others.Count > 0 || toads.Count > 0))
                 (tribute, summon, why) = (others.Count > 0 ? others[0] : toads[0], CardId.SwapFrog,
                     "Treeborn first: Swap Frog's trigger sends Treeborn Frog to the graveyard (it comes back every turn)");
             else if (!treebornSetUp && treebornInDeck > 0 && swapsInDeck == 0 && others.Count > 0)

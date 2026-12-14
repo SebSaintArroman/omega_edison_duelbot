@@ -170,6 +170,39 @@ namespace OmegaBotWrapper
         /// runs (the brain's per-state parameters keep each bot's strategic state there). Null: nobody listening.</summary>
         public static Action<DuelBotWrapper>? FlowStarting { get; set; }
 
+        // Evidence only, for deciding whether polling sooner after an answer is safe (2026-12-14): after each answer, what each poll's
+        // header shows (the prompt just answered, or another) and how long after the answer it was read. Nothing depends on it.
+        private long _ackSentAt;
+        private string? _ackHeader, _ackAnswered;
+        private readonly List<string> _ackPolls = new();
+        private int _ackNotes;
+
+        private static string HeaderKey(BotStateHeader h) => $"{h.CurrentStateCode}/{h.CurrentTurn}/{h.CurrentPhase}/{Newtonsoft.Json.JsonConvert.SerializeObject(h)}";
+
+        private void StartAnswerAcknowledgement(BotState answered)
+        {
+            if (!LiveApi)
+                return;
+            _ackSentAt = Stopwatch.GetTimestamp();
+            _ackHeader = HeaderKey(CurrentStateHeader);
+            _ackAnswered = answered.ToString();
+            _ackPolls.Clear();
+        }
+
+        private void NoteAnswerAcknowledgement()
+        {
+            if (_ackSentAt == 0 || !LiveApi)
+                return;
+            int ms = (int)Stopwatch.GetElapsedTime(_ackSentAt).TotalMilliseconds;
+            bool same = HeaderKey(CurrentStateHeader) == _ackHeader;
+            _ackPolls.Add($"+{ms} ms {(same ? "the same header" : $"{(BotState)CurrentStateHeader.CurrentStateCode} turn {CurrentStateHeader.CurrentTurn}")}");
+            if (same && _ackPolls.Count < 12 && ms < 4000)
+                return; // still the prompt we answered: keep watching
+            if (_ackNotes++ < 400)
+                LogNote($"answer acknowledgement: after {_ackAnswered}, polls " + string.Join("; ", _ackPolls));
+            _ackSentAt = 0;
+        }
+
         public async Task Start(CancellationToken ct = default)
         {
             try { FlowStarting?.Invoke(this); }
@@ -320,6 +353,7 @@ namespace OmegaBotWrapper
             lock (_fieldCacheLock)
                 _fieldGeneration++;
             CurrentStateHeader = await _api.GetBotStateHeader(BotID, ct);
+            NoteAnswerAcknowledgement();
             long headerRead = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             var state = (BotState)CurrentStateHeader.CurrentStateCode;
             if (Rejoined && state == BotState.WaitingForDeck)
@@ -384,10 +418,12 @@ namespace OmegaBotWrapper
             {
                 DuelLog?.WritePending();
                 AnswerWritten?.Invoke();
+                StartAnswerAcknowledgement(state);
             }
             long written = MeasureDecisionTime ? Stopwatch.GetTimestamp() : 0;
             KeepAnsweredBoard(state, _dispatcher.LastData, payload, accepted);
-            ReportPileCheck();
+            if (LiveApi && _api.TakeLatencyByInFlight() is { Length: > 0 } latency)
+                LogNote("request time by requests in flight: " + latency);
             ReportEmptyZones();
             if (MeasureDecisionTime)
             {
@@ -437,7 +473,9 @@ namespace OmegaBotWrapper
             {
                 if (_fieldCache is { } cached && cached.Generation == _fieldGeneration && !cached.Info.IsFaulted && !cached.Info.IsCanceled)
                     return cached.Info;
-                var fetch = _api.GetType() == typeof(OmegaApiClient) ? NameOwnHandAsync(_api.GetBotFieldInfo(BotID)) : _api.GetBotFieldInfo(BotID);
+                var fetch = _api.GetType() == typeof(OmegaApiClient)
+                    ? ResolveTheirEmptyZonesAsync(NameOwnHandAsync(_api.GetBotFieldInfo(BotID)), _fieldGeneration)
+                    : _api.GetBotFieldInfo(BotID);
                 _fieldCache = new(_fieldGeneration, fetch);
                 return fetch;
             }
@@ -597,7 +635,6 @@ namespace OmegaBotWrapper
                     SawEmptyZone(controller, location, sequence, generation);
                     throw;
                 }
-                CheckPileRead(theirs: false, controller, location, sequence, card);
                 // Omega counts the targets on their card from their side (0 = them, 1 = us). Everything here, DuelSim included,
                 // counts from ours.
                 bool theirCard = controller == 1 && LiveApi;
@@ -608,7 +645,6 @@ namespace OmegaBotWrapper
                 if (liveField && card.ID > 0 && card.IsFaceup() &&
                     await PublicViewAsync(controller, location, sequence) is { } theirs)
                 {
-                    CheckViewRead(controller, location, sequence, card, theirs);
                     AddPublicFacts(ref card, theirs);
                     // Their own view often holds the chain targets ours leaves out (seen live 2026-12-10).
                     if (theirCard && theirs.ID == card.ID && card.CurrentChainTargets is not { Length: > 0 })
@@ -770,7 +806,6 @@ namespace OmegaBotWrapper
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1.5));
                 var fetch = _api.GetPlayerFieldCardInfo(key.Item1, location, sequence, limit.Token);
                 var card = await fetch;
-                CheckPileRead(theirs: true, controller, location, sequence, card);
                 if (cache)
                 {
                     lock (_fieldCacheLock)

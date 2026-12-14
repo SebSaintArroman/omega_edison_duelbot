@@ -36,9 +36,40 @@ namespace BotTest.Game.AI.Brains
         [Tunable("Card units added for our face-up Red Dragon Archfiend (effects not negated) unless they have 2 or more Defense Position monsters for it to destroy. User, 2026-12-11: its effect is so bad that it counts as almost nothing net of it.")]
         public static readonly Tuned<double> RedDragonDrawbackPenalty = new(-4.2);
 
+        [Tunable("A face-up monster whose effect costs a Tribute (Substitoad) keeps this share of its field-effect worth once nothing cheap of ours is left to pay it: the effect is spent by the end of the turn, so tributing it for the last frog costs little. With a cheap monster on our side (worth at most ExpendableTributeCost) it keeps all of it, so the cheap ones go first. User, 2026-12-14.")]
+        public static readonly Tuned<double> NoFodderEffectShare = new(0.1);
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> TributeCostCards = new();
+
+        /// <summary>Its text has an effect that Tributes a monster to Special Summon ("You can Tribute 1 monster to Special Summon ..."), not any Tribute cost.</summary>
+        private static bool EffectCostsTribute(int code) =>
+            TributeCostCards.GetOrAdd(code, c => OmegaBotWrapper.CardDatabase.TryGetCached(c, out var data) && data.CardText is { } text &&
+                                                 TargetEffects.Effects(text).Any(e => e.TributeFilter != null && e.Kind == TargetEffects.Kind.Summon));
+
         internal static double MonsterFieldEffect(int code, double points) =>
             FieldEffectWeight * Taper(points) + (SearchHost.Is(code, StardustDragon) ? StardustFieldBonus : 0) +
             (EffectEvaluator.IsBattleRecruiter(code) ? BattleRecruitmentFieldBonus : 0);
+
+        // Another monster on this side, worth no more than an expendable tribute (a Treeborn, a Dupe Frog): something to pay a Tribute cost with.
+        private bool HasCheapFodder(SideSummary s, int self, int side)
+        {
+            for (int j = 0; j < s.Monsters.Count; j++)
+            {
+                if (j == self)
+                    continue;
+                var other = s.Monsters[j];
+                // User, 2026-12-14: a Dupe Frog stays for the lock, never fodder; a Swap Frog always is (it bounces back to the hand).
+                // Two Substitoads are the lone-Substitoad case: neither is fodder that keeps the other's value, both stay cheap.
+                if (SearchHost.Is(other.Code, DupeFrog) || EffectCostsTribute(other.Code))
+                    continue;
+                if (SearchHost.Is(other.Code, SwapFrog))
+                    return true;
+                double worth = MonsterBase + AtkValue(Power(other)) + (other.FaceUp && !other.Negated ? MonsterFieldEffect(other.Code, _values.Get(other.Code, side).Field) : 0);
+                if (worth <= DeckBotBrain.ExpendableTributeCost)
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>A monster in the graveyard without a graveyard effect: this share of its field worth.</summary>
         [Tunable("A monster in the graveyard without a graveyard effect (or an override): this share of its field worth (face-up, printed ATK, field effects). Spells/traps without one: 0. User, 2026-11-18.")]
@@ -1207,7 +1238,7 @@ namespace BotTest.Game.AI.Brains
                 return 0;
             // This term is for the additional attacker. The engine already plays out their existing attackers.
             if (ours.Monsters.Count == 0)
-                return boardAttack >= lp ? 0 : odds[first];
+                return boardAttack >= lp ? 0 : Smoothed(odds, first);
 
             var defenders = ours.Monsters.Select(m => new BoardAssessment.Defender(
                 m.FaceUp && m.AttackPosition ? m.Attack : m.Defense, m.FaceUp && m.AttackPosition,
@@ -1231,7 +1262,23 @@ namespace BotTest.Game.AI.Brains
                 else
                     first = middle + 1;
             }
-            return odds[first];
+            return Smoothed(odds, first);
+        }
+
+        /// <summary>
+        /// How big a hole in our defence they need is only roughly known (their pumps, tag-ins, burn, the cards they hold), so the odds
+        /// of getting through are the average over this many steps of AttackerOddsStep either side of the exact figure. A 300-ATK body
+        /// that moves the attacker they need from 1500 to 1800 ATK then barely matters; one that stops a 2400 attacker still does.
+        /// (2026-12-14: Infernal Prodigy at 300 ATK took the lethal read from 90% to 23% on that step alone, and was summoned for it.)
+        /// </summary>
+        private const int LethalSlackSteps = 6;
+
+        private static double Smoothed(double[] odds, int first)
+        {
+            double sum = 0;
+            for (int i = first - LethalSlackSteps; i <= first + LethalSlackSteps; i++)
+                sum += odds[Math.Clamp(i, 0, odds.Length - 1)];
+            return sum / (2 * LethalSlackSteps + 1);
         }
 
         public static string RawScore(double score) => score.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
@@ -1811,7 +1858,10 @@ namespace BotTest.Game.AI.Brains
                 if (m.FaceUp)
                 {
                     AddPair("Face-up monsters: base value", MonsterBase, "Face-up monsters: ATK/DEF value", AtkValue(Power(m)));
-                    Add(SideMonsterEffects, m.Negated || idle ? 0 : MonsterFieldEffect(m.Code, card.Field));
+                    double fieldEffect = m.Negated || idle ? 0 : MonsterFieldEffect(m.Code, card.Field);
+                    if (fieldEffect > 0 && EffectCostsTribute(m.Code) && !HasCheapFodder(s, i, side))
+                        fieldEffect *= NoFodderEffectShare;
+                    Add(SideMonsterEffects, fieldEffect);
                     if (side == 0 && !m.Negated && SearchHost.Is(m.Code, RedDragonArchfiend) && (other == null || other.Monsters.Count(x => !x.AttackPosition) < 2))
                         Add(SideMonsterEffects, RedDragonDrawbackPenalty);
                 }
