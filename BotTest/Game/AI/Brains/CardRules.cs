@@ -47,6 +47,19 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         internal static readonly int[] NoDecisionCards = { RedDragonArchfiend, FlamvellUruquizas, MagicalAndroid, XSaberUrbellum, JunkWarrior };
 
+        /// <summary>
+        /// A set Raigeki Break destroys their likely-Ryko set monster in their Draw / Standby Phase, before it can flip, so our set Ryko
+        /// survives (it would otherwise be destroyed by their Ryko flipping first). Only with a good discard to pay for it: a card other
+        /// than Ryko that is a GoodDiscard or Shield Warrior (the discard Raigeki Break is kept for).
+        /// </summary>
+        internal static bool RaigekiShouldProtectRyko(bool theirTurn, int phase, bool ownSetRyko, bool theirLikelyRykoSet, IEnumerable<int> hand) =>
+            theirTurn && phase is (int)DuelPhase.Draw or (int)DuelPhase.Standby && ownSetRyko && theirLikelyRykoSet && HasRaigekiDiscard(hand);
+
+        /// <summary>A card in hand that pays for Raigeki Break well: not Ryko, and Shield Warrior or a GoodDiscard.</summary>
+        internal static bool HasRaigekiDiscard(IEnumerable<int> hand) =>
+            hand.Any(id => !Search.SearchHost.Is(id, RykoLightswornHunter) &&
+                           (Search.SearchHost.Is(id, ShieldWarrior) || CardRuleRegistry.AnyCardWithTag(new[] { id }, TagRules.Tag.GoodDiscard)));
+
         internal static bool ReactiveTrapMayActivate(int cardId, bool ourTurn, DuelPhase phase, bool doomed, bool opponentAttacking) =>
             ourTurn || doomed || opponentAttacking ||
             Search.SearchHost.Is(cardId, CallOfTheHaunted) && phase == DuelPhase.End;
@@ -215,7 +228,7 @@ namespace BotTest.Game.AI.Brains
                         ? TagRules.Tag.None : TagRules.Tag.AlwaysSet)),
 
             new(new[] { RaigekiBreak }, TagRules.Tag.DoNotActivate,
-                TagsToDisableWhen: context => ReactiveTrapMayActivate(RaigekiBreak, context.IsOurTurn, (DuelPhase)context.Phase,
+                TagsToDisableWhen: context => context.RaigekiProtectsRyko || ReactiveTrapMayActivate(RaigekiBreak, context.IsOurTurn, (DuelPhase)context.Phase,
                     context.IsDoomed, context.OpponentIsAttacking) ? TagRules.Tag.DoNotActivate : TagRules.Tag.None),
             new(new[] { CallOfTheHaunted }, TagRules.Tag.DoNotActivate,
                 TagsToDisableWhen: context => ReactiveTrapMayActivate(CallOfTheHaunted, context.IsOurTurn, (DuelPhase)context.Phase,

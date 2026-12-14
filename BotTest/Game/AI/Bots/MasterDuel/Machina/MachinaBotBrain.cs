@@ -157,8 +157,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         };
 
         private int _madePlayTurn = -1;
-        private int _activationTurn = -1;
-        private readonly Dictionary<int, int> _activationsThisTurn = new();
         // The Fortress we're summoning: (turn, from hand?, hand sequence, planned other discard).
         private (int Turn, bool FromHand, int Sequence, int FodderId)? _fortressPlan;
         // The monster our union equips to (turn, zone).
@@ -895,17 +893,10 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
                 return (null, false);
             var setters = (state.MonsterSetableCards ?? Array.Empty<DynamicCard>())
                 .Where(card => card.IsCode(CardId.SuperNimbleMegaHamster, CardId.RykoLightswornHunter)).ToList();
-            // Hamster's flip is a Special Summon: worth nothing while Kristya (or any lock) is up.
-            if (SpecialSummonLockedBy is string lockedBy && setters.RemoveAll(card => card.IsCode(CardId.SuperNimbleMegaHamster)) > 0)
-                Note(context, $"not Super-Nimble Mega Hamster: its flip summons, and {lockedBy} stops Special Summons");
-            // Not our Ryko into a face-down that may be theirs: it flips first and destroys ours. (The same bar as
-            // playing around Ryko: LikelyRyko.)
-            var maybeRyko = enemyMonsters.FirstOrDefault(card => !card.IsFaceup() && card.CurrentCoordinates.Location != 0 && LikelyRyko(card));
-            if (maybeRyko.CurrentCoordinates.Location != 0 && setters.RemoveAll(card => card.IsCode(CardId.RykoLightswornHunter)) > 0)
-            {
-                Note(context, $"not Ryko: their face-down may be their own Ryko ({FaceDownRykoChance(maybeRyko):P0}), which flips first and destroys ours");
-                Hold(CardId.RykoLightswornHunter, MainAction.SetMonster, DeckRules.NoRykoIntoFaceDown);
-            }
+            setters = WithoutLockedHamster(context, setters); // shared (SummonOrSet.cs)
+            // Not our Ryko into a face-down that may be theirs: the shared hold (SummonOrSet.cs).
+            if (setters.Any(card => card.IsCode(CardId.RykoLightswornHunter)) && HoldRykoFromLikelyRyko(context, enemyMonsters))
+                setters.RemoveAll(card => card.IsCode(CardId.RykoLightswornHunter));
             if (setters.Count == 0 || await KeepGorzLiveAsync(context, enemyMonsters) || SetIntoBouncerHold(context) != null)
                 return (null, false);
             if (await SetsWaitForMainPhase2Async(context))
@@ -1279,18 +1270,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.Machina
         /// <summary>Effect-destruction chance from which a union equips to a Fortress. Tune from logs.</summary>
         [Tunable("Effect-destruction chance from which a union equips to a Fortress. Tune from logs.", Group = TableGroups.RuleParams)]
         public double UnionOnFortressMinThreat { get; set; } = 0.15;
-
-        // Guard against looping on an effect the engine keeps offering.
-        private void MarkActivated(DecisionContext<IdleCmdData> context, int cardId)
-        {
-            if (_activationTurn != context.Header.CurrentTurn)
-            {
-                _activationTurn = context.Header.CurrentTurn;
-                _activationsThisTurn.Clear();
-            }
-            _activationsThisTurn.TryGetValue(cardId, out int used);
-            _activationsThisTurn[cardId] = used + 1;
-        }
 
         // ------------------------------------------------------------------ summon hooks
 

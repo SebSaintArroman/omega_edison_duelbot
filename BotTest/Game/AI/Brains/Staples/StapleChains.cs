@@ -153,7 +153,11 @@ namespace BotTest.Game.AI.Brains
             // Being attacked: answer once per attack.
             if (underAttack && !botTurn && _respondedToCurrentAttack &&
                 options.Any(IsAttackAnswer))
+            {
                 StapleNote(context, "this attack is already answered by a card in the chain: don't chain a second card for it");
+                foreach (var answer in options.Where(IsAttackAnswer))
+                    HoldActivation(answer.ID, DeckRules.OneAnswerPerAttack);
+            }
             if (underAttack && !botTurn && !_respondedToCurrentAttack)
             {
                 // (Their flipped Ryko doesn't count: Mirror Force taking it gains nothing.)

@@ -224,6 +224,9 @@ namespace BotTest.Game.AI.Brains
         public const string NoTrapIntoNegator = "deck.no-trap-into-negator";
         [BrainPick]
         public const string OnSummonIntoBouncer = "deck.on-summon-into-bouncer";
+        /// <summary>An attack already answered by a card in the chain: a second card for it costs a line this much (the search pays it, 2026-12-14).</summary>
+        [BreakCost(HoldCosts.Standard)]
+        public const string OneAnswerPerAttack = "deck.one-answer-per-attack";
         [BrainPick]
         public const string OneAnswerPerSummon = "deck.one-answer-per-summon";
         [BrainPick]
@@ -273,6 +276,11 @@ namespace BotTest.Game.AI.Brains
         /// <summary>A set card of ours about to be removed by their effect is activated if it helps, including Torrential when the wipe is favorable.</summary>
         [BrainPick]
         public const string DoomedCardUsed = "deck.doomed-card-used";
+        /// <summary>Passing on a free card of ours about to be removed (the brain chained it, ChainBait.cs): a line that does loses the card,
+        /// which the search counts free, so it pays the card's worth: one card (1.0). The search's lines had Waboku wasted to their Mystical
+        /// Space Typhoon (2026-12-14, Gladiator Control decision 11).</summary>
+        [BreakCost(1.0)]
+        public const string PassOnDoomedCard = "deck.pass-on-doomed-card";
         [BrainPick]
         public const string BrionacBounce = "deck.brionac-bounce";
         [BrainPick]

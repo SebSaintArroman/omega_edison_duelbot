@@ -123,8 +123,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
             [CardId.BattleFader] = 1,
         };
 
-        private int _activationTurn = -1;
-        private readonly Dictionary<int, int> _activationsThisTurn = new();
         // What a card we're about to use picks: a discard from hand, a monster from the deck, Enemy Controller's mode.
         private int _discardPick;
         private int _deckSummonPick;
@@ -1343,20 +1341,6 @@ namespace BotTest.Game.AI.Bots.MasterDuel.HeroFrog
         }
 
         private async Task<int> OppHandAsync() => (await CurrentField.GetBotField()).EnemySide.Hand?.Length ?? 0;
-
-        private int ActivationsThisTurn(DecisionContext<IdleCmdData> context, int cardId) =>
-            _activationTurn == context.Header.CurrentTurn && _activationsThisTurn.TryGetValue(cardId, out int used) ? used : 0;
-
-        private void MarkActivated(DecisionContext<IdleCmdData> context, int cardId)
-        {
-            if (_activationTurn != context.Header.CurrentTurn)
-            {
-                _activationTurn = context.Header.CurrentTurn;
-                _activationsThisTurn.Clear();
-            }
-            _activationsThisTurn.TryGetValue(cardId, out int used);
-            _activationsThisTurn[cardId] = used + 1;
-        }
 
         // ------------------------------------------------------------------ chains
 

@@ -67,6 +67,24 @@ namespace BotTest.Game.AI.Brains
 
         protected bool WasCardActivatedThisTurn(int cardId) => _activations.Cards.Contains(cardId);
 
+        // How often each card's effect was used this turn: a guard against looping on an effect the engine keeps offering.
+        private int _activationTurn = -1;
+        private readonly Dictionary<int, int> _activationsThisTurn = new();
+
+        protected int ActivationsThisTurn(DecisionContext<IdleCmdData> context, int cardId) =>
+            _activationTurn == context.Header.CurrentTurn && _activationsThisTurn.TryGetValue(cardId, out int used) ? used : 0;
+
+        protected void MarkActivated(DecisionContext<IdleCmdData> context, int cardId)
+        {
+            if (_activationTurn != context.Header.CurrentTurn)
+            {
+                _activationTurn = context.Header.CurrentTurn;
+                _activationsThisTurn.Clear();
+            }
+            _activationsThisTurn.TryGetValue(cardId, out int used);
+            _activationsThisTurn[cardId] = used + 1;
+        }
+
         protected void RegisterChainDescriptions(IEnumerable<int> descriptions)
         {
             _chainDescriptions.Clear();

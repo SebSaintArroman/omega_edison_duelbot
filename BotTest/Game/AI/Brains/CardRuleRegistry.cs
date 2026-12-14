@@ -39,6 +39,9 @@ namespace BotTest.Game.AI.Brains
             int OpponentSetSpellTraps = -1, int OpponentLikelySetDefense = -1,
             // Honest known or suspected in their hand (DeckBotBrain.HonestSuspected: the deck read's chance at HonestSuspectChance or more).
             bool HonestSuspected = false,
+            // Their turn before they can flip anything (Draw / Standby), our set Ryko on the field, one of their face-downs likely their own
+            // Ryko, and a good discard in hand: a set Raigeki Break destroys it first (DeckBotBrain.RaigekiProtectsRyko).
+            bool RaigekiProtectsRyko = false,
             // Our face-up monsters, either position (War Chariot's set rule). Null when the caller doesn't know.
             IReadOnlyCollection<int>? OwnFaceUpMonsterIds = null,
             // Our spells/traps on the field, set or face-up (a set Raigeki Break's discard). Null when the caller doesn't know.

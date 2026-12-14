@@ -249,15 +249,35 @@ namespace BotTest.Game.AI.Brains
             _offeredBattleBoosts = null;
         }
 
+        /// <summary>The live check of CardRules.RaigekiShouldProtectRyko: their Draw / Standby Phase, our set Ryko, one of their face-downs likely
+        /// their own Ryko, a good discard in hand.</summary>
+        protected async Task<bool> RaigekiProtectsRykoNowAsync(BotStateHeader header)
+        {
+            if (IsOwnTurn(header) || (DuelPhase)header.CurrentPhase is not (DuelPhase.Draw or DuelPhase.Standby))
+                return false;
+            var ours = await GetBotMonsterCardsAsync();
+            var theirs = await CurrentField.GetBotCardsInZone(CardLocation.MonsterZone, false);
+            var hand = await GetBotHandCardsAsync();
+            return CardRules.RaigekiShouldProtectRyko(true, header.CurrentPhase,
+                ours.Any(card => card.ID > 0 && !card.IsFaceup() && card.IsCode(RykoLightswornHunter)),
+                theirs.Any(card => !card.IsFaceup() && card.CurrentCoordinates.Location != 0 && LikelyRyko(card)),
+                hand.Select(card => card.ID));
+        }
+
         private async Task<bool> LiveChainActivationAllowedAsync(DecisionContext<SelectChainData> context, DynamicCard card)
         {
             var phase = (DuelPhase)context.Header.CurrentPhase;
-            if (!await HasLiveDestructionTargetsAsync(card.ID, SearchMstOwnFutureFusion && phase == DuelPhase.Draw))
+            var offered = context.StateData.SelectableCards ?? Array.Empty<DynamicCard>();
+            int at = Array.FindIndex(offered, c => c.ID == card.ID && c.CurrentCoordinates.Equals(card.CurrentCoordinates));
+            int description = at >= 0 && context.StateData.Descriptions is { } descriptions && at < descriptions.Length ? descriptions[at] : 0;
+            if (!await HasLiveDestructionTargetsAsync(card.ID, SearchMstOwnFutureFusion && phase == DuelPhase.Draw, description))
                 return false;
             if (card.IsCode(ReturnFromTheDifferentDimension))
                 return phase != DuelPhase.Main2;
             if (card.IsCode(CallOfTheHaunted, RaigekiBreak))
             {
+                if (card.IsCode(RaigekiBreak) && await RaigekiProtectsRykoNowAsync(context.Header))
+                    return true;
                 bool ourTurn = context.Header.CurrentPlayer == 0;
                 if (CardRules.ReactiveTrapMayActivate(card.ID, ourTurn, phase, doomed: false, opponentAttacking: false))
                     return true;

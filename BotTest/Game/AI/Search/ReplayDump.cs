@@ -227,6 +227,7 @@ namespace BotTest.Game.AI.Search
             public List<int> EnemyDeckRest { get; set; } = new();
             public int EnemyLikelySetDefense { get; set; } = -1;
             public bool EnemyHonestSuspected { get; set; }
+            public bool EnemyLikelyRykoSet { get; set; }
             public List<PastEffect> History { get; set; } = new();
 
             public static ViewDto Of(SearchView v) => new()
@@ -252,7 +253,7 @@ namespace BotTest.Game.AI.Search
                 ArrivedThisTurn = new(v.ArrivedThisTurn), EnemyArrivedThisTurn = new(v.EnemyArrivedThisTurn),
                 SkipTurns = v.SkipTurns, BlankNextDraw = v.BlankNextDraw, EnemyKnownExtra = v.EnemyKnownExtra.ToList(), EnemyDeckTop = v.EnemyDeckTop.ToList(), EnemyDeckKnown = v.EnemyDeckKnown.ToList(), EnemyDeckRest = v.EnemyDeckRest.ToList(),
                 EnemyInferredExtra = v.EnemyInferredExtra.ToList(),
-                EnemyLikelySetDefense = v.EnemyLikelySetDefense, EnemyHonestSuspected = v.EnemyHonestSuspected,
+                EnemyLikelySetDefense = v.EnemyLikelySetDefense, EnemyHonestSuspected = v.EnemyHonestSuspected, EnemyLikelyRykoSet = v.EnemyLikelyRykoSet,
                 TheirWabokuThisTurn = v.TheirWabokuThisTurn, NoAttackAfterWaboku = v.NoAttackAfterWaboku,
                 History = v.History.ToList(),
             };
@@ -269,7 +270,7 @@ namespace BotTest.Game.AI.Search
                     StrategicState = StrategicState, OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
                     DrawsAtStart = DrawsAtStart, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
                     LylaEffectUsed = LylaEffectUsed, OwnHandUnnamed = OwnHandUnnamed, ColdWaveActive = ColdWaveActive, EnemyLikelySetDefense = EnemyLikelySetDefense,
-                    EnemyHonestSuspected = EnemyHonestSuspected,
+                    EnemyHonestSuspected = EnemyHonestSuspected, EnemyLikelyRykoSet = EnemyLikelyRykoSet,
                     TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
                     PastAttackDeclaration = PastAttackDeclaration,
                 };

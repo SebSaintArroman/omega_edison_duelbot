@@ -1776,6 +1776,7 @@ namespace BotTest.Game.AI.Brains
             // Honest known or suspected in their hand (Sirocco's lethal check).
             lock (OpponentDeck)
                 view.EnemyHonestSuspected = HonestSuspected(view.EnemyHandCount);
+            view.EnemyLikelyRykoSet = enemyMonsters.Any(card => !card.IsFaceup() && card.CurrentCoordinates.Location != 0 && LikelyRyko(card));
             view.EnemyExtraCount = enemy.Extra?.Length ?? 0;
             if (view.EnemyExtraCount > 0)
             {

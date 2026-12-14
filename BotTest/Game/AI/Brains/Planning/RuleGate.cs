@@ -49,7 +49,7 @@ namespace BotTest.Game.AI.Brains
                 DropPlan(bot, "its destruction target was on our side");
                 return safeTargets;
             }
-            if (answer is true && data is SelectEffectYnData effect && !await HasLiveDestructionTargetsAsync(effect.EffectCard.ID, futureFusion))
+            if (answer is true && data is SelectEffectYnData effect && !await HasLiveDestructionTargetsAsync(effect.EffectCard.ID, futureFusion, effect.Description, yesNo: true))
                 return false;
             if (this is Bots.MasterDuel.Blackwing.BlackwingBotBrain && data is SelectCardData summon &&
                 Bots.MasterDuel.Blackwing.BlackwingBotBrain.ShuraVayuPick(summon) is int vayu && vayu >= 0)
@@ -181,9 +181,11 @@ namespace BotTest.Game.AI.Brains
             return await ChainActivationAllowed(replacementAnswer) ? replacementAnswer : -1;
         }
 
-        private async Task<bool> HasLiveDestructionTargetsAsync(int source, bool futureFusion)
+        private async Task<bool> HasLiveDestructionTargetsAsync(int source, bool futureFusion, int description = 0, bool yesNo = false)
         {
-            if (!DestructionTargets.IsKnownEffect(source))
+            // Bestiari / Murmillo / Gyzarus tag out whatever their field holds: only their destroy effect needs a target (2026-12-14, Gladiator
+            // Control decision 75: the tag-out was offered after a direct attack and the shared gate changed it to pass).
+            if (!DestructionTargets.IsKnownEffect(source) || DestructionTargets.IsTagOutDescription(source, description, yesNo))
                 return true;
             var field = await CurrentField.GetBotField();
             static int Count(CardArray[]? zones) => zones?.Count(z => z.Cards is { Length: > 0 }) ?? 0;

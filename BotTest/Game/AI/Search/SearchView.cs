@@ -268,6 +268,10 @@ namespace BotTest.Game.AI.Search
         /// <summary>Honest known or suspected in their hand as the decision was made (DeckBotBrain.HonestSuspected).</summary>
         public bool EnemyHonestSuspected { get; set; }
 
+        /// <summary>One of their face-down monsters is likely their own Ryko as the decision was made (DeckBotBrain.LikelyRyko): a set Raigeki
+        /// Break may destroy it in their Draw Phase to keep our set Ryko safe (CardRules, Raigeki Break).</summary>
+        public bool EnemyLikelyRykoSet { get; set; }
+
         /// <summary>
         /// This board as a turn starts (the turn-start snapshot, DeckBotBrain.TurnLog): nothing has happened in the new turn yet, so no
         /// card is marked as attacked, battled or arrived this turn, and nothing of the turn's record carries over.
@@ -309,7 +313,7 @@ namespace BotTest.Game.AI.Search
                 ThreatHistory = ThreatHistory.Copy(),
                 OpponentSummonedAndAttackedWithThreatTurn = OpponentSummonedAndAttackedWithThreatTurn,
                 ColdWaveActive = ColdWaveActive, DrawsAtStart = DrawsAtStart, OwnHandUnnamed = OwnHandUnnamed, Record = Record, SkipTurns = SkipTurns, BlankNextDraw = BlankNextDraw, OnlyAttackerZone = OnlyAttackerZone,
-                LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected,
+                LylaEffectUsed = LylaEffectUsed, EnemyLikelySetDefense = EnemyLikelySetDefense, EnemyHonestSuspected = EnemyHonestSuspected, EnemyLikelyRykoSet = EnemyLikelyRykoSet,
                 TheirWabokuThisTurn = TheirWabokuThisTurn, NoAttackAfterWaboku = NoAttackAfterWaboku,
                 MidTurnPhase = MidTurnPhase, MidTurnPlayer = MidTurnPlayer,
             };

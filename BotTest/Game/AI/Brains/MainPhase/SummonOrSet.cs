@@ -253,6 +253,33 @@ namespace BotTest.Game.AI.Brains
         }
 
         /// <summary>
+        /// Holds our Ryko back from being set while one of their face-downs is likely their own Ryko (LikelyRyko: the deck estimate or a
+        /// hunch against the risk bar; it flips first and destroys ours). Shared by the staple set flow and Machina's flip flow.
+        /// Returns whether the hold was made.
+        /// </summary>
+        protected bool HoldRykoFromLikelyRyko(DecisionContext<IdleCmdData> context, List<DynamicCard> enemyMonsters)
+        {
+            var maybeRyko = enemyMonsters.FirstOrDefault(card => !card.IsFaceup() && card.CurrentCoordinates.Location != 0 && LikelyRyko(card));
+            if (maybeRyko.CurrentCoordinates.Location == 0 || !Rule(DeckRules.NoRykoIntoFaceDown))
+                return false;
+            StapleNote(context, $"don't set Ryko first: their face-down may be their own Ryko ({FaceDownRykoChance(maybeRyko):P0}), which flips first and destroys ours");
+            Hold(RykoLightswornHunter, MainAction.SetMonster, DeckRules.NoRykoIntoFaceDown);
+            return true;
+        }
+
+        /// <summary>Super-Nimble Mega Hamster's flip is a Special Summon: worth nothing while Kristya (or any lock) is up, so it isn't set.
+        /// Shared by the staple set flow and Machina's flip flow.</summary>
+        protected List<DynamicCard> WithoutLockedHamster(DecisionContext<IdleCmdData> context, List<DynamicCard> setters)
+        {
+            if (SpecialSummonLockedBy is string lockedBy && setters.Any(card => card.IsCode(SuperNimbleMegaHamster)))
+            {
+                StapleNote(context, $"not Super-Nimble Mega Hamster: its flip summons, and {lockedBy} stops Special Summons");
+                return setters.Where(card => !card.IsCode(SuperNimbleMegaHamster)).ToList();
+            }
+            return setters;
+        }
+
+        /// <summary>
         /// Whether to set Ryko now (it destroys a card when an attack flips it), or null with the reason logged:
         ///  - not into their set monster (most likely their own Ryko, which flips first and counters ours),
         ///  - not into Grand Mole (it attacks the set Ryko and returns it to our hand without flipping it),
@@ -260,12 +287,14 @@ namespace BotTest.Game.AI.Brains
         /// </summary>
         protected async Task<string?> RykoSetWhyAsync(DecisionContext<IdleCmdData> context, List<DynamicCard> enemyMonsters, bool opponentHasFaceDown)
         {
-            if (opponentHasFaceDown && Rule(DeckRules.NoRykoIntoFaceDown))
-            {
-                StapleNote(context, "don't set Ryko first: they have a set monster that's likely their own Ryko (it flips first and counters ours)");
-                Hold(RykoLightswornHunter, MainAction.SetMonster, DeckRules.NoRykoIntoFaceDown);
+            // A set Raigeki Break with a good discard destroys their likely Ryko in their Draw Phase, before it flips (RaigekiProtectsRykoNowAsync):
+            // our Ryko is then safe from theirs, and the hold has no reason.
+            bool raigekiCovers = (await CurrentField.GetCardsInSpellZone()).Any(card => card.ID > 0 && card.IsCode(RaigekiBreak)) &&
+                                 CardRules.HasRaigekiDiscard((await GetBotHandCardsAsync()).Select(card => card.ID));
+            if (raigekiCovers)
+                StapleNote(context, "set Ryko into their likely Ryko anyway: a set Raigeki Break (with a good discard) destroys it in their Draw Phase");
+            else if (HoldRykoFromLikelyRyko(context, enemyMonsters))
                 return null;
-            }
             if (SetIntoBouncerHold(context) is string bouncerHold && Rule(DeckRules.NoSetIntoBouncer))
             {
                 StapleNote(context, $"don't set Ryko first: {bouncerHold}");
@@ -297,6 +326,8 @@ namespace BotTest.Game.AI.Brains
             // Never summoned: D.D. Crow (a hand effect). Never face-up next to our Cyber Dragon: a Machine (their
             // Chimeratech Fortress Dragon would take both), unless it's a union that can equip itself away.
             state = WithoutNeverSummons(state);
+            if (state.MonsterSetableCards is { Length: > 0 } setCards)
+                state.MonsterSetableCards = WithoutLockedHamster(context, setCards.ToList()).ToArray();
             // Lyla mills 3 every End Phase: not with the deck nearly gone.
             if (DeckTooSmallForLyla && (state.SummonableCards ?? Array.Empty<DynamicCard>()).Any(card => card.IsCode(LylaLightswornSorceress)))
             {

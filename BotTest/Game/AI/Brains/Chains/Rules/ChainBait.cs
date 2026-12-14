@@ -99,6 +99,7 @@ namespace BotTest.Game.AI.Brains
                 if (options[index].IsCode(MysticalSpaceTyphoon))
                     _lastStapleActivated = MysticalSpaceTyphoon;
                 context.Bot.LogNote($"deck brain: chain {CardNames.Get(options[index].ID)} before it is removed: {why}");
+                HoldPhaseMove("pass", DeckRules.PassOnDoomedCard);
                 return index;
             }
             var ourSpellZone = await CurrentField.GetCardsInSpellZone();

@@ -1245,6 +1245,9 @@ namespace BotTest.Game.AI.Search
         /// <summary>Lines a follow-up answer needs before a move's value is read through it (MctsNode.LineValue). Tune from logs.</summary>
         [Tunable("Lines a follow-up answer needs before a move's value is read through it (MctsNode.LineValue). Tune from logs.", Section = "Search")]
         public static readonly Tuned<int> LineValueVisits = new(30);
+        [Tunable("Exploration at their decisions, as a share of the search's Exploration: lower, and a move of theirs that looks bad for us keeps getting lines even when most of their moves are harmless, so the value we read through their turn leans to their best play. With 1 their moves share lines almost evenly (Exploration is 6.7 card units: Gyzarus' fusion in about 1 line in 8, Gladiator Control 2026-12-14). User: the bot should be more pessimistic about unlikely but really bad plays of theirs.", Section = "Search")]
+        public static readonly Tuned<double> OpponentExplorationShare = new(0.3);
+
         [Tunable("Lines a follow-up needs before UnexploredBest counts its mean: a move still scored on the average of its follow-ups, one of which already looks as good as the best move, keeps getting lines.")]
         public static readonly Tuned<int> UnexploredMinVisits = new(10);
         [Tunable("While no follow-up of ours has LineValueVisits, a move is read through its best follow-up with UnexploredMinVisits, this many standard errors down (its luck), never below its plain average. User, 2026-11-19: decisions not penalised for the lines' bad play deep down. Since 2026-11-24 also taken off explored follow-ups before their best is taken (the best of many thin ones is the luckiest).")]
@@ -3116,7 +3119,7 @@ namespace BotTest.Game.AI.Search
                         if (!node.Children.TryGetValue(option.Key, out var child) || settledRoots?.Contains(option.Key) == true)
                             continue;
                         double mean = player == 0 ? rootScores != null && rootScores.TryGetValue(option.Key, out double score0) ? score0 : child.Score : -child.Score;
-                        double score = mean + _settings.Exploration * Math.Sqrt(Math.Log(Math.Max(1, child.Available)) / Math.Max(1, child.Visits));
+                        double score = mean + _settings.Exploration * (player == 0 ? 1 : OpponentExplorationShare.Value) * Math.Sqrt(Math.Log(Math.Max(1, child.Available)) / Math.Max(1, child.Visits));
                         if (player == 0 && option.Key == node.PriorKey)
                             score += _settings.PriorBonus / Math.Sqrt(1 + child.Visits);
                         if (score > bestScore)

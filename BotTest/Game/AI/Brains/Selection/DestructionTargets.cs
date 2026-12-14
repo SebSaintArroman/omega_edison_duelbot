@@ -47,6 +47,17 @@ namespace BotTest.Game.AI.Brains
             Canonical(source) is GladiatorBeastBestiari or GladiatorBeastMurmillo or GladiatorBeastGyzarus &&
             (description > 0 ? (description & 0xF) == 1 : !host.IsSummonWindow(player, source));
 
+        /// <summary>
+        /// The offered effect is a Gladiator Beast's tag-out: effect index 1 in the card's descriptions (Bestiari, Murmillo, Gyzarus: the
+        /// destroy is index 0). It's a trigger at the end of our Battle Phase (the card battled): cost, return itself to the deck; then
+        /// Special Summon another Gladiator Beast from the deck. It targets nothing of theirs, so their empty field is no reason to refuse it.
+        /// A yes/no prompt that names no effect (description 0) is the tag-out too for Bestiari and Murmillo: their destroy is a mandatory
+        /// trigger, which Omega never asks about. Gyzarus' destroy is optional, so its unnamed prompt can be either.
+        /// </summary>
+        internal static bool IsTagOutDescription(int source, int description, bool yesNo = false) =>
+            Canonical(source) is GladiatorBeastBestiari or GladiatorBeastMurmillo or GladiatorBeastGyzarus &&
+            (description > 0 ? (description & 0xF) == 1 : yesNo && Canonical(source) is GladiatorBeastBestiari or GladiatorBeastMurmillo);
+
         internal static bool CanActivate(DuelHost host, int player, int source, bool futureFusion, int description = 0)
         {
             if (!IsKnownEffect(source) || IsTagOut(host, player, source, description))

@@ -575,7 +575,7 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             if (IsOwnTurn(header) || (DuelPhase)header.CurrentPhase is not (DuelPhase.Draw or DuelPhase.Standby))
                 return;
             foreach (var card in offered)
-                if (card.IsCode(CardId.RaigekiBreak) && !await DoomedAsync(card, header))
+                if (card.IsCode(CardId.RaigekiBreak) && !await DoomedAsync(card, header) && !await RaigekiProtectsRykoNowAsync(header))
                     HoldActivation(card.ID, GladRules.RaigekiThreat);
         }
 
@@ -816,8 +816,12 @@ namespace BotTest.Game.AI.Bots.MasterDuel.GladiatorBeasts
             // Destruction on summon (Bestiari, Murmillo, Gyzarus' up to 2): their cards only, set Spell/Traps and threats first.
             if (hint == DHint.DESTROY && indexed.Any(x => x.Card.CurrentCoordinates.Controller == 1))
             {
+                // Their Draw Phase with our Ryko set: their likely-Ryko face-down goes first (Raigeki Break protecting it, RaigekiProtectsRykoNowAsync).
+                bool protectsRyko = !IsOwnTurn(context.Header) && (DuelPhase)context.Header.CurrentPhase is DuelPhase.Draw or DuelPhase.Standby &&
+                    (await GetBotMonsterCardsAsync()).Any(card => card.ID > 0 && !card.IsFaceup() && card.IsCode(CardId.RykoLightswornHunter));
                 var theirs = indexed.Where(x => x.Card.CurrentCoordinates.Controller == 1)
-                    .OrderByDescending(x => x.Card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone ? TargetThreat(x.Card) : 0)
+                    .OrderByDescending(x => protectsRyko && x.Card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone && !x.Card.IsFaceup() && LikelyRyko(x.Card) ? 1 : 0)
+                    .ThenByDescending(x => x.Card.CurrentCoordinates.Location == (byte)CardLocation.MonsterZone ? TargetThreat(x.Card) : 0)
                     .ThenBy(x => x.Card.IsFaceup() ? 1 : 0)
                     .ToList();
                 int n = Math.Min(Math.Max(count, state.Maximum), theirs.Count);
